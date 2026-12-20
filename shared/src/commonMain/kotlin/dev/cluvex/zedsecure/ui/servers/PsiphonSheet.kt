@@ -184,12 +184,17 @@ fun PsiphonSheet(
                                         probeSni = probeSni.trim(),
                                         checkCertificate = checkCertificate,
                                     ) { progress ->
-                                        scanNote = scanProgress
-                                            .replace("%1", progress.tested.toString())
-                                            .replace("%2", progress.total.toString())
-                                            .replace("%3", progress.match.toString())
-                                            .replace("%4", progress.valid.toString())
-                                            .replace("%5", progress.failed.toString())
+                                        // A 1024-probe scan reports per probe;
+                                        // refresh the label in steps so the
+                                        // sheet does not recompose 1024 times.
+                                        if (progress.tested % 16 == 0 || progress.tested == progress.total) {
+                                            scanNote = scanProgress
+                                                .replace("%1", progress.tested.toString())
+                                                .replace("%2", progress.total.toString())
+                                                .replace("%3", progress.match.toString())
+                                                .replace("%4", progress.valid.toString())
+                                                .replace("%5", progress.failed.toString())
+                                        }
                                     }
                                     scanResults = result.hits.take(16)
                                     val applied = PsiphonMahsaScanner.appliedIps(result)

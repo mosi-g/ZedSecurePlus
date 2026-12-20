@@ -683,6 +683,16 @@ class ConfigRepository(private val store: KeyValueStore) {
     }
 
     fun udpMismatch(inner: VpnProfile, outer: VpnProfile): CrossChainUdpUnsupportedException? {
+        // Aether's --upstream is TCP-only, so a WireGuard-family Aether inner
+        // cannot ride a Psiphon/Tor carrier even though Psiphon's SOCKS
+        // relays UDP for other inners. Reject at creation/plan time instead
+        // of after the carrier has already connected.
+        val aether = inner.aetherSettings()
+        if (aether != null && !aether.overMasque &&
+            (outer.isPsiphon || outer.isTor)
+        ) {
+            return CrossChainUdpUnsupportedException("WireGuard", outer.name)
+        }
         if (outer.carrierRelaysUdp) return null
         val offending = udpProtocolsOf(inner) ?: return null
         return CrossChainUdpUnsupportedException(offending, outer.name)

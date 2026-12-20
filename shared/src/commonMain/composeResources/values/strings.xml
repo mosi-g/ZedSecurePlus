@@ -596,7 +596,7 @@
     <string name="psiphon_mode">Mode</string>
     <string name="psiphon_cdn_ips">CDN IPs (one per line)</string>
     <string name="psiphon_cdn_sni">CDN SNI hostnames (one per line)</string>
-    <string name="psiphon_scan_ips">Scan (Mahsa IP Scanner)</string>
+    <string name="psiphon_scan_ips">Scan 1024 IPs (Mahsa IP Scanner)</string>
     <string name="psiphon_scanning">Scanning…</string>
     <string name="psiphon_scan_progress">Tested %1 of %2 · match %3 · valid %4 · failed %5</string>
     <string name="psiphon_scan_found">Kept %1 fastest IPs · best %2 ms · %3 failed</string>

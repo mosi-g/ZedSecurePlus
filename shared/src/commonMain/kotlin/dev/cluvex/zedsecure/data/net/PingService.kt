@@ -72,6 +72,9 @@ object PingService {
             return runCatching { CoreProbe.measureDelayDetailed(url) }
                 .getOrElse { CoreProbe.DelayOutcome(-1L, it.message) }
         }
+        // No local SOCKS front yet (chain still bridging): no verdict,
+        // rather than probing direct and faulting a connecting tunnel.
+        if (VpnManager.activeSocksPort == null) return CoreProbe.DelayOutcome(-1L, null)
         return runCatching {
             val timing = httpTimedTransfer(
                 url,
@@ -85,24 +88,38 @@ object PingService {
         }.getOrElse { CoreProbe.DelayOutcome(-1L, it.message ?: it.toString()) }
     }
 
+    // Cross-chains are probed through the local SOCKS front like every other
+    // engine kind: in an engine-to-engine chain (e.g. Psiphon through
+    // Aether) the main Xray core never runs, so measuring delay on it always
+    // failed and the home screen showed a health fault ("connected, but
+    // traffic is not getting through") on a working tunnel.
     fun runsXrayCore(kind: String?): Boolean =
-        kind == null || kind == VpnManager.KIND_XRAY || kind == VpnManager.KIND_SNISPOOF ||
-            kind == VpnManager.KIND_CROSS_CHAIN
+        kind == null || kind == VpnManager.KIND_XRAY || kind == VpnManager.KIND_SNISPOOF
 
     suspend fun realDelayOfActiveConnection(
         url: String = NetworkInfoRepository.DELAY_TEST_URL,
     ): Long = withContext(Dispatchers.IO) {
-        val viaCore = runCatching { CoreProbe.measureDelay(url) }.getOrDefault(-1L)
-        if (viaCore > 0) return@withContext viaCore
+        if (runsXrayCore(VpnManager.activeKind.value)) {
+            val viaCore = runCatching { CoreProbe.measureDelay(url) }.getOrDefault(-1L)
+            if (viaCore > 0) return@withContext viaCore
 
-        if (url != NetworkInfoRepository.DELAY_TEST_URL2) {
-            val viaSecond =
-                runCatching { CoreProbe.measureDelay(NetworkInfoRepository.DELAY_TEST_URL2) }
-                    .getOrDefault(-1L)
-            if (viaSecond > 0) return@withContext viaSecond
+            if (url != NetworkInfoRepository.DELAY_TEST_URL2) {
+                val viaSecond =
+                    runCatching { CoreProbe.measureDelay(NetworkInfoRepository.DELAY_TEST_URL2) }
+                        .getOrDefault(-1L)
+                if (viaSecond > 0) return@withContext viaSecond
+            }
+        } else if (VpnManager.activeSocksPort != null) {
+            // Engine and cross-chain tunnels: measure through the local
+            // SOCKS front, the same path the health probe uses.
+            val viaSocks = probeActiveConnection(url)
+            if (viaSocks.ok) return@withContext viaSocks.ms
+            if (url != NetworkInfoRepository.DELAY_TEST_URL2) {
+                val viaSecond = probeActiveConnection(NetworkInfoRepository.DELAY_TEST_URL2)
+                if (viaSecond.ok) return@withContext viaSecond.ms
+            }
+            return@withContext -1L
         }
-
-        if (VpnManager.activeSocksPort != null) return@withContext -1L
         val host = url.substringAfter("://", url).substringBefore('/').substringBefore(':')
         val port = if (url.startsWith("http://", true)) 80 else 443
         if (host.isBlank()) -1L else runCatching { tcpConnectMillis(host, port, TCP_TIMEOUT_MS) }

@@ -1,11 +1,15 @@
 package dev.cluvex.zedsecure.data.net
 
 import dev.cluvex.zedsecure.domain.config.PsiphonConfigBuilder
-import dev.cluvex.zedsecure.platform.resolveHostAddress
 import dev.cluvex.zedsecure.platform.tlsProbe
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlin.coroutines.coroutineContext
 import kotlin.random.Random
 
@@ -14,17 +18,25 @@ import kotlin.random.Random
  *
  * This is an independent reimplementation of the observed Mahsa IP Scanner
  * behaviour (provider choice, probing SNI, certificate check and
- * match/valid/failed results); no MahsaNG scanner code is copied. Akamai is
- * the default because Psiphon CDN fronting uses Akamai edge addresses: its
- * candidates come first from resolving Akamai edge hostnames with the system
- * resolver (the Psiphon/Mahsa hostname pattern), which returns addresses that
- * are reachable from the user's own network, and only then from a spread
- * sample of Akamai's published address blocks.
+ * match/valid/failed results); no MahsaNG scanner code is copied, and its
+ * implementation and range lists are not in MahsaNG's public source.
  *
- * The scan stays deliberately small for battery/CPU: previously saved IPs are
- * retested first, at most [MAX_CANDIDATES] addresses are probed with bounded
- * concurrency and timeouts, and probing stops early once enough fast matches
- * are known. Only the fastest [KEEP_HITS] results are applied to the profile.
+ * Like MahsaNG, a scan tests exactly [TOTAL_TESTS] candidate addresses:
+ * unique IPs drawn at random from the provider's published address ranges,
+ * spread evenly across the ranges so every block is sampled, then shuffled
+ * so no single block is probed first. Previously saved IPs (at most
+ * [MAX_SAVED]) are retested as part of that total. There is no early stop:
+ * all 1024 probes run unless the user cancels. Probing is a real TLS
+ * handshake to port 443 with the probing SNI; results are categorised
+ * match (certificate covers the SNI or a provider verify name), valid (TLS
+ * works, certificate does not match) or failed.
+ *
+ * Concurrency is bounded at [CONCURRENCY] simultaneous handshakes with a
+ * [TIMEOUT_MS] timeout each, so a full 1024-probe scan finishes in well
+ * under a minute on a typical connection without opening an unbounded
+ * number of sockets. Only the fastest [KEEP_HITS] results (matches first)
+ * are applied to the profile, matching MahsaNG's top-16 copy and the core's
+ * candidate cycling through the dial-override addresses.
  */
 object PsiphonMahsaScanner {
     enum class Category { MATCH, VALID, FAILED }
@@ -42,25 +54,20 @@ object PsiphonMahsaScanner {
     data class Result(val hits: List<Hit>, val failed: Int, val tested: Int, val total: Int)
 
     private const val PORT = 443
-    private const val TIMEOUT_MS = 1_800
-    private const val CONCURRENCY = 6
-    private const val RESOLVE_CONCURRENCY = 8
-    private const val MAX_CANDIDATES = 96
+    private const val TIMEOUT_MS = 1_500
+    private const val CONCURRENCY = 32
+    const val TOTAL_TESTS = 1024
     private const val MAX_SAVED = 16
-    private const val AKAMAI_HOSTNAMES = 56
-    private const val WANTED_MATCHES = 8
-    private const val KEEP_HITS = 8
-    private const val FAST_ENOUGH_MS = 250L
+    private const val KEEP_HITS = 16
 
-    // Akamai's published IPv4 blocks (Origin IP ACL list). Used only as a
-    // fallback sample when hostname resolution returns too few addresses.
+    // Akamai's published IPv4 blocks (Origin IP ACL list). MahsaNG's working
+    // Akamai IPs sit in the 23.x blocks; every block is sampled evenly.
     private val AKAMAI_RANGES = listOf(
         "23.32.0.0/11", "23.192.0.0/11", "23.0.0.0/12",
         "2.16.0.0/13", "95.100.0.0/15", "184.24.0.0/13",
     )
 
-    // Fastly's published public IP ranges (api.fastly.com/public-ip-list),
-    // largest blocks first; only a spread sample is ever probed.
+    // Fastly's published public IP ranges (api.fastly.com/public-ip-list).
     private val FASTLY_RANGES = listOf(
         "151.101.0.0/16", "199.232.0.0/16", "146.75.0.0/16",
         "140.248.128.0/17", "167.82.0.0/17", "90.98.0.0/17",
@@ -94,60 +101,71 @@ object PsiphonMahsaScanner {
     }
 
     /**
-     * Akamai edge hostnames matching the Psiphon/Mahsa pattern
-     * `a([1-9]|1[0-9])([0-9]{2})\.(dsc)?(b|d|g|g2|na|r|w7)\.akamai\.net`,
-     * plus the canonical a248.e.akamai.net.
+     * The candidate list for one scan. Provider scans always contain exactly
+     * [TOTAL_TESTS] unique addresses (saved IPs included in the total);
+     * custom scans test the pasted set, expanding CIDRs and capping the
+     * total at [TOTAL_TESTS].
      */
-    fun akamaiHostnames(count: Int = AKAMAI_HOSTNAMES, random: Random = Random.Default): List<String> {
-        val zones = listOf("b", "d", "g", "g2", "na", "r", "w7")
-        val names = linkedSetOf("a248.e.akamai.net")
-        while (names.size < count + 1) {
-            val head = random.nextInt(1, 20)
-            val tail = random.nextInt(0, 100).toString().padStart(2, '0')
-            val dsc = if (random.nextBoolean()) "dsc" else ""
-            names += "a$head$tail.$dsc${zones.random(random)}.akamai.net"
-        }
-        return names.toList()
-    }
-
-    suspend fun candidates(
+    fun candidates(
         provider: String,
         savedIps: String,
         customIps: String,
         random: Random = Random.Default,
     ): List<String> {
         if (provider == PsiphonConfigBuilder.CDN_CUSTOM) {
-            return PsiphonConfigBuilder.ipCandidates(customIps)
-                .flatMap { expand(it, perRange = 32, random = random) }
-                .distinct()
-                .take(MAX_CANDIDATES)
+            return customCandidates(customIps, random)
         }
         val saved = PsiphonConfigBuilder.ipCandidates(savedIps)
-            .flatMap { expand(it, perRange = 8, random = random) }
+            .filter { '/' !in it }
             .distinct()
             .take(MAX_SAVED)
-        val discovered = if (provider == PsiphonConfigBuilder.CDN_AKAMAI) {
-            resolveAkamai(random)
-        } else {
-            emptyList()
+        val picked = linkedSetOf<String>()
+        picked += saved
+        val ranges = rangesFor(provider).mapNotNull { parseRange(it) }
+        // Round-robin across ranges with a random address from each, so the
+        // 1024 draws are spread evenly over every published block instead of
+        // clustering in the largest one.
+        var guard = 0
+        while (picked.size < TOTAL_TESTS && guard < TOTAL_TESTS * 20) {
+            for (range in ranges) {
+                if (picked.size >= TOTAL_TESTS) break
+                picked += randomAddress(range, random)
+                guard++
+            }
         }
-        val sampled = rangesFor(provider)
-            .flatMap { expand(it, perRange = 6, random = random) }
-            .shuffled(random)
-        return (saved + discovered + sampled).distinct().take(MAX_CANDIDATES)
+        // Saved IPs keep their head start; the random draws are shuffled so
+        // probing does not walk one block at a time.
+        val randomDraws = picked.drop(saved.size).shuffled(random)
+        return saved + randomDraws
     }
 
-    private suspend fun resolveAkamai(random: Random): List<String> = coroutineScope {
-        val found = mutableListOf<String>()
-        for (batch in akamaiHostnames(random = random).chunked(RESOLVE_CONCURRENCY)) {
-            coroutineContext.ensureActive()
-            val resolved = batch.map { host -> async { resolveHostAddress(host) } }
-                .map { it.await() }
-            found += resolved.filterNotNull()
-                .filter { PsiphonConfigBuilder.ipCandidates(it).isNotEmpty() }
-            if (found.distinct().size >= 48) break
+    private fun customCandidates(customIps: String, random: Random): List<String> {
+        val picked = linkedSetOf<String>()
+        for (entry in PsiphonConfigBuilder.ipCandidates(customIps)) {
+            if (picked.size >= TOTAL_TESTS) break
+            if ('/' !in entry) {
+                picked += entry
+                continue
+            }
+            val range = parseRange(entry) ?: continue
+            val hosts = range.size - 2
+            if (hosts <= TOTAL_TESTS) {
+                // Small CIDR: test every host address, shuffled.
+                val all = (1..hosts).map { longToIpv4(range.network + it) }.shuffled(random)
+                for (ip in all) {
+                    if (picked.size >= TOTAL_TESTS) break
+                    picked += ip
+                }
+            } else {
+                // Large CIDR: random sample, like a provider scan.
+                var guard = 0
+                while (picked.size < TOTAL_TESTS && guard < TOTAL_TESTS * 20) {
+                    picked += randomAddress(range, random)
+                    guard++
+                }
+            }
         }
-        found.distinct()
+        return picked.toList()
     }
 
     suspend fun scan(
@@ -160,71 +178,71 @@ object PsiphonMahsaScanner {
     ): Result = coroutineScope {
         val targets = candidates(provider, savedIps, customIps)
         val verifyNames = PsiphonConfigBuilder.cdnVerifyHostnames(provider)
-        val hits = mutableListOf<Hit>()
-        var failed = 0
+        val semaphore = Semaphore(CONCURRENCY)
+        val progressMutex = Mutex()
         var tested = 0
+        var match = 0
+        var valid = 0
+        var failed = 0
         onProgress(Progress(0, targets.size, 0, 0, 0))
-        for (batch in targets.chunked(CONCURRENCY)) {
-            coroutineContext.ensureActive()
-            val results = batch.map { ip ->
-                async {
+        val results = targets.map { ip ->
+            async {
+                semaphore.withPermit {
+                    coroutineContext.ensureActive()
                     val probe = tlsProbe(ip, PORT, probeSni, verifyNames, checkCertificate, TIMEOUT_MS)
-                    when {
+                    val hit = when {
                         probe == null -> Hit(ip, -1, Category.FAILED)
                         probe.certificateMatches -> Hit(ip, probe.millis, Category.MATCH)
                         else -> Hit(ip, probe.millis, Category.VALID)
                     }
+                    progressMutex.withLock {
+                        tested++
+                        when (hit.category) {
+                            Category.MATCH -> match++
+                            Category.VALID -> valid++
+                            Category.FAILED -> failed++
+                        }
+                        onProgress(Progress(tested, targets.size, match, valid, failed))
+                    }
+                    hit
                 }
-            }.map { it.await() }
-            tested += batch.size
-            hits += results.filter { it.category != Category.FAILED }
-            failed += results.count { it.category == Category.FAILED }
-            onProgress(
-                Progress(
-                    tested = tested,
-                    total = targets.size,
-                    match = hits.count { it.category == Category.MATCH },
-                    valid = hits.count { it.category == Category.VALID },
-                    failed = failed,
-                ),
-            )
-            val matches = hits.filter { it.category == Category.MATCH }
-            val fastestMatch = matches.minOfOrNull { it.millis }
-            if (matches.size >= WANTED_MATCHES ||
-                (fastestMatch != null && fastestMatch <= FAST_ENOUGH_MS && matches.size >= 3)
-            ) break
-        }
+            }
+        }.awaitAll()
+        val hits = results.filter { it.category != Category.FAILED }
         val sorted = hits.sortedWith(
             compareBy<Hit> { if (it.category == Category.MATCH) 0 else 1 }
                 .thenBy { it.millis },
         )
-        Result(hits = sorted, failed = failed, tested = tested, total = targets.size)
+        Result(
+            hits = sorted,
+            failed = results.count { it.category == Category.FAILED },
+            tested = results.size,
+            total = targets.size,
+        )
     }
 
-    /** The small fastest set that gets written into the profile. */
+    /** The fastest set that gets written into the profile (top 16). */
     fun appliedIps(result: Result): List<String> = result.hits.take(KEEP_HITS).map { it.ip }
 
-    private fun expand(value: String, perRange: Int, random: Random): List<String> {
+    private class Ipv4Range(val network: Long, val size: Long)
+
+    private fun parseRange(value: String): Ipv4Range? {
         val slash = value.indexOf('/')
-        if (slash < 0) return listOf(value)
-        val base = ipv4ToLong(value.substring(0, slash)) ?: return emptyList()
-        val prefix = value.substring(slash + 1).toIntOrNull() ?: return emptyList()
-        if (prefix !in 0..32) return emptyList()
+        if (slash < 0) return null
+        val base = ipv4ToLong(value.substring(0, slash)) ?: return null
+        val prefix = value.substring(slash + 1).toIntOrNull() ?: return null
+        if (prefix !in 0..32) return null
         val hostBits = 32 - prefix
         val size = 1L shl hostBits
         val network = base and (if (hostBits == 32) 0L else (-1L shl hostBits))
-        if (size <= 2) return listOf(longToIpv4(network))
-        val picks = linkedSetOf<Long>()
-        // Spread deterministically across the range, then jitter inside each
-        // slice so repeated scans do not always hammer the same addresses.
-        val slices = minOf(perRange.toLong(), size - 2)
-        for (i in 0 until slices) {
-            val sliceStart = 1 + (size - 2) * i / slices
-            val sliceEnd = 1 + (size - 2) * (i + 1) / slices
-            val offset = if (sliceEnd > sliceStart) random.nextLong(sliceStart, sliceEnd) else sliceStart
-            picks += network + offset
-        }
-        return picks.map(::longToIpv4)
+        return Ipv4Range(network, size)
+    }
+
+    private fun randomAddress(range: Ipv4Range, random: Random): String {
+        if (range.size <= 2) return longToIpv4(range.network)
+        // Uniform random host address inside the range, skipping the network
+        // and broadcast addresses.
+        return longToIpv4(range.network + random.nextLong(1, range.size - 1))
     }
 
     private fun ipv4ToLong(value: String): Long? {

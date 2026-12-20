@@ -589,7 +589,7 @@
     <string name="psiphon_mode">حالت</string>
     <string name="psiphon_cdn_ips">IPهای CDN (هر خط یکی)</string>
     <string name="psiphon_cdn_sni">نام‌های SNI مربوط به CDN (هر خط یکی)</string>
-    <string name="psiphon_scan_ips">اسکن (Mahsa IP Scanner)</string>
+    <string name="psiphon_scan_ips">اسکن ۱۰۲۴ IP (Mahsa IP Scanner)</string>
     <string name="psiphon_scanning">در حال اسکن…</string>
     <string name="psiphon_scan_progress">%1 از %2 تست شد · منطبق %3 · معتبر %4 · ناموفق %5</string>
     <string name="psiphon_scan_found">%1 IP سریع نگه داشته شد · بهترین %2 میلی‌ثانیه · %3 ناموفق</string>

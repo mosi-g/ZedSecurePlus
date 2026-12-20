@@ -193,19 +193,23 @@ object PsiphonConfigBuilder {
         }.filter { it.contains("QUIC") }
 
     private fun JsonObjectBuilder.putCdnFronting(profile: PsiphonProfile) {
-        // The in-app scanner stores winners fastest-first; handing the core a
-        // short list keeps its own CDN scan from re-probing stale addresses.
-        val addresses = ipCandidates(profile.cdnIps).take(8)
+        // The in-app scanner stores its top 16 winners fastest-first. The
+        // core tries, in order: cached working candidates, these user scan
+        // candidates (each IP with the SNI and again with SNI omitted), the
+        // dial override below, and finally its built-in CDN corpus.
+        val addresses = ipCandidates(profile.cdnIps).take(16)
         val serverNames = sniCandidates(profile.cdnSni)
             .ifEmpty { listOf(defaultProbeSni(profile.cdnProvider)) }
-        if (addresses.isEmpty()) {
-            put("FrontedMeekCDNScanUseBuiltInSpec", true)
-        } else {
+        if (addresses.isNotEmpty()) {
             put("FrontedMeekCDNScanSpec", buildJsonObject {
                 putJsonArray("IPCandidates") { addresses.forEach { add(it) } }
                 if (serverNames.isNotEmpty()) putJsonArray("SNIServerNames") { serverNames.forEach { add(it) } }
             })
         }
+        // MahsaNG's "add built-in configs" stays on even when scanned IPs are
+        // present, so the core still has its built-in Akamai/Fastly/Bunny/
+        // Cloudflare candidate corpus to fall back to after the user's IPs.
+        put("FrontedMeekCDNScanUseBuiltInSpec", true)
         val dialAddresses = addresses.ifEmpty { serverNames }
         if (dialAddresses.isEmpty() || serverNames.isEmpty()) return
         putJsonArray("FrontedMeekDialOverrides") {
@@ -218,6 +222,15 @@ object PsiphonConfigBuilder {
                     (cdnVerifyHostnames(profile.cdnProvider) + serverNames)
                         .distinct().forEach { add(it) }
                 }
+                // MahsaNG runs with "skip cert verification" on: an Akamai
+                // edge answering for SNI www.python.org presents a generic
+                // Akamai certificate that does not cover that SNI (or
+                // a248.e.akamai.net), so verifying against those names
+                // rejects working edges and CDN fronting never connects.
+                // The meek Host header and the SSH handshake inside still
+                // authenticate the Psiphon server.
+                put("SkipCertVerify", true)
+                putJsonArray("ALPNProtocols") { add("http/1.1") }
             }
         }
     }

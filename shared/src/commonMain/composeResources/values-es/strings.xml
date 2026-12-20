@@ -561,7 +561,7 @@
     <string name="psiphon_mode">Modo</string>
     <string name="psiphon_cdn_ips">IP de CDN (una por línea)</string>
     <string name="psiphon_cdn_sni">Nombres de host SNI de CDN (uno por línea)</string>
-    <string name="psiphon_scan_ips">Escanear (Mahsa IP Scanner)</string>
+    <string name="psiphon_scan_ips">Escanear 1024 IP (Mahsa IP Scanner)</string>
     <string name="psiphon_scanning">Escaneando…</string>
     <string name="psiphon_scan_progress">Probadas %1 de %2 · coincidencia %3 · válidas %4 · fallidas %5</string>
     <string name="psiphon_scan_found">Se guardaron %1 IPs rápidas · mejor %2 ms · %3 fallidas</string>
