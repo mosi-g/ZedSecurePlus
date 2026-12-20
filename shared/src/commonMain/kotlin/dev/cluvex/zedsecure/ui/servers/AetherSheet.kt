@@ -78,7 +78,10 @@ fun AetherSheet(
     var otherOpen by remember { mutableStateOf(initial?.let { it.dns.isNotBlank() || it.exitLoc.isNotBlank() || it.command.isNotBlank() } ?: false) }
     var problem by remember { mutableStateOf<AetherProblem?>(null) }
     val log = remember { mutableStateListOf<String>() }
-    var job by remember { mutableStateOf<Job?>(null) }
+    var scanJob by remember { mutableStateOf<Job?>(null) }
+    var keysJob by remember { mutableStateOf<Job?>(null) }
+    var scanBusy by remember { mutableStateOf(false) }
+    var keysBusy by remember { mutableStateOf(false) }
     var keysRevision by remember { mutableStateOf(0) }
     var apiAddress by remember { mutableStateOf("") }
     var apiSni by remember { mutableStateOf("") }
@@ -98,8 +101,6 @@ fun AetherSheet(
     var endpointPort by remember {
         mutableStateOf(dev.cluvex.zedsecure.domain.config.AetherEndpoint.parse(p.endpoint)?.port?.toString().orEmpty())
     }
-    val busy = job?.isActive == true
-
     fun note(line: String) {
         log.add(line)
         while (log.size > 300) log.removeAt(0)
@@ -114,7 +115,7 @@ fun AetherSheet(
     val unavailable = stringResource(Res.string.aether_unavailable)
 
     ModalBottomSheet(
-        onDismissRequest = { job?.cancel(); onDismiss() },
+        onDismissRequest = { scanJob?.cancel(); keysJob?.cancel(); onDismiss() },
         sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
     ) {
         Column(
@@ -234,34 +235,40 @@ fun AetherSheet(
                     }
                 }
                 OutlinedButton(
-                    enabled = !busy && tools?.supported == true,
+                    enabled = !scanBusy && !keysBusy && tools?.supported == true,
                     onClick = {
+                        if (scanBusy || keysBusy) return@OutlinedButton
                         if (sessionUsesAether) { platform.toast(disconnectFirst); return@OutlinedButton }
                         val target = tools ?: return@OutlinedButton
                         log.clear()
-                        job = scope.launch {
-                            target.scan(p) { note(it) }
-                                .onSuccess { found ->
-                                    if (found.outer.isEmpty()) {
-                                        dev.cluvex.zedsecure.domain.config.AetherEndpoint.parse(found.endpoint)?.let { foundEndpoint ->
-                                            endpointAddress = foundEndpoint.host
-                                            endpointPort = foundEndpoint.port.toString()
+                        scanBusy = true
+                        scanJob = scope.launch {
+                            try {
+                                target.scan(p) { note(it) }
+                                    .onSuccess { found ->
+                                        if (found.outer.isEmpty()) {
+                                            dev.cluvex.zedsecure.domain.config.AetherEndpoint.parse(found.endpoint)?.let { foundEndpoint ->
+                                                endpointAddress = foundEndpoint.host
+                                                endpointPort = foundEndpoint.port.toString()
+                                            }
                                         }
+                                        p = when {
+                                            found.outer.isNotEmpty() -> p.copy(outer = found.outer, inner = found.inner)
+                                            else -> p.copy(endpoint = found.endpoint)
+                                        }.let { if (found.sni.isNotEmpty()) it.copy(masqueSni = Aether.withSniFirst(it.masqueSni, found.sni)) else it }
+                                        val text = if (found.outer.isNotEmpty()) scanHops.replace("%1", found.outer).replace("%2", found.inner)
+                                        else scanFound.replace("%s", found.endpoint)
+                                        note(text)
+                                        platform.toast(text)
                                     }
-                                    p = when {
-                                        found.outer.isNotEmpty() -> p.copy(outer = found.outer, inner = found.inner)
-                                        else -> p.copy(endpoint = found.endpoint)
-                                    }.let { if (found.sni.isNotEmpty()) it.copy(masqueSni = Aether.withSniFirst(it.masqueSni, found.sni)) else it }
-                                    val text = if (found.outer.isNotEmpty()) scanHops.replace("%1", found.outer).replace("%2", found.inner)
-                                    else scanFound.replace("%s", found.endpoint)
-                                    note(text)
-                                    platform.toast(text)
-                                }
-                                .onFailure { note(scanNone); platform.toast(scanNone) }
+                                    .onFailure { note(scanNone); platform.toast(scanNone) }
+                            } finally {
+                                scanBusy = false
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text(stringResource(if (busy) Res.string.aether_scanning else Res.string.aether_scan)) }
+                ) { Text(stringResource(if (scanBusy) Res.string.aether_scanning else Res.string.aether_scan)) }
             }
 
             if (p.warpUsed) {
@@ -315,36 +322,42 @@ fun AetherSheet(
                     onSelect = { apiFingerprint = it },
                 )
                 OutlinedButton(
-                    enabled = !busy && tools?.supported == true,
+                    enabled = !scanBusy && !keysBusy && tools?.supported == true,
                     onClick = {
+                        if (scanBusy || keysBusy) return@OutlinedButton
                         if (sessionUsesAether) { platform.toast(disconnectFirst); return@OutlinedButton }
                         val target = tools ?: return@OutlinedButton
                         log.clear()
-                        job = scope.launch {
-                            target.register(
-                                keyKind,
-                                AetherApi(
-                                    apiAddress, apiSni, apiHost,
-                                    fragment = apiFragment,
-                                    fragmentSize = apiFragmentSize,
-                                    fragmentDelay = apiFragmentDelay,
-                                    ech = apiEch,
-                                    echDns = apiEchDns,
-                                    echDomain = apiEchDomain,
-                                    fingerprint = apiFingerprint,
-                                ),
-                            ) { note(it) }
-                                .onSuccess { note(keysDone); platform.toast(keysDone) }
-                                .onFailure { e ->
-                                    val text = keysFailed.replace("%s", e.message.orEmpty())
-                                    note(text)
-                                    platform.toast(text)
-                                }
-                            keysRevision++
+                        keysBusy = true
+                        keysJob = scope.launch {
+                            try {
+                                target.register(
+                                    keyKind,
+                                    AetherApi(
+                                        apiAddress, apiSni, apiHost,
+                                        fragment = apiFragment,
+                                        fragmentSize = apiFragmentSize,
+                                        fragmentDelay = apiFragmentDelay,
+                                        ech = apiEch,
+                                        echDns = apiEchDns,
+                                        echDomain = apiEchDomain,
+                                        fingerprint = apiFingerprint,
+                                    ),
+                                ) { note(it) }
+                                    .onSuccess { note(keysDone); platform.toast(keysDone) }
+                                    .onFailure { e ->
+                                        val text = keysFailed.replace("%s", e.message.orEmpty())
+                                        note(text)
+                                        platform.toast(text)
+                                    }
+                                keysRevision++
+                            } finally {
+                                keysBusy = false
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text(stringResource(if (busy) Res.string.aether_keys_busy else Res.string.aether_keys_get)) }
+                ) { Text(stringResource(if (keysBusy) Res.string.aether_keys_busy else Res.string.aether_keys_get)) }
             }
             if (tools?.supported != true) Hint(Res.string.aether_unavailable)
 
@@ -411,7 +424,8 @@ fun AetherSheet(
                     val found = p.problem()
                     problem = found
                     if (found == null) {
-                        job?.cancel()
+                        scanJob?.cancel()
+                        keysJob?.cancel()
                         onSave(name.trim(), p.normalized())
                     }
                 },
