@@ -6,6 +6,8 @@
 
 <p align="center">Every way through, in one app.</p>
 
+<p align="center"><b>This is a fork</b> of <a href="https://github.com/CluvexStudio/ZedSecure">the original ZedSecure</a>, with the Xray core and <a href="https://github.com/patterniha/PattNG">PattNG</a> optimizations added. Maintained by <b>mosi</b> — <a href="https://github.com/mostafajr445-stack/ZedSecurePlus">this repository</a>.</p>
+
 <p align="center">
   <a href="https://github.com/CluvexStudio/ZedSecure/releases/latest"><img src="https://img.shields.io/github/v/release/CluvexStudio/ZedSecure?style=flat-square&color=C7F24E&labelColor=15170B&label=release" alt="Latest release"></a>
   <a href="https://play.google.com/store/apps/details?id=com.zedsecure.vpn"><img src="https://img.shields.io/badge/Google%20Play-install-C7F24E?style=flat-square&labelColor=15170B" alt="Google Play"></a>

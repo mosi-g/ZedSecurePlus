@@ -48,6 +48,7 @@ private const val APP_SOURCE_URL = "https://github.com/CluvexStudio/ZedSecure"
 private const val XRAY_SOURCE_URL = "https://github.com/CluvexStudio/Xray-core"
 private const val LIB_SOURCE_URL = "https://github.com/CluvexStudio/AndroidLibXrayLite"
 private const val LICENSE_URL = "https://github.com/CluvexStudio/ZedSecure/blob/main/LICENSE"
+private const val FORK_URL = "https://github.com/mostafajr445-stack/ZedSecurePlus"
 
 @Composable
 internal fun AboutPage(contentPadding: PaddingValues, modifier: Modifier) {
@@ -71,6 +72,14 @@ internal fun AboutPage(contentPadding: PaddingValues, modifier: Modifier) {
                 art = SettingsArts.GitHub,
             ) { platform.openUri(GITHUB_URL) }
         }
+        SettingsGroup("Fork") {
+            SettingsMenuRow(
+                title = "Fork by mosi",
+                subtitle = "github.com/mostafajr445-stack/ZedSecurePlus",
+                art = SettingsArts.GitHub,
+            ) { platform.openUri(FORK_URL) }
+        }
+        AboutFootnote("This is a fork of the original ZedSecure with the Xray core added.")
         SettingsGroup(stringResource(Res.string.about_source_title)) {
             SettingsMenuRow(
                 title = stringResource(Res.string.about_source_app),

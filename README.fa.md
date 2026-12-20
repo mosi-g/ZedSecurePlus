@@ -8,6 +8,8 @@
 
 <p align="center">همهٔ راه‌های عبور، در یک برنامه.</p>
 
+<p align="center">این یک فورک از <a href="https://github.com/CluvexStudio/ZedSecure">ZedSecure اصلی</a> است که هستهٔ Xray با بهینه‌سازی <a href="https://github.com/patterniha/PattNG">PattNG</a> به آن اضافه شده است. نگهداری: <b>mosi</b> — <a href="https://github.com/mostafajr445-stack/ZedSecurePlus">این مخزن</a>.</p>
+
 <p align="center">
   <a href="https://github.com/CluvexStudio/ZedSecure/releases/latest"><img src="https://img.shields.io/github/v/release/CluvexStudio/ZedSecure?style=flat-square&color=C7F24E&labelColor=15170B&label=release" alt="آخرین نسخه"></a>
   <a href="https://play.google.com/store/apps/details?id=com.zedsecure.vpn"><img src="https://img.shields.io/badge/Google%20Play-install-C7F24E?style=flat-square&labelColor=15170B" alt="گوگل پلی"></a>
