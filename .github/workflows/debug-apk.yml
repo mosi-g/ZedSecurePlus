@@ -29,8 +29,10 @@ jobs:
           ls -lh "$APK"
           sha256sum "$APK"
           unzip -l "$APK" | grep -F "lib/arm64-v8a/libaether.so"
+      - name: Name it for people
+        run: cp app/build/outputs/apk/debug/app-arm64-v8a-debug.apk "ZedSecure+-debug-arm64-v8a.apk"
       - uses: actions/upload-artifact@v7
         with:
-          name: zedsecure-debug-arm64
-          path: app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+          name: ZedSecure+-debug-arm64
+          path: ZedSecure+-debug-arm64-v8a.apk
           retention-days: 14

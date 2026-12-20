@@ -79,7 +79,7 @@ internal fun AboutPage(contentPadding: PaddingValues, modifier: Modifier) {
                 art = SettingsArts.GitHub,
             ) { platform.openUri(FORK_URL) }
         }
-        AboutFootnote("This is a fork of the original ZedSecure with the Xray core added.")
+        AboutFootnote("This is a fork of the original ZedSecure with the PattNG kernel added.")
         SettingsGroup(stringResource(Res.string.about_source_title)) {
             SettingsMenuRow(
                 title = stringResource(Res.string.about_source_app),

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">ZedSecure</string>
+    <string name="app_name">ZedSecure+</string>
     <string name="nav_home">Inicio</string>
     <string name="nav_servers">Servidores</string>
     <string name="servers_count">%1$d servidores</string>

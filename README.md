@@ -6,7 +6,7 @@
 
 <p align="center">Every way through, in one app.</p>
 
-<p align="center"><b>This is a fork</b> of <a href="https://github.com/CluvexStudio/ZedSecure">the original ZedSecure</a>, with the Xray core and <a href="https://github.com/patterniha/PattNG">PattNG</a> optimizations added. Maintained by <b>mosi</b> — <a href="https://github.com/mostafajr445-stack/ZedSecurePlus">this repository</a>.</p>
+<p align="center"><b>This is a fork</b> of <a href="https://github.com/CluvexStudio/ZedSecure">the original ZedSecure</a>, with the <a href="https://github.com/patterniha/PattNG">PattNG</a> core added and <code>pattng</code> optimizations. Maintained by <b>mosi</b> — <a href="https://github.com/mostafajr445-stack/ZedSecurePlus">this repository</a>.</p>
 
 <p align="center">
   <a href="https://github.com/CluvexStudio/ZedSecure/releases/latest"><img src="https://img.shields.io/github/v/release/CluvexStudio/ZedSecure?style=flat-square&color=C7F24E&labelColor=15170B&label=release" alt="Latest release"></a>

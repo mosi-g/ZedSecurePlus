@@ -111,6 +111,6 @@ jobs:
           TAG="v$V"
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "ZedSecure+ $V" \
-              --notes "Fork of [CluvexStudio/ZedSecure](https://github.com/CluvexStudio/ZedSecure) with the Xray core and [PattNG](https://github.com/patterniha/PattNG) optimizations."
+              --notes "Fork of [CluvexStudio/ZedSecure](https://github.com/CluvexStudio/ZedSecure) with the [PattNG](https://github.com/patterniha/PattNG) core and \`pattng\` optimizations added."
           fi
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" dist/* --clobber
