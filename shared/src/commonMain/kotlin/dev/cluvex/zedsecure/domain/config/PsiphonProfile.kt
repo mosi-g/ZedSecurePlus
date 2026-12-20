@@ -25,6 +25,12 @@ data class PsiphonProfile(
     val cdnIps: String = "",
 
     val cdnSni: String = "",
+
+    /** Cap parallel establishment workers and buffer/CPU thread use. */
+    val lowPower: Boolean = true,
+
+    /** MahsaNG-style aggressive establishment: faster, but hungrier. */
+    val aggressive: Boolean = false,
 )
 
 object PsiphonConfigBuilder {
@@ -83,7 +89,26 @@ object PsiphonConfigBuilder {
             put("LocalSocksProxyPort", socksPort)
             put("LocalHttpProxyPort", httpPort)
             put("EmitDiagnosticNotices", true)
-            put("EmitDiagnosticNetworkParameters", true)
+            // Network parameter notices are verbose and not needed for the
+            // in-app log; skipping them trims core -> UI chatter.
+            put("EmitDiagnosticNetworkParameters", false)
+            put("TunnelPoolSize", 1)
+            if (profile.aggressive) {
+                put("AggressiveEstablishment", true)
+            } else if (profile.lowPower) {
+                // Core defaults to 10 parallel connection workers with no cap
+                // on intensive protocols. Six workers (also as a tactics cap),
+                // at most two intensive attempts at once, and the core's own
+                // small-buffer / few-thread switches cut establishment CPU and
+                // radio wakeups without serialising reconnects.
+                put("ConnectionWorkerPoolSize", 6)
+                put("ConnectionWorkerPoolMaxSize", 6)
+                put("LimitIntensiveConnectionWorkers", 2)
+                put("StaggerConnectionWorkersMilliseconds", 150)
+                put("LimitMeekBufferSizes", true)
+                put("LimitCPUThreads", true)
+                put("LimitRelayBufferSizes", true)
+            }
 
             if (region.isNotEmpty()) put("EgressRegion", region)
 
@@ -134,7 +159,9 @@ object PsiphonConfigBuilder {
         }.filter { it.contains("QUIC") }
 
     private fun JsonObjectBuilder.putCdnFronting(profile: PsiphonProfile) {
-        val addresses = ipCandidates(profile.cdnIps)
+        // The in-app scanner stores winners fastest-first; handing the core a
+        // short list keeps its own CDN scan from re-probing stale addresses.
+        val addresses = ipCandidates(profile.cdnIps).take(8)
         val serverNames = sniCandidates(profile.cdnSni)
         if (addresses.isEmpty()) {
             put("FrontedMeekCDNScanUseBuiltInSpec", true)

@@ -596,6 +596,13 @@
     <string name="psiphon_mode">Mode</string>
     <string name="psiphon_cdn_ips">CDN IPs (one per line)</string>
     <string name="psiphon_cdn_sni">CDN SNI hostnames (one per line)</string>
+    <string name="psiphon_scan_ips">Scan for fast CDN IPs</string>
+    <string name="psiphon_scanning">Scanning…</string>
+    <string name="psiphon_scan_progress">Tested %1 of %2 · %3 reachable</string>
+    <string name="psiphon_scan_found">Kept %1 fastest IPs · best %2 ms</string>
+    <string name="psiphon_scan_none">No reachable CDN IP found; keeping your list</string>
+    <string name="psiphon_low_power">Low power (less CPU &amp; battery)</string>
+    <string name="psiphon_aggressive">Aggressive connect (faster, hungrier)</string>
     <string name="dns_tunnel_add_title">Add DNS tunnel</string>
     <string name="dns_tunnel_engine">Engine</string>
     <string name="dns_tunnel_domain">Tunnel domain</string>

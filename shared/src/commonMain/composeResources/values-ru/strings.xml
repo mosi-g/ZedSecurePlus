@@ -597,6 +597,13 @@
     <string name="psiphon_mode">Режим</string>
     <string name="psiphon_cdn_ips">CDN IP (по одному на строку)</string>
     <string name="psiphon_cdn_sni">CDN SNI-хосты (по одному на строку)</string>
+    <string name="psiphon_scan_ips">Сканировать быстрые CDN IP</string>
+    <string name="psiphon_scanning">Сканирование…</string>
+    <string name="psiphon_scan_progress">Проверено %1 из %2 · доступно %3</string>
+    <string name="psiphon_scan_found">Сохранено %1 быстрых IP · лучший %2 мс</string>
+    <string name="psiphon_scan_none">Доступных CDN IP не найдено; список сохранён</string>
+    <string name="psiphon_low_power">Энергосбережение (меньше CPU и батареи)</string>
+    <string name="psiphon_aggressive">Агрессивное подключение (быстрее, затратнее)</string>
     <string name="dns_tunnel_add_title">Добавить DNS-туннель</string>
     <string name="dns_tunnel_engine">Движок</string>
     <string name="dns_tunnel_domain">Домен туннеля</string>

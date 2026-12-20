@@ -126,6 +126,8 @@ Psiphon
 -------
 Source: https://github.com/Psiphon-Labs/psiphon-tunnel-core
 License: GPL-3.0
+The aggressive-establishment option follows MahsaNG's Psiphon settings:
+https://github.com/GFW-knocker/MahsaNG (GPL-3.0)
 
 Tor, obfs4proxy, Snowflake
 --------------------------

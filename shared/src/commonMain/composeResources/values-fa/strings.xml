@@ -589,6 +589,13 @@
     <string name="psiphon_mode">حالت</string>
     <string name="psiphon_cdn_ips">IPهای CDN (هر خط یکی)</string>
     <string name="psiphon_cdn_sni">نام‌های SNI مربوط به CDN (هر خط یکی)</string>
+    <string name="psiphon_scan_ips">اسکن IPهای سریع CDN</string>
+    <string name="psiphon_scanning">در حال اسکن…</string>
+    <string name="psiphon_scan_progress">%1 از %2 تست شد · %3 قابل دسترس</string>
+    <string name="psiphon_scan_found">%1 IP سریع نگه داشته شد · بهترین %2 میلی‌ثانیه</string>
+    <string name="psiphon_scan_none">IP قابل دسترسی پیدا نشد؛ لیست شما حفظ شد</string>
+    <string name="psiphon_low_power">کم‌مصرف (CPU و باتری کمتر)</string>
+    <string name="psiphon_aggressive">اتصال تهاجمی (سریع‌تر، پرمصرف‌تر)</string>
     <string name="dns_tunnel_add_title">افزودن تونل DNS</string>
     <string name="dns_tunnel_engine">موتور</string>
     <string name="dns_tunnel_domain">دامنهٔ تونل</string>

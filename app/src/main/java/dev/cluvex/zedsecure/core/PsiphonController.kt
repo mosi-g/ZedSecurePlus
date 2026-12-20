@@ -15,6 +15,8 @@ class PsiphonController(
 ) {
     private val active = AtomicBoolean(false)
     private var tunnel: PsiphonTunnel? = null
+    @Volatile private var lastDiagnostic: String = ""
+    @Volatile private var lastDiagnosticAt: Long = 0L
 
     val isRunning: Boolean get() = active.get()
 
@@ -29,6 +31,13 @@ class PsiphonController(
         }
 
         override fun onDiagnosticMessage(message: String) {
+            // The core can repeat the same diagnostic many times while it is
+            // hunting for a server; logging every copy wastes CPU and floods
+            // the in-app log without adding information.
+            val now = System.currentTimeMillis()
+            if (message == lastDiagnostic && now - lastDiagnosticAt < 3_000L) return
+            lastDiagnostic = message
+            lastDiagnosticAt = now
             Log.i(TAG, message)
         }
 
