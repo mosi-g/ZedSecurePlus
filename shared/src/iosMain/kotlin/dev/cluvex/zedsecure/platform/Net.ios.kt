@@ -123,18 +123,3 @@ internal actual suspend fun tcpConnectMillis(host: String, port: Int, timeoutMs:
     PosixNet.shut(fd)
     elapsed
 }
-
-internal actual suspend fun tlsProbe(
-    host: String,
-    port: Int,
-    sni: String,
-    verifyHostnames: List<String>,
-    checkCertificate: Boolean,
-    timeoutMs: Int,
-): TlsProbe? {
-    // iOS has no raw TLS handshake with certificate inspection wired up in
-    // this layer yet, so reachability is reported as a valid (unverified)
-    // result instead of a match. Android/desktop do the full TLS probe.
-    val millis = tcpConnectMillis(host, port, timeoutMs)
-    return if (millis < 0) null else TlsProbe(millis = millis, certificateMatches = false)
-}

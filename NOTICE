@@ -126,11 +126,6 @@ Psiphon
 -------
 Source: https://github.com/Psiphon-Labs/psiphon-tunnel-core
 License: GPL-3.0
-The aggressive-establishment option and the Mahsa-style CDN IP scanner
-(provider choice, probing SNI, certificate check, match/valid/failed
-results) follow MahsaNG's Psiphon settings and Mahsa IP Scanner; the
-scanner is an independent reimplementation, no MahsaNG code is copied:
-https://github.com/GFW-knocker/MahsaNG (GPL-3.0)
 
 Tor, obfs4proxy, Snowflake
 --------------------------

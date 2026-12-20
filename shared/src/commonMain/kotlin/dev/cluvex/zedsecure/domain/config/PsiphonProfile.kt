@@ -25,18 +25,6 @@ data class PsiphonProfile(
     val cdnIps: String = "",
 
     val cdnSni: String = "",
-
-    /** Mahsa-style scanner provider: akamai (default), fastly, bunny, cloudflare or custom. */
-    val cdnProvider: String = PsiphonConfigBuilder.CDN_AKAMAI,
-
-    /** Verify the CDN edge certificate chain while scanning. */
-    val cdnCheckCertificate: Boolean = true,
-
-    /** Cap parallel establishment workers and buffer/CPU thread use. */
-    val lowPower: Boolean = true,
-
-    /** MahsaNG-style aggressive establishment: faster, but hungrier. */
-    val aggressive: Boolean = false,
 )
 
 object PsiphonConfigBuilder {
@@ -45,34 +33,6 @@ object PsiphonConfigBuilder {
     const val MODE_DIRECT = "direct"
 
     val MODES = listOf(MODE_AUTO, MODE_CDN, MODE_DIRECT)
-
-    const val CDN_AKAMAI = "akamai"
-    const val CDN_FASTLY = "fastly"
-    const val CDN_BUNNY = "bunny"
-    const val CDN_CLOUDFLARE = "cloudflare"
-    const val CDN_CUSTOM = "custom"
-
-    val CDN_PROVIDERS = listOf(CDN_AKAMAI, CDN_FASTLY, CDN_BUNNY, CDN_CLOUDFLARE, CDN_CUSTOM)
-
-    fun cdnProvider(raw: String): String =
-        raw.trim().lowercase().takeIf { it in CDN_PROVIDERS } ?: CDN_AKAMAI
-
-    /** Probing SNI used when the profile does not carry one yet. */
-    fun defaultProbeSni(provider: String): String = "www.python.org"
-
-    /**
-     * Hostnames the edge certificate is expected to cover. Akamai edges serve
-     * the generic a248.e.akamai.net certificate regardless of the probing SNI,
-     * so that name — not the SNI — is what a match is checked against, and it
-     * is also handed to the core as a verify name.
-     */
-    fun cdnVerifyHostnames(provider: String): List<String> = when (cdnProvider(provider)) {
-        CDN_AKAMAI -> listOf("a248.e.akamai.net")
-        CDN_FASTLY -> listOf("fastly.net", "*.fastly.net")
-        CDN_BUNNY -> listOf("b-cdn.net", "*.b-cdn.net", "bunnycdn.com")
-        CDN_CLOUDFLARE -> listOf("cloudflare.com", "*.cloudflare.com")
-        else -> emptyList()
-    }
 
     private val CDN_PROTOCOLS = listOf(
         "FRONTED-MEEK-CDN-OSSH",
@@ -123,26 +83,7 @@ object PsiphonConfigBuilder {
             put("LocalSocksProxyPort", socksPort)
             put("LocalHttpProxyPort", httpPort)
             put("EmitDiagnosticNotices", true)
-            // Network parameter notices are verbose and not needed for the
-            // in-app log; skipping them trims core -> UI chatter.
-            put("EmitDiagnosticNetworkParameters", false)
-            put("TunnelPoolSize", 1)
-            if (profile.aggressive) {
-                put("AggressiveEstablishment", true)
-            } else if (profile.lowPower) {
-                // Core defaults to 10 parallel connection workers with no cap
-                // on intensive protocols. Six workers (also as a tactics cap),
-                // at most two intensive attempts at once, and the core's own
-                // small-buffer / few-thread switches cut establishment CPU and
-                // radio wakeups without serialising reconnects.
-                put("ConnectionWorkerPoolSize", 6)
-                put("ConnectionWorkerPoolMaxSize", 6)
-                put("LimitIntensiveConnectionWorkers", 2)
-                put("StaggerConnectionWorkersMilliseconds", 150)
-                put("LimitMeekBufferSizes", true)
-                put("LimitCPUThreads", true)
-                put("LimitRelayBufferSizes", true)
-            }
+            put("EmitDiagnosticNetworkParameters", true)
 
             if (region.isNotEmpty()) put("EgressRegion", region)
 
@@ -193,23 +134,16 @@ object PsiphonConfigBuilder {
         }.filter { it.contains("QUIC") }
 
     private fun JsonObjectBuilder.putCdnFronting(profile: PsiphonProfile) {
-        // The in-app scanner stores its top 16 winners fastest-first. The
-        // core tries, in order: cached working candidates, these user scan
-        // candidates (each IP with the SNI and again with SNI omitted), the
-        // dial override below, and finally its built-in CDN corpus.
-        val addresses = ipCandidates(profile.cdnIps).take(16)
+        val addresses = ipCandidates(profile.cdnIps)
         val serverNames = sniCandidates(profile.cdnSni)
-            .ifEmpty { listOf(defaultProbeSni(profile.cdnProvider)) }
-        if (addresses.isNotEmpty()) {
+        if (addresses.isEmpty()) {
+            put("FrontedMeekCDNScanUseBuiltInSpec", true)
+        } else {
             put("FrontedMeekCDNScanSpec", buildJsonObject {
                 putJsonArray("IPCandidates") { addresses.forEach { add(it) } }
                 if (serverNames.isNotEmpty()) putJsonArray("SNIServerNames") { serverNames.forEach { add(it) } }
             })
         }
-        // MahsaNG's "add built-in configs" stays on even when scanned IPs are
-        // present, so the core still has its built-in Akamai/Fastly/Bunny/
-        // Cloudflare candidate corpus to fall back to after the user's IPs.
-        put("FrontedMeekCDNScanUseBuiltInSpec", true)
         val dialAddresses = addresses.ifEmpty { serverNames }
         if (dialAddresses.isEmpty() || serverNames.isEmpty()) return
         putJsonArray("FrontedMeekDialOverrides") {
@@ -218,19 +152,7 @@ object PsiphonConfigBuilder {
                 putJsonArray("MatchDialAddressRegexes") { add(".*") }
                 putJsonArray("DialAddresses") { dialAddresses.forEach { add(it) } }
                 put("SNIServerName", serverNames.first())
-                putJsonArray("VerifyServerNames") {
-                    (cdnVerifyHostnames(profile.cdnProvider) + serverNames)
-                        .distinct().forEach { add(it) }
-                }
-                // MahsaNG runs with "skip cert verification" on: an Akamai
-                // edge answering for SNI www.python.org presents a generic
-                // Akamai certificate that does not cover that SNI (or
-                // a248.e.akamai.net), so verifying against those names
-                // rejects working edges and CDN fronting never connects.
-                // The meek Host header and the SSH handshake inside still
-                // authenticate the Psiphon server.
-                put("SkipCertVerify", true)
-                putJsonArray("ALPNProtocols") { add("http/1.1") }
+                putJsonArray("VerifyServerNames") { serverNames.forEach { add(it) } }
             }
         }
     }
