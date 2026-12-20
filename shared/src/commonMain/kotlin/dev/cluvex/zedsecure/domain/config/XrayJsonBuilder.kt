@@ -189,8 +189,9 @@ object XrayJsonBuilder {
         port = port,
         user = "a" + dev.cluvex.zedsecure.platform.secureRandomToken(11),
         pass = dev.cluvex.zedsecure.platform.secureRandomToken(24),
-        finalMask = profile.finalMask,
-        tcpUserTimeout = profile.tcpUserTimeout.takeIf { profile.connectsOverTcp } ?: 0,
+        // No exit-node finalMask / dialMode settings on Aether profiles:
+        // the egress is the app's plain freedom outbound, and chaining is
+        // done by the chain profiles around the tunnel.
     )
 
     const val TAG_EGRESS_IN = "aether-egress"

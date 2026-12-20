@@ -285,3 +285,18 @@ scanner uses it as part of its default list.
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
+
+Aether
+------
+Source: https://github.com/CluvexStudio/Aether (release pinned in
+tools/cores.txt), with the Aether profile settings and WARP-key flow adapted
+from PattNG: https://github.com/patterniha/PattNG
+License: AGPL-3.0 (Aether), GPL-3.0 (PattNG)
+
+Shipped unmodified as `libaether.so` in `app/src/main/jniLibs/<abi>/` on
+Android and as the `aether` / `aether.exe` binary in the desktop builds: a
+standalone executable the app runs as a separate process and talks to only
+over a local SOCKS5 port and its command line. It is not linked into the app.
+Only the `aether` binary is taken from the upstream archive; its `pt/`
+transports are not shipped. The corresponding source is the pinned release
+above; the full license text is in that repository's LICENSE file.

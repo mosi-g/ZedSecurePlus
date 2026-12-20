@@ -4,6 +4,7 @@ package dev.cluvex.zedsecure.ui.servers
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -51,8 +52,6 @@ import dev.cluvex.zedsecure.domain.config.AetherCommand
 import dev.cluvex.zedsecure.domain.config.AetherFingerprint
 import dev.cluvex.zedsecure.domain.config.AetherProblem
 import dev.cluvex.zedsecure.domain.config.AetherProfile
-import dev.cluvex.zedsecure.domain.config.PsiphonConfigBuilder
-import dev.cluvex.zedsecure.domain.config.VpnProfile
 import dev.cluvex.zedsecure.shared.resources.*
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.ui.components.PickerField
@@ -67,7 +66,6 @@ import org.jetbrains.compose.resources.stringResource
 fun AetherSheet(
     initial: AetherProfile? = null,
     initialName: String = "",
-    profiles: List<VpnProfile> = emptyList(),
     sessionUsesAether: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (name: String, AetherProfile) -> Unit,
@@ -85,7 +83,21 @@ fun AetherSheet(
     var apiAddress by remember { mutableStateOf("") }
     var apiSni by remember { mutableStateOf("") }
     var apiHost by remember { mutableStateOf("") }
+    var apiFragment by remember { mutableStateOf(false) }
+    var apiFragmentSize by remember { mutableStateOf("") }
+    var apiFragmentDelay by remember { mutableStateOf("") }
+    var apiEch by remember { mutableStateOf(false) }
+    var apiEchDns by remember { mutableStateOf("") }
+    var apiEchDomain by remember { mutableStateOf("") }
+    var apiFingerprint by remember { mutableStateOf(AetherFingerprint.CHROME.id) }
+    val copiedText = stringResource(Res.string.copied)
     var keyKind by remember { mutableStateOf(AetherKeys.kindOf(p.protocol)) }
+    var endpointAddress by remember {
+        mutableStateOf(dev.cluvex.zedsecure.domain.config.AetherEndpoint.parse(p.endpoint)?.host.orEmpty())
+    }
+    var endpointPort by remember {
+        mutableStateOf(dev.cluvex.zedsecure.domain.config.AetherEndpoint.parse(p.endpoint)?.port?.toString().orEmpty())
+    }
     val busy = job?.isActive == true
 
     fun note(line: String) {
@@ -93,9 +105,6 @@ fun AetherSheet(
         while (log.size > 300) log.removeAt(0)
     }
 
-    val exits = remember(profiles) {
-        profiles.filter { it.canCarryChain && !it.isAether && !it.isCrossChain && !it.isAutoSelect }
-    }
     val scanFound = stringResource(Res.string.aether_scan_found, "%s")
     val scanHops = stringResource(Res.string.aether_scan_found_hops, "%1", "%2")
     val scanNone = stringResource(Res.string.aether_scan_none)
@@ -201,16 +210,6 @@ fun AetherSheet(
                         onSelect = { p = p.copy(obfuscation = it) },
                     )
                 }
-                if (p.takesHandshakeVia) {
-                    SwitchRow(Res.string.aether_handshake, p.handshakeRegion != null) { on ->
-                        p = p.copy(handshakeVia = if (on) "DE" else "")
-                    }
-                    if (p.handshakeRegion != null) {
-                        PsiphonCountryField(selected = p.handshakeVia, onSelect = { p = p.copy(handshakeVia = it) })
-                        Hint(Res.string.aether_handshake_hint)
-                    }
-                }
-
                 Label(Res.string.aether_section_endpoint)
                 if (p.twoHops) {
                     Field(p.outer, Res.string.aether_outer, Res.string.aether_hop_hint) { p = p.copy(outer = it) }
@@ -225,7 +224,14 @@ fun AetherSheet(
                         Hint(Res.string.aether_nat64_hint)
                     }
                 } else {
-                    Field(p.endpoint, Res.string.aether_endpoint, Res.string.aether_endpoint_hint) { p = p.copy(endpoint = it) }
+                    Field(endpointAddress, Res.string.aether_address, Res.string.aether_endpoint_hint) { address ->
+                        endpointAddress = address
+                        p = p.copy(endpoint = endpointOf(address, endpointPort))
+                    }
+                    Field(endpointPort, Res.string.aether_port, number = true) { port ->
+                        endpointPort = port.filter(Char::isDigit).take(5)
+                        p = p.copy(endpoint = endpointOf(endpointAddress, endpointPort))
+                    }
                 }
                 OutlinedButton(
                     enabled = !busy && tools?.supported == true,
@@ -236,6 +242,12 @@ fun AetherSheet(
                         job = scope.launch {
                             target.scan(p) { note(it) }
                                 .onSuccess { found ->
+                                    if (found.outer.isEmpty()) {
+                                        dev.cluvex.zedsecure.domain.config.AetherEndpoint.parse(found.endpoint)?.let { foundEndpoint ->
+                                            endpointAddress = foundEndpoint.host
+                                            endpointPort = foundEndpoint.port.toString()
+                                        }
+                                    }
                                     p = when {
                                         found.outer.isNotEmpty() -> p.copy(outer = found.outer, inner = found.inner)
                                         else -> p.copy(endpoint = found.endpoint)
@@ -250,60 +262,6 @@ fun AetherSheet(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(stringResource(if (busy) Res.string.aether_scanning else Res.string.aether_scan)) }
-            }
-
-            Label(Res.string.aether_section_exit)
-            if (p.psiphon == Aether.OFF && p.tor == Aether.OFF && !p.usesHandshakeVia) {
-                PickerField(
-                    label = stringResource(Res.string.aether_exit),
-                    options = listOf("" to stringResource(Res.string.aether_exit_direct)) + exits.map { it.id to it.name },
-                    selected = p.exitProfileId.takeIf { id -> exits.any { it.id == id } }.orEmpty(),
-                    onSelect = { p = p.copy(exitProfileId = it) },
-                )
-                Hint(Res.string.aether_exit_hint)
-                if (p.exitProfileId.isBlank()) {
-                    PresetField(
-                        p.finalMask,
-                        Res.string.aether_final_mask,
-                        Aether.FINAL_MASK_PRESETS.map { it to it },
-                        "",
-                    ) { p = p.copy(finalMask = it) }
-                    if (p.connectsOverTcp) {
-                        Field(
-                            p.tcpUserTimeout.takeIf { it > 0 }?.toString().orEmpty(),
-                            Res.string.aether_tcp_timeout,
-                            number = true,
-                        ) { text -> p = p.copy(tcpUserTimeout = text.filter(Char::isDigit).take(7).toIntOrNull() ?: 0) }
-                    }
-                }
-            }
-            if (p.exitProfileId.isBlank()) {
-                PickerField(
-                    label = stringResource(Res.string.aether_psiphon),
-                    options = Aether.CARRIER_MODES.map { it to carrierLabel(it, psiphon = true) },
-                    selected = p.psiphon,
-                    onSelect = { p = p.copy(psiphon = it, tor = if (it != Aether.OFF) Aether.OFF else p.tor) },
-                )
-                if (p.psiphon != Aether.OFF || p.usesHandshakeVia) {
-                    if (p.psiphon != Aether.OFF) PsiphonCountryField(selected = p.psiphonRegion, onSelect = { p = p.copy(psiphonRegion = it) })
-                    PickerField(
-                        label = stringResource(Res.string.psiphon_mode),
-                        options = PsiphonConfigBuilder.MODES.map { it to it },
-                        selected = p.psiphonMode,
-                        onSelect = { p = p.copy(psiphonMode = it) },
-                    )
-                    if (p.psiphonMode != PsiphonConfigBuilder.MODE_DIRECT) {
-                        Field(p.psiphonCdnIps, Res.string.psiphon_cdn_ips) { p = p.copy(psiphonCdnIps = it) }
-                        if (p.psiphonCdnIps.isNotBlank()) Field(p.psiphonCdnSni, Res.string.psiphon_cdn_sni) { p = p.copy(psiphonCdnSni = it) }
-                    }
-                }
-                PickerField(
-                    label = stringResource(Res.string.aether_tor),
-                    options = Aether.CARRIER_MODES.map { it to carrierLabel(it, psiphon = false) },
-                    selected = p.tor,
-                    onSelect = { p = p.copy(tor = it, psiphon = if (it != Aether.OFF) Aether.OFF else p.psiphon) },
-                )
-                if (p.tor != Aether.OFF) Hint(Res.string.aether_tor_note)
             }
 
             if (p.warpUsed) {
@@ -336,6 +294,26 @@ fun AetherSheet(
                 ) { apiAddress = it }
                 Field(apiSni, Res.string.aether_api_sni) { apiSni = it }
                 Field(apiHost, Res.string.aether_api_host) { apiHost = it }
+                SwitchRow(Res.string.aether_fragment, apiFragment) { apiFragment = it }
+                if (apiFragment) {
+                    Field(apiFragmentSize, Res.string.aether_fragment_size) { apiFragmentSize = it }
+                    Field(apiFragmentDelay, Res.string.aether_fragment_delay) { apiFragmentDelay = it }
+                }
+                SwitchRow(Res.string.aether_ech, apiEch) { apiEch = it }
+                if (apiEch) {
+                    PresetField(apiEchDns, Res.string.aether_ech_dns, Aether.ECH_DNS_PRESETS.map { it to it }, Aether.DEFAULT_ECH_DNS) {
+                        apiEchDns = it
+                    }
+                    PresetField(apiEchDomain, Res.string.aether_ech_domain, Aether.ECH_DOMAIN_PRESETS.map { it to it }, Aether.DEFAULT_ECH_DOMAIN) {
+                        apiEchDomain = it
+                    }
+                }
+                PickerField(
+                    label = stringResource(Res.string.aether_fingerprint),
+                    options = AetherFingerprint.entries.map { it.id to fingerprintLabel(it) },
+                    selected = apiFingerprint,
+                    onSelect = { apiFingerprint = it },
+                )
                 OutlinedButton(
                     enabled = !busy && tools?.supported == true,
                     onClick = {
@@ -343,7 +321,19 @@ fun AetherSheet(
                         val target = tools ?: return@OutlinedButton
                         log.clear()
                         job = scope.launch {
-                            target.register(keyKind, AetherApi(apiAddress, apiSni, apiHost)) { note(it) }
+                            target.register(
+                                keyKind,
+                                AetherApi(
+                                    apiAddress, apiSni, apiHost,
+                                    fragment = apiFragment,
+                                    fragmentSize = apiFragmentSize,
+                                    fragmentDelay = apiFragmentDelay,
+                                    ech = apiEch,
+                                    echDns = apiEchDns,
+                                    echDomain = apiEchDomain,
+                                    fingerprint = apiFingerprint,
+                                ),
+                            ) { note(it) }
                                 .onSuccess { note(keysDone); platform.toast(keysDone) }
                                 .onFailure { e ->
                                     val text = keysFailed.replace("%s", e.message.orEmpty())
@@ -359,7 +349,13 @@ fun AetherSheet(
             if (tools?.supported != true) Hint(Res.string.aether_unavailable)
 
             if (log.isNotEmpty()) {
-                Label(Res.string.aether_log)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { Label(Res.string.aether_log) }
+                    TextButton(onClick = {
+                        platform.copyToClipboard(log.joinToString("\n"))
+                        platform.toast(copiedText)
+                    }) { Text(stringResource(Res.string.action_copy)) }
+                }
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -380,6 +376,20 @@ fun AetherSheet(
                     Field(p.dns, Res.string.aether_dns, Res.string.aether_dns_hint) { p = p.copy(dns = it) }
                     Field(p.exitLoc, Res.string.aether_exit_loc, Res.string.aether_exit_loc_hint) { p = p.copy(exitLoc = it) }
                 }
+                OutlinedTextField(
+                    value = AetherCommand.preview(p),
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text(stringResource(Res.string.aether_command)) },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    minLines = 2,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(onClick = {
+                    platform.copyToClipboard(AetherCommand.preview(p))
+                    platform.toast(copiedText)
+                }) { Text(stringResource(Res.string.action_copy)) }
                 OutlinedTextField(
                     value = p.command,
                     onValueChange = { p = p.copy(command = it) },
@@ -526,16 +536,6 @@ private fun fingerprintLabel(fingerprint: AetherFingerprint): String = when (fin
 }
 
 @Composable
-private fun carrierLabel(mode: String, psiphon: Boolean): String = stringResource(
-    when (mode) {
-        Aether.CHAIN -> if (psiphon) Res.string.aether_carrier_chain_psiphon else Res.string.aether_carrier_chain_tor
-        Aether.REVERSE -> if (psiphon) Res.string.aether_carrier_reverse_psiphon else Res.string.aether_carrier_reverse_tor
-        Aether.ONLY -> if (psiphon) Res.string.aether_carrier_only_psiphon else Res.string.aether_carrier_only_tor
-        else -> Res.string.aether_off
-    },
-)
-
-@Composable
 private fun keyKindLabel(kind: String): String = when (kind) {
     AetherKeys.ALL -> stringResource(Res.string.aether_keys_all)
     "masque" -> "MASQUE"
@@ -546,9 +546,8 @@ private fun keyKindLabel(kind: String): String = when (kind) {
 }
 
 private fun problemText(problem: AetherProblem): StringResource = when (problem) {
-    AetherProblem.TorAndPsiphon -> Res.string.aether_problem_tor_psiphon
-    AetherProblem.ExitWithCarrier -> Res.string.aether_problem_exit_carrier
-    AetherProblem.PsiphonNeedsMasque, AetherProblem.TorNeedsMasque -> Res.string.aether_problem_needs_masque
+    AetherProblem.TorAndPsiphon, AetherProblem.ExitWithCarrier,
+    AetherProblem.PsiphonNeedsMasque, AetherProblem.TorNeedsMasque -> Res.string.aether_problem_endpoint
     AetherProblem.MasqueSni -> Res.string.aether_problem_sni
     AetherProblem.Fragment -> Res.string.aether_problem_fragment
     AetherProblem.Endpoint, AetherProblem.Hop -> Res.string.aether_problem_endpoint
@@ -558,6 +557,14 @@ private fun problemText(problem: AetherProblem): StringResource = when (problem)
     AetherProblem.Nat64 -> Res.string.aether_problem_nat64
     AetherProblem.EchDns -> Res.string.aether_problem_ech_dns
     AetherProblem.EchDomain -> Res.string.aether_problem_ech_domain
-    AetherProblem.FinalMask -> Res.string.aether_problem_final_mask
+    AetherProblem.FinalMask -> Res.string.aether_problem_endpoint
     AetherProblem.Command -> Res.string.aether_problem_command
+}
+
+private fun endpointOf(address: String, port: String): String {
+    val host = address.trim().removeSurrounding("[", "]")
+    val number = port.trim()
+    if (host.isEmpty() && number.isEmpty()) return ""
+    val shown = if (':' in host) "[$host]" else host
+    return if (number.isEmpty()) shown else "$shown:$number"
 }

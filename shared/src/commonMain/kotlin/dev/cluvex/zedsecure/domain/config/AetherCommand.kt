@@ -180,15 +180,6 @@ object AetherLink {
             outer = if (two) outer?.toString().orEmpty() else "",
             inner = if (two) inner?.toString().orEmpty() else "",
             nat64 = query["nat64"]?.takeIf { protocol == Aether.PROTOCOL_WG_OVER_MASQUE }?.let { Aether.nat64Of(it) }.orEmpty(),
-            handshakeVia = query["handshake_via"]?.trim()?.uppercase()?.takeIf { it.length == 2 && it.all(Char::isLetter) }.orEmpty(),
-            psiphon = query["psiphon"]?.takeIf { it in Aether.CARRIER_MODES } ?: Aether.OFF,
-            psiphonMode = query["psiphon_mode"]?.takeIf { it in PsiphonConfigBuilder.MODES } ?: PsiphonConfigBuilder.MODE_AUTO,
-            psiphonCdnIps = query["cdn_ips"].orEmpty(),
-            psiphonCdnSni = query["cdn_sni"].orEmpty(),
-            psiphonRegion = query["region"].orEmpty().uppercase(),
-            tor = query["tor"]?.takeIf { it in Aether.CARRIER_MODES } ?: Aether.OFF,
-            finalMask = query["fm"].orEmpty(),
-            tcpUserTimeout = query["tut"]?.toIntOrNull()?.takeIf { it > 0 } ?: 0,
         )
         return name to profile
     }
@@ -216,22 +207,11 @@ object AetherLink {
             if (p.fingerprint != AetherFingerprint.CHROME.id) query["fingerprint"] = p.fingerprint
             if (p.opener != Aether.AUTO && !p.onHttp2) query["opener"] = p.opener
         }
-        p.handshakeRegion?.takeIf { p.takesHandshakeVia }?.let { query["handshake_via"] = it }
         if (p.twoHops) {
             AetherEndpoint.parse(p.outer)?.let { query["outer"] = it.toString() }
             AetherEndpoint.parse(p.inner)?.let { query["inner"] = it.toString() }
         }
         if (p.protocol == Aether.PROTOCOL_WG_OVER_MASQUE) Aether.nat64Of(p.nat64)?.takeIf { it.isNotEmpty() }?.let { query["nat64"] = it }
-        if (p.psiphon != Aether.OFF || p.usesHandshakeVia) {
-            if (p.psiphon != Aether.OFF) query["psiphon"] = p.psiphon
-            query["psiphon_mode"] = p.psiphonMode
-            p.psiphonCdnIps.takeIf { it.isNotBlank() }?.let { query["cdn_ips"] = it }
-            p.psiphonCdnSni.takeIf { it.isNotBlank() }?.let { query["cdn_sni"] = it }
-            if (p.psiphon != Aether.OFF) p.psiphonRegion.takeIf { it.isNotBlank() }?.let { query["region"] = it }
-        }
-        if (p.tor != Aether.OFF) query["tor"] = p.tor
-        p.finalMask.takeIf { it.isNotBlank() }?.let { query["fm"] = it }
-        p.tcpUserTimeout.takeIf { it > 0 && p.connectsOverTcp }?.let { query["tut"] = it.toString() }
         val endpoint = if (p.twoHops) "" else AetherEndpoint.parse(p.endpoint)?.toString().orEmpty()
         val text = query.entries.joinToString("&") { "${it.key}=${encode(it.value)}" }
         return "${Aether.SCHEME}$endpoint?$text#${encode(name)}"

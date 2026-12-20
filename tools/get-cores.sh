@@ -15,7 +15,10 @@ fetch() {
   dir="$CACHE/$repo/$tag"
   base="https://github.com/$repo/releases/download/$tag"
   mkdir -p "$dir"
-  [ -s "$dir/SHA256SUMS" ] || curl -fsSL --retry 3 -o "$dir/SHA256SUMS" "$base/SHA256SUMS"
+  if [ ! -s "$dir/SHA256SUMS" ]; then
+    curl -fsSL --retry 3 -o "$dir/SHA256SUMS" "$base/SHA256SUMS" ||
+      curl -fsSL --retry 3 -o "$dir/SHA256SUMS" "$base/SHA256SUMS.txt"
+  fi
   want=$(awk -v a="$asset" '$2 == a || $2 == "*" a { print $1 }' "$dir/SHA256SUMS")
   [ -n "$want" ] || { echo "$asset is not in $repo $tag" >&2; exit 1; }
   if [ ! -s "$dir/$asset" ] || [ "$(digest "$dir/$asset")" != "$want" ]; then
@@ -74,6 +77,28 @@ pick() {
   cp "$src" "$to"
 }
 
+# The Aether core ships as the upstream release archive pinned in cores.txt
+# (checksum-verified by fetch). Only the aether binary is taken: the pt/
+# transports in the archive serve Aether's own Tor/Psiphon modes, which this
+# app does not use -- chaining goes through the app's chain profiles.
+fetch_aether() {
+  local asset=$1 to=$2 archive dest
+  archive=$(fetch aether "$asset")
+  dest="$CACHE/aether-unpack"
+  rm -rf "$dest"
+  mkdir -p "$dest"
+  case "$asset" in
+    *.zip) extract "$archive" "$dest" ;;
+    *) tar -xzf "$archive" -C "$dest" ;;
+  esac
+  if [ -f "$dest/aether.exe" ]; then
+    cp "$dest/aether.exe" "$to"
+  else
+    pick "$dest" aether "$to"
+  fi
+  chmod +x "$to"
+}
+
 case "$TARGET" in
   ios)
     dest="$ROOT/ios/Frameworks"
@@ -92,9 +117,14 @@ case "$TARGET" in
       for core in tor snispoof hev zedscan openconnect; do
         extract "$(fetch "$core" "$core-android-$abi.zip")" "$jni/$abi"
       done
-      if pinned aether; then
-        extract "$(fetch aether "aether-android-$abi.zip")" "$jni/$abi"
-      fi
+      # Upstream Aether has no 32-bit x86 Android build; that ABI simply
+      # ships without the core and the UI reports it unavailable there.
+      case "$abi" in
+        arm64-v8a) fetch_aether aether-android-arm64.tar.gz "$jni/$abi/libaether.so" ;;
+        armeabi-v7a) fetch_aether aether-android-armv7.tar.gz "$jni/$abi/libaether.so" ;;
+        x86_64) fetch_aether aether-android-x86_64.tar.gz "$jni/$abi/libaether.so" ;;
+        *) rm -f "$jni/$abi/libaether.so" ;;
+      esac
     done
     unpack "$(fetch zeptun zeptun-android-jniLibs.zip)" "$CACHE/zeptun-android"
     cp -r "$CACHE/zeptun-android/jniLibs/." "$jni/"
@@ -118,9 +148,10 @@ case "$TARGET" in
     cp "$(fetch psiphon "psiphon-linux$a")" "$bin/psiphon"
     tor_tree "$(fetch tor "tor-linux$a.zip")" "$bin/tor"
     chmod +x "$bin/xray" "$bin/hev-socks5-tunnel" "$bin/zeddns" "$bin/masterdns" "$bin/psiphon"
-    if pinned aether; then
-      cp "$(fetch aether "aether-linux$a")" "$bin/aether"
-      chmod +x "$bin/aether"
+    if [ "$TARGET" = linux-arm64 ]; then
+      fetch_aether aether-linux-arm64.tar.gz "$bin/aether"
+    else
+      fetch_aether aether-linux-x86_64.tar.gz "$bin/aether"
     fi
     ;;
   windows|windows-x86_64|windows-arm64)
@@ -146,8 +177,10 @@ case "$TARGET" in
     cp "$(fetch psiphon "psiphon-windows$a.exe")" "$bin/psiphon.exe"
     unpack "$(fetch openconnect openconnect-windows.zip)" "$bin/openconnect"
     tor_tree "$(fetch tor tor-windows.zip)" "$bin/tor"
-    if pinned aether; then
-      cp "$(fetch aether "aether-windows$a.exe")" "$bin/aether.exe"
+    if [ "$TARGET" = windows-arm64 ]; then
+      rm -f "$bin/aether.exe"
+    else
+      fetch_aether aether-windows-x86_64.zip "$bin/aether.exe"
     fi
     ;;
   macos-arm64|macos-x86_64)
@@ -163,10 +196,7 @@ case "$TARGET" in
     cp "$(fetch zedscan "libzedscan-macos-$arch.dylib")" "$bin/libzedscan.dylib"
     tor_tree "$(fetch tor "tor-macos-$arch.zip")" "$bin/tor"
     chmod +x "$bin/xray" "$bin/zeptun" "$bin/zeddns" "$bin/masterdns" "$bin/psiphon" "$bin/hev-socks5-tunnel"
-    if pinned aether; then
-      cp "$(fetch aether "aether-macos-$arch")" "$bin/aether"
-      chmod +x "$bin/aether"
-    fi
+    fetch_aether "aether-macos-$arch.tar.gz" "$bin/aether"
     ;;
   *)
     echo "unknown target $TARGET" >&2

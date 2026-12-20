@@ -1000,7 +1000,7 @@
 
     <string name="add_group_import">Import</string>
     <string name="add_free_badge">Free</string>
-    <string name="add_free_hint">Psiphon, Tor and Cloudflare WARP are free and need no server of your own. Everything else connects to your own server or subscription.</string>
+    <string name="add_free_hint">Aether, Psiphon and Tor are free and need no server of your own. Everything else connects to your own server or subscription.</string>
     <string name="add_group_tunnels">Tunnels</string>
     <string name="add_group_dns">DNS tunnels</string>
     <string name="add_group_vpn">VPN protocols</string>
@@ -1510,7 +1510,7 @@
     <string name="manual_vless_encryption">Encryption (VLESS Encryption, none if unused)</string>
     <string name="manual_hop_interval">Hop interval in seconds (e.g. 30 or 20-40)</string>
     <string name="manual_masque_warp">Cloudflare WARP</string>
-    <string name="manual_masque_warp_hint">WARP uses a registered device key instead of a username and password. Add one from Servers › Add › Cloudflare WARP.</string>
+    <string name="manual_masque_warp_hint">WARP uses a registered device key instead of a username and password. Add one from Servers › Add › Add Aether.</string>
     <string name="manual_masque_warp_private_key">Device private key (ECDSA P-256)</string>
     <string name="manual_masque_warp_public_key">Endpoint public key</string>
     <string name="manual_masque_http">HTTP version</string>
@@ -1521,13 +1521,13 @@
     <string name="manual_masque_extra">Extra masqueSettings JSON (optional)</string>
     <string name="manual_xdrive_hint">XDRIVE carries VLESS through a storage service. It needs VLESS Encryption on both sides; multiplexing is turned on for it automatically.</string>
     <string name="manual_xdrive_settings">xdriveSettings JSON (service, remoteFolder, secrets…)</string>
-    <string name="warp_add_title">Cloudflare WARP</string>
+    <string name="warp_add_title">Add Aether</string>
     <string name="warp_add_body">Registers a free WARP device with Cloudflare and adds it as a MASQUE server. If you are connected, registration goes through the current connection.</string>
     <string name="warp_add_terms">By adding WARP you accept Cloudflare's terms of service (cloudflare.com/application/terms).</string>
     <string name="warp_registering">Registering with Cloudflare…</string>
     <string name="warp_failed">Registration failed: %1$s</string>
     <string name="warp_add_action">Register</string>
-    <string name="warp_added">Cloudflare WARP added</string>
+    <string name="warp_added">Aether added</string>
     <string name="manual_core">Core</string>
     <string name="singbox_blocked_title">sing-box can't run this server:</string>
     <string name="singbox_blocker_protocol">sing-box has no %1$s</string>
@@ -2070,7 +2070,7 @@
     <string name="chain_serverless_not_first">A serverless config can only be the first link of a chain</string>
     <string name="chain_serverless_no_server">Add a server after the serverless config</string>
     <string name="chain_serverless_no_direct">The serverless config has no direct outbound to reach the next server through</string>
-    <string name="aether_title">Cloudflare WARP (Aether)</string>
+    <string name="aether_title">Aether</string>
     <string name="aether_section_tunnel">Tunnel</string>
     <string name="aether_section_censorship">Against censorship</string>
     <string name="aether_section_endpoint">Endpoint</string>
@@ -2115,6 +2115,8 @@
     <string name="aether_handshake_hint">The handshake goes through a Psiphon country, then the tunnel moves to the direct path</string>
     <string name="aether_endpoint">Endpoint (IP:port)</string>
     <string name="aether_endpoint_hint">Leave empty to scan when connecting</string>
+    <string name="aether_address">Address</string>
+    <string name="aether_port">Port</string>
     <string name="aether_outer">Outer hop (IP:port)</string>
     <string name="aether_inner">Inner hop (IP:port)</string>
     <string name="aether_hop_hint">Leave empty to scan</string>

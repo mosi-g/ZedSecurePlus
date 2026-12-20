@@ -993,7 +993,7 @@
 
     <string name="add_group_import">افزودن</string>
     <string name="add_free_badge">رایگان</string>
-    <string name="add_free_hint">سایفون، Tor و Cloudflare WARP رایگان هستند و سرور شخصی لازم ندارند. بقیهٔ روش‌ها به سرور یا اشتراک خودتان وصل می‌شوند.</string>
+    <string name="add_free_hint">Aether، سایفون و Tor رایگان هستند و سرور شخصی لازم ندارند. بقیهٔ روش‌ها به سرور یا اشتراک خودتان وصل می‌شوند.</string>
     <string name="add_group_tunnels">تونل‌ها</string>
     <string name="add_group_dns">تونل‌های DNS</string>
     <string name="add_group_vpn">پروتکل‌های VPN</string>
@@ -1503,7 +1503,7 @@
     <string name="manual_vless_encryption">رمزنگاری (VLESS Encryption، اگر استفاده نمی‌شود none)</string>
     <string name="manual_hop_interval">فاصلهٔ پرش پورت به ثانیه (مثلاً 30 یا 20-40)</string>
     <string name="manual_masque_warp">Cloudflare WARP</string>
-    <string name="manual_masque_warp_hint">WARP به‌جای نام کاربری و رمز از کلید دستگاه ثبت‌شده استفاده می‌کند. از سرورها › افزودن › Cloudflare WARP یکی بسازید.</string>
+    <string name="manual_masque_warp_hint">WARP به‌جای نام کاربری و رمز از کلید دستگاه ثبت‌شده استفاده می‌کند. از سرورها › افزودن › افزودن Aether یکی بسازید.</string>
     <string name="manual_masque_warp_private_key">کلید خصوصی دستگاه (ECDSA P-256)</string>
     <string name="manual_masque_warp_public_key">کلید عمومی سرور</string>
     <string name="manual_masque_http">نسخهٔ HTTP</string>
@@ -1514,13 +1514,13 @@
     <string name="manual_masque_extra">JSON اضافهٔ masqueSettings (اختیاری)</string>
     <string name="manual_xdrive_hint">XDRIVE ترافیک VLESS را از راه یک سرویس ذخیره‌سازی می‌برد. به VLESS Encryption در هر دو طرف نیاز دارد و Mux برایش خودکار روشن می‌شود.</string>
     <string name="manual_xdrive_settings">JSON تنظیمات xdriveSettings (service، remoteFolder، secrets…)</string>
-    <string name="warp_add_title">Cloudflare WARP</string>
+    <string name="warp_add_title">افزودن Aether</string>
     <string name="warp_add_body">یک دستگاه رایگان WARP در Cloudflare ثبت می‌کند و آن را به‌صورت سرور MASQUE اضافه می‌کند. اگر وصل هستید، ثبت از راه همان اتصال انجام می‌شود.</string>
     <string name="warp_add_terms">با افزودن WARP شرایط استفادهٔ Cloudflare را می‌پذیرید (cloudflare.com/application/terms).</string>
     <string name="warp_registering">در حال ثبت در Cloudflare…</string>
     <string name="warp_failed">ثبت ناموفق بود: %1$s</string>
     <string name="warp_add_action">ثبت</string>
-    <string name="warp_added">Cloudflare WARP اضافه شد</string>
+    <string name="warp_added">Aether اضافه شد</string>
     <string name="manual_core">هسته</string>
     <string name="singbox_blocked_title">sing-box نمی‌تواند این سرور را اجرا کند:</string>
     <string name="singbox_blocker_protocol">sing-box از %1$s پشتیبانی نمی‌کند</string>
@@ -2063,7 +2063,7 @@
     <string name="chain_serverless_not_first">کانفیگ سرورلس فقط می‌تواند حلقهٔ اول زنجیره باشد</string>
     <string name="chain_serverless_no_server">بعد از کانفیگ سرورلس یک سرور اضافه کنید</string>
     <string name="chain_serverless_no_direct">کانفیگ سرورلس خروجی مستقیمی برای رسیدن به سرور بعدی ندارد</string>
-    <string name="aether_title">Cloudflare WARP (Aether)</string>
+    <string name="aether_title">Aether</string>
     <string name="aether_section_tunnel">تونل</string>
     <string name="aether_section_censorship">ضد سانسور</string>
     <string name="aether_section_endpoint">اندپوینت</string>
@@ -2108,6 +2108,8 @@
     <string name="aether_handshake_hint">دست‌دهی از کشور Psiphon انجام می‌شود و بعد تونل روی مسیر مستقیم می‌رود</string>
     <string name="aether_endpoint">اندپوینت (IP:port)</string>
     <string name="aether_endpoint_hint">خالی بگذارید تا موقع اتصال اسکن شود</string>
+    <string name="aether_address">نشانی</string>
+    <string name="aether_port">پورت</string>
     <string name="aether_outer">هاپ بیرونی (IP:port)</string>
     <string name="aether_inner">هاپ درونی (IP:port)</string>
     <string name="aether_hop_hint">خالی بگذارید تا اسکن شود</string>

@@ -1001,7 +1001,7 @@
 
     <string name="add_group_import">Импорт</string>
     <string name="add_free_badge">Бесплатно</string>
-    <string name="add_free_hint">Psiphon, Tor и Cloudflare WARP бесплатны и не требуют своего сервера. Остальные способы подключаются к вашему серверу или подписке.</string>
+    <string name="add_free_hint">Aether, Psiphon и Tor бесплатны и не требуют своего сервера. Остальные способы подключаются к вашему серверу или подписке.</string>
     <string name="add_group_tunnels">Туннели</string>
     <string name="add_group_dns">DNS-туннели</string>
     <string name="add_group_vpn">Протоколы VPN</string>
@@ -1511,7 +1511,7 @@
     <string name="manual_vless_encryption">Шифрование (VLESS Encryption, none если не используется)</string>
     <string name="manual_hop_interval">Интервал смены порта в секундах (например 30 или 20-40)</string>
     <string name="manual_masque_warp">Cloudflare WARP</string>
-    <string name="manual_masque_warp_hint">WARP использует зарегистрированный ключ устройства вместо имени пользователя и пароля. Создайте его в Серверы › Добавить › Cloudflare WARP.</string>
+    <string name="manual_masque_warp_hint">WARP использует зарегистрированный ключ устройства вместо имени пользователя и пароля. Создайте его в Серверы › Добавить › Добавить Aether.</string>
     <string name="manual_masque_warp_private_key">Закрытый ключ устройства (ECDSA P-256)</string>
     <string name="manual_masque_warp_public_key">Открытый ключ сервера</string>
     <string name="manual_masque_http">Версия HTTP</string>
@@ -1522,13 +1522,13 @@
     <string name="manual_masque_extra">Дополнительный JSON masqueSettings (необязательно)</string>
     <string name="manual_xdrive_hint">XDRIVE передаёт VLESS через сервис хранения. Нужен VLESS Encryption с обеих сторон; мультиплексирование для него включается автоматически.</string>
     <string name="manual_xdrive_settings">JSON xdriveSettings (service, remoteFolder, secrets…)</string>
-    <string name="warp_add_title">Cloudflare WARP</string>
+    <string name="warp_add_title">Добавить Aether</string>
     <string name="warp_add_body">Регистрирует бесплатное устройство WARP в Cloudflare и добавляет его как сервер MASQUE. Если вы подключены, регистрация идёт через текущее подключение.</string>
     <string name="warp_add_terms">Добавляя WARP, вы принимаете условия использования Cloudflare (cloudflare.com/application/terms).</string>
     <string name="warp_registering">Регистрация в Cloudflare…</string>
     <string name="warp_failed">Не удалось зарегистрироваться: %1$s</string>
     <string name="warp_add_action">Зарегистрировать</string>
-    <string name="warp_added">Cloudflare WARP добавлен</string>
+    <string name="warp_added">Aether добавлен</string>
     <string name="manual_core">Ядро</string>
     <string name="singbox_blocked_title">sing-box не может запустить этот сервер:</string>
     <string name="singbox_blocker_protocol">в sing-box нет %1$s</string>
@@ -2071,7 +2071,7 @@
     <string name="chain_serverless_not_first">Безсерверный конфиг может быть только первым звеном цепочки</string>
     <string name="chain_serverless_no_server">Добавьте сервер после безсерверного конфига</string>
     <string name="chain_serverless_no_direct">У безсерверного конфига нет прямого выхода для подключения к следующему серверу</string>
-    <string name="aether_title">Cloudflare WARP (Aether)</string>
+    <string name="aether_title">Aether</string>
     <string name="aether_section_tunnel">Туннель</string>
     <string name="aether_section_censorship">Против блокировок</string>
     <string name="aether_section_endpoint">Адрес</string>
@@ -2116,6 +2116,8 @@
     <string name="aether_handshake_hint">Рукопожатие идёт через страну Psiphon, затем туннель переходит на прямой путь</string>
     <string name="aether_endpoint">Адрес (IP:порт)</string>
     <string name="aether_endpoint_hint">Оставьте пустым, чтобы искать при подключении</string>
+    <string name="aether_address">Адрес</string>
+    <string name="aether_port">Порт</string>
     <string name="aether_outer">Внешний узел (IP:порт)</string>
     <string name="aether_inner">Внутренний узел (IP:порт)</string>
     <string name="aether_hop_hint">Оставьте пустым для сканирования</string>

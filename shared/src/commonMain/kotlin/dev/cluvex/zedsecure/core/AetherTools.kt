@@ -1,7 +1,9 @@
 package dev.cluvex.zedsecure.core
 
 import dev.cluvex.zedsecure.domain.config.Aether
+import dev.cluvex.zedsecure.domain.config.AetherFingerprint
 import dev.cluvex.zedsecure.domain.config.AetherProfile
+import dev.cluvex.zedsecure.domain.config.AetherRange
 
 interface AetherTools {
     val supported: Boolean
@@ -13,11 +15,35 @@ interface AetherTools {
     suspend fun scan(profile: AetherProfile, onLine: (String) -> Unit): Result<AetherScanResult>
 }
 
-data class AetherApi(val address: String = "", val sni: String = "", val host: String = "") {
+data class AetherApi(
+    val address: String = "",
+    val sni: String = "",
+    val host: String = "",
+    val fragment: Boolean = false,
+    val fragmentSize: String = "",
+    val fragmentDelay: String = "",
+    val ech: Boolean = false,
+    val echDns: String = "",
+    val echDomain: String = "",
+    val fingerprint: String = AetherFingerprint.CHROME.id,
+) {
     fun arguments(): List<String> = buildList {
         address.trim().takeIf { it.isNotEmpty() && !it.startsWith("-") }?.let { addAll(listOf("--api-address", it)) }
         sni.trim().takeIf { it.isNotEmpty() && !it.startsWith("-") }?.let { addAll(listOf("--api-sni", it)) }
         host.trim().takeIf { it.isNotEmpty() && !it.startsWith("-") }?.let { addAll(listOf("--api-host", it)) }
+        if (fragment) {
+            add("--fragment")
+            AetherRange.parse(fragmentSize, AetherRange.FRAGMENT_SIZE)
+                ?.let { addAll(listOf("--fragment-size", it.toString())) }
+            AetherRange.parse(fragmentDelay, AetherRange.FRAGMENT_DELAY)
+                ?.let { addAll(listOf("--fragment-delay", it.toString())) }
+        }
+        if (ech) {
+            addAll(listOf("--ech", "auto"))
+            addAll(listOf("--ech-dns", echDns.trim().takeIf { Aether.isEchDns(it) } ?: Aether.DEFAULT_ECH_DNS))
+            addAll(listOf("--ech-domain", echDomain.trim().takeIf { Aether.isDomain(it) } ?: Aether.DEFAULT_ECH_DOMAIN))
+        }
+        addAll(AetherFingerprint.of(fingerprint).arguments)
     }
 }
 

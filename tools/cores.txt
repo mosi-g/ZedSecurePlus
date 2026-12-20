@@ -9,3 +9,4 @@ openconnect  CluvexStudio/ZedSecure-Cores   openconnect-r4
 zedscan      CluvexStudio/ZedSecure-Cores   zedscan-r2
 geo          FDeghy/Iran-v2ray-rules        202612181045
 zeptun       Noisemux/zeptun                v1.1.3
+aether       CluvexStudio/Aether          v2.5.0

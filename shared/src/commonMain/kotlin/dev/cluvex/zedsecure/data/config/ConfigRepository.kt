@@ -13,7 +13,6 @@ import dev.cluvex.zedsecure.crypto.ZsxCrypto
 import dev.cluvex.zedsecure.crypto.ZsxExpiredException
 import dev.cluvex.zedsecure.crypto.ZsxMetadata
 import dev.cluvex.zedsecure.crypto.ZsxSealRequest
-import dev.cluvex.zedsecure.domain.config.Aether
 import dev.cluvex.zedsecure.domain.config.AmneziaLink
 import dev.cluvex.zedsecure.domain.config.AutoMember
 import dev.cluvex.zedsecure.domain.config.AutoSelectNoMembersException
@@ -659,28 +658,10 @@ class ConfigRepository(private val store: KeyValueStore) {
     }
 
     fun aetherShape(profile: VpnProfile): AetherShape {
-        val s = profile.aetherSettings() ?: return AetherShape.Alone
-        fun psiphon(settings: dev.cluvex.zedsecure.domain.config.PsiphonProfile) =
-            VpnProfile.fromPsiphon(settings, "${profile.id}-psiphon", profile.addedAt, profile.name)
-        fun tor() = VpnProfile.fromTor("${profile.id}-tor", profile.addedAt, profile.name)
-        val shape = when {
-            s.hasCommand -> null
-            s.psiphon == Aether.ONLY -> AetherShape.Replaced(psiphon(s.psiphonProfile()))
-            s.tor == Aether.ONLY -> AetherShape.Replaced(tor())
-            s.psiphon == Aether.CHAIN -> AetherShape.Chained(psiphon(s.psiphonProfile()), profile)
-            s.psiphon == Aether.REVERSE -> AetherShape.Chained(profile, psiphon(s.psiphonProfile()))
-            s.tor == Aether.CHAIN -> AetherShape.Chained(tor(), profile)
-            s.tor == Aether.REVERSE -> AetherShape.Chained(profile, tor())
-            s.usesHandshakeVia -> AetherShape.Chained(profile, psiphon(s.handshakePsiphonProfile()))
-            else -> null
-        }
-        if (shape != null) return shape
-        val exitId = s.exitProfileId.takeIf { it.isNotBlank() } ?: return AetherShape.Alone
-        val exit = profile(exitId) ?: throw ProxyChainMemberMissingException(listOf(exitId.take(8)))
-        if (!exit.canCarryChain || exit.isAether) {
-            throw CrossChainUnsupportedException(CrossChainUnsupportedException.CARRIER, exit.name)
-        }
-        return AetherShape.Chained(profile, exit.runnable())
+        // Aether always runs alone. Psiphon / Tor / another profile around it
+        // is a chain or cross-engine profile, which the planners already
+        // handle for every tunnel kind, Aether included.
+        return AetherShape.Alone
     }
 
     fun crossChainMembers(profile: VpnProfile): Pair<VpnProfile, VpnProfile> {

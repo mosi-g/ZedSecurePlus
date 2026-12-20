@@ -1001,7 +1001,7 @@
 
     <string name="add_group_import">导入</string>
     <string name="add_free_badge">免费</string>
-    <string name="add_free_hint">Psiphon、Tor 和 Cloudflare WARP 免费，无需自己的服务器。其他方式都连接到你自己的服务器或订阅。</string>
+    <string name="add_free_hint">Aether、Psiphon 和 Tor 免费，无需自己的服务器。其他方式都连接到你自己的服务器或订阅。</string>
     <string name="add_group_tunnels">隧道</string>
     <string name="add_group_dns">DNS 隧道</string>
     <string name="add_group_vpn">VPN 协议</string>
@@ -1511,7 +1511,7 @@
     <string name="manual_vless_encryption">加密（VLESS Encryption，不使用时填 none）</string>
     <string name="manual_hop_interval">跳端口间隔（秒，例如 30 或 20-40）</string>
     <string name="manual_masque_warp">Cloudflare WARP</string>
-    <string name="manual_masque_warp_hint">WARP 使用已注册的设备密钥代替用户名和密码。可在 服务器 › 添加 › Cloudflare WARP 中创建。</string>
+    <string name="manual_masque_warp_hint">WARP 使用已注册的设备密钥代替用户名和密码。可在 服务器 › 添加 › 添加 Aether 中创建。</string>
     <string name="manual_masque_warp_private_key">设备私钥（ECDSA P-256）</string>
     <string name="manual_masque_warp_public_key">端点公钥</string>
     <string name="manual_masque_http">HTTP 版本</string>
@@ -1522,13 +1522,13 @@
     <string name="manual_masque_extra">额外的 masqueSettings JSON（可选）</string>
     <string name="manual_xdrive_hint">XDRIVE 通过存储服务传输 VLESS。两端都需要 VLESS Encryption，并会自动为其开启多路复用。</string>
     <string name="manual_xdrive_settings">xdriveSettings JSON（service、remoteFolder、secrets…）</string>
-    <string name="warp_add_title">Cloudflare WARP</string>
+    <string name="warp_add_title">添加 Aether</string>
     <string name="warp_add_body">在 Cloudflare 注册一个免费的 WARP 设备，并作为 MASQUE 服务器添加。如果已连接，注册会通过当前连接进行。</string>
     <string name="warp_add_terms">添加 WARP 即表示你接受 Cloudflare 的服务条款（cloudflare.com/application/terms）。</string>
     <string name="warp_registering">正在向 Cloudflare 注册…</string>
     <string name="warp_failed">注册失败：%1$s</string>
     <string name="warp_add_action">注册</string>
-    <string name="warp_added">已添加 Cloudflare WARP</string>
+    <string name="warp_added">已添加 Aether</string>
     <string name="manual_core">内核</string>
     <string name="singbox_blocked_title">sing-box 无法运行此服务器：</string>
     <string name="singbox_blocker_protocol">sing-box 不支持 %1$s</string>
@@ -2071,7 +2071,7 @@
     <string name="chain_serverless_not_first">无服务器配置只能作为链的第一环</string>
     <string name="chain_serverless_no_server">请在无服务器配置后添加一个服务器</string>
     <string name="chain_serverless_no_direct">该无服务器配置没有可用于连接下一个服务器的直连出站</string>
-    <string name="aether_title">Cloudflare WARP（Aether）</string>
+    <string name="aether_title">Aether</string>
     <string name="aether_section_tunnel">隧道</string>
     <string name="aether_section_censorship">抗审查</string>
     <string name="aether_section_endpoint">端点</string>
@@ -2116,6 +2116,8 @@
     <string name="aether_handshake_hint">握手经由一个 Psiphon 国家完成，之后隧道切换到直连路径</string>
     <string name="aether_endpoint">端点（IP:端口）</string>
     <string name="aether_endpoint_hint">留空则在连接时扫描</string>
+    <string name="aether_address">地址</string>
+    <string name="aether_port">端口</string>
     <string name="aether_outer">外层跳点（IP:端口）</string>
     <string name="aether_inner">内层跳点（IP:端口）</string>
     <string name="aether_hop_hint">留空则扫描</string>

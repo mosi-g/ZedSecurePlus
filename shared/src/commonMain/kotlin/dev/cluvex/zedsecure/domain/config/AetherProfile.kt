@@ -42,23 +42,26 @@ data class AetherProfile(
 
     val distinctHops: Boolean get() = protocol == Aether.PROTOCOL_GOOL || protocol == Aether.PROTOCOL_MIM
 
-    val warpUsed: Boolean get() = psiphon != Aether.ONLY && tor != Aether.ONLY
+    // Aether is a plain tunnel here: Psiphon, Tor and an exit profile are added
+    // around it with the app's own chain / cross-engine profiles, not inside
+    // the Aether settings. The legacy fields below stay in the serialized
+    // shape so old profiles still load, and normalized() clears them.
+    val warpUsed: Boolean get() = true
 
-    val reverse: Boolean get() = psiphon == Aether.REVERSE || tor == Aether.REVERSE
+    val reverse: Boolean get() = false
 
-    val onHttp2: Boolean get() = overMasque && (transport == Aether.TRANSPORT_H2 || reverse)
+    val onHttp2: Boolean get() = overMasque && transport == Aether.TRANSPORT_H2
 
     val handshakeRegion: String?
         get() = handshakeVia.trim().uppercase().takeIf { it.length == 2 && it.all { c -> c in 'A'..'Z' } }
 
-    val takesHandshakeVia: Boolean
-        get() = overMasque && warpUsed && !onHttp2 && !reverse
+    val takesHandshakeVia: Boolean get() = false
 
-    val usesHandshakeVia: Boolean get() = takesHandshakeVia && handshakeRegion != null
+    val usesHandshakeVia: Boolean get() = false
 
-    val connectsOverTcp: Boolean get() = !warpUsed || onHttp2
+    val connectsOverTcp: Boolean get() = onHttp2
 
-    val carrierIsHandshake: Boolean get() = usesHandshakeVia && psiphon == Aether.OFF && tor == Aether.OFF
+    val carrierIsHandshake: Boolean get() = false
 
     val readyBudgetMs: Long
         get() {
@@ -76,18 +79,7 @@ data class AetherProfile(
 
     val hasCommand: Boolean get() = command.isNotBlank()
 
-    val label: String
-        get() = when {
-            psiphon == Aether.ONLY -> "Psiphon"
-            tor == Aether.ONLY -> "Tor"
-            else -> buildList {
-                if (psiphon == Aether.REVERSE) add("Psiphon")
-                if (tor == Aether.REVERSE) add("Tor")
-                add(Aether.protocolLabel(protocol))
-                if (psiphon == Aether.CHAIN) add("Psiphon")
-                if (tor == Aether.CHAIN) add("Tor")
-            }.joinToString(" → ")
-        }
+    val label: String get() = Aether.protocolLabel(protocol)
 
     fun pinnedEndpoint(): AetherEndpoint? = if (twoHops) AetherEndpoint.parse(outer) else AetherEndpoint.parse(endpoint)
 
@@ -101,13 +93,6 @@ data class AetherProfile(
 
     fun problem(): AetherProblem? {
         if (hasCommand) return if (AetherCommand.words(command).isEmpty()) AetherProblem.Command else null
-        if (psiphon != Aether.OFF && tor != Aether.OFF) return AetherProblem.TorAndPsiphon
-        if (exitProfileId.isNotBlank() && (psiphon != Aether.OFF || tor != Aether.OFF || usesHandshakeVia)) {
-            return AetherProblem.ExitWithCarrier
-        }
-        if (psiphon == Aether.REVERSE && !overMasque) return AetherProblem.PsiphonNeedsMasque
-        if (tor == Aether.REVERSE && !overMasque) return AetherProblem.TorNeedsMasque
-        if (!warpUsed) return null
         if (overMasque && masqueSni.isNotBlank() && Aether.masqueSniOf(masqueSni) == null) return AetherProblem.MasqueSni
         if (onHttp2 && fragment) {
             if (fragmentSize.isNotBlank() && AetherRange.parse(fragmentSize, AetherRange.FRAGMENT_SIZE) == null) return AetherProblem.Fragment
@@ -131,7 +116,6 @@ data class AetherProfile(
             if (echDns.isNotBlank() && !Aether.isEchDns(echDns.trim())) return AetherProblem.EchDns
             if (echDomain.isNotBlank() && !Aether.isDomain(echDomain.trim())) return AetherProblem.EchDomain
         }
-        if (finalMask.isNotBlank() && !finalMask.trim().startsWith("{")) return AetherProblem.FinalMask
         return null
     }
 
@@ -145,14 +129,24 @@ data class AetherProfile(
         nat64 = Aether.nat64Of(nat64) ?: nat64.trim(),
         echDns = echDns.trim().takeUnless { it == Aether.DEFAULT_ECH_DNS }.orEmpty(),
         echDomain = echDomain.trim().takeUnless { it == Aether.DEFAULT_ECH_DOMAIN }.orEmpty(),
-        handshakeVia = handshakeRegion.orEmpty(),
-        psiphonRegion = psiphonRegion.trim().uppercase(),
+        // Legacy carrier / exit-node settings are dropped on save: chaining
+        // is done with the app's chain profiles around this tunnel.
+        handshakeVia = "",
+        psiphon = Aether.OFF,
+        psiphonMode = PsiphonConfigBuilder.MODE_AUTO,
+        psiphonCdnIps = "",
+        psiphonCdnSni = "",
+        psiphonRegion = "",
+        tor = Aether.OFF,
+        exitProfileId = "",
+        finalMask = "",
+        tcpUserTimeout = 0,
         command = command.trim(),
     )
 }
 
 object AetherWarp {
-    const val NAME = "Cloudflare WARP"
+    const val NAME = "Aether"
 
     fun fromServer(server: ServerConfig): AetherProfile = AetherProfile(
         protocol = Aether.PROTOCOL_MASQUE,
@@ -446,7 +440,8 @@ enum class AetherFingerprint(
         certCompression = "brotli",
         alps = "new",
         trustAnchors = CHROME_TRUST_ANCHORS,
-        serverPadding = 6000,
+        // No server padding: current Chrome does not ask for it by default
+        // (synced with PattNG's Chrome fingerprint).
         echGrease = true,
     ),
     CHROME_120(
