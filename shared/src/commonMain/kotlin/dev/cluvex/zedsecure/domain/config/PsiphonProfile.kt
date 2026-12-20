@@ -26,6 +26,12 @@ data class PsiphonProfile(
 
     val cdnSni: String = "",
 
+    /** Mahsa-style scanner provider: akamai (default), fastly, bunny, cloudflare or custom. */
+    val cdnProvider: String = PsiphonConfigBuilder.CDN_AKAMAI,
+
+    /** Verify the CDN edge certificate chain while scanning. */
+    val cdnCheckCertificate: Boolean = true,
+
     /** Cap parallel establishment workers and buffer/CPU thread use. */
     val lowPower: Boolean = true,
 
@@ -39,6 +45,34 @@ object PsiphonConfigBuilder {
     const val MODE_DIRECT = "direct"
 
     val MODES = listOf(MODE_AUTO, MODE_CDN, MODE_DIRECT)
+
+    const val CDN_AKAMAI = "akamai"
+    const val CDN_FASTLY = "fastly"
+    const val CDN_BUNNY = "bunny"
+    const val CDN_CLOUDFLARE = "cloudflare"
+    const val CDN_CUSTOM = "custom"
+
+    val CDN_PROVIDERS = listOf(CDN_AKAMAI, CDN_FASTLY, CDN_BUNNY, CDN_CLOUDFLARE, CDN_CUSTOM)
+
+    fun cdnProvider(raw: String): String =
+        raw.trim().lowercase().takeIf { it in CDN_PROVIDERS } ?: CDN_AKAMAI
+
+    /** Probing SNI used when the profile does not carry one yet. */
+    fun defaultProbeSni(provider: String): String = "www.python.org"
+
+    /**
+     * Hostnames the edge certificate is expected to cover. Akamai edges serve
+     * the generic a248.e.akamai.net certificate regardless of the probing SNI,
+     * so that name — not the SNI — is what a match is checked against, and it
+     * is also handed to the core as a verify name.
+     */
+    fun cdnVerifyHostnames(provider: String): List<String> = when (cdnProvider(provider)) {
+        CDN_AKAMAI -> listOf("a248.e.akamai.net")
+        CDN_FASTLY -> listOf("fastly.net", "*.fastly.net")
+        CDN_BUNNY -> listOf("b-cdn.net", "*.b-cdn.net", "bunnycdn.com")
+        CDN_CLOUDFLARE -> listOf("cloudflare.com", "*.cloudflare.com")
+        else -> emptyList()
+    }
 
     private val CDN_PROTOCOLS = listOf(
         "FRONTED-MEEK-CDN-OSSH",
@@ -163,6 +197,7 @@ object PsiphonConfigBuilder {
         // short list keeps its own CDN scan from re-probing stale addresses.
         val addresses = ipCandidates(profile.cdnIps).take(8)
         val serverNames = sniCandidates(profile.cdnSni)
+            .ifEmpty { listOf(defaultProbeSni(profile.cdnProvider)) }
         if (addresses.isEmpty()) {
             put("FrontedMeekCDNScanUseBuiltInSpec", true)
         } else {
@@ -179,7 +214,10 @@ object PsiphonConfigBuilder {
                 putJsonArray("MatchDialAddressRegexes") { add(".*") }
                 putJsonArray("DialAddresses") { dialAddresses.forEach { add(it) } }
                 put("SNIServerName", serverNames.first())
-                putJsonArray("VerifyServerNames") { serverNames.forEach { add(it) } }
+                putJsonArray("VerifyServerNames") {
+                    (cdnVerifyHostnames(profile.cdnProvider) + serverNames)
+                        .distinct().forEach { add(it) }
+                }
             }
         }
     }

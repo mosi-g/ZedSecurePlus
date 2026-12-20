@@ -35,7 +35,7 @@ import androidx.compose.ui.unit.dp
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
 import dev.cluvex.zedsecure.domain.config.PsiphonConfigBuilder
-import dev.cluvex.zedsecure.data.net.PsiphonCdnScanner
+import dev.cluvex.zedsecure.data.net.PsiphonMahsaScanner
 import dev.cluvex.zedsecure.domain.config.PsiphonProfile
 import dev.cluvex.zedsecure.ui.components.PickerField
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
@@ -55,15 +55,29 @@ fun PsiphonSheet(
     var mode by remember { mutableStateOf(initial?.mode ?: PsiphonConfigBuilder.MODE_AUTO) }
     var cdnIps by remember { mutableStateOf(initial?.cdnIps ?: "") }
     var cdnSni by remember { mutableStateOf(initial?.cdnSni ?: "") }
+    var cdnProvider by remember {
+        mutableStateOf(PsiphonConfigBuilder.cdnProvider(initial?.cdnProvider ?: PsiphonConfigBuilder.CDN_AKAMAI))
+    }
+    var checkCertificate by remember { mutableStateOf(initial?.cdnCheckCertificate ?: true) }
+    var probeSni by remember {
+        mutableStateOf(
+            PsiphonConfigBuilder.sniCandidates(initial?.cdnSni ?: "").firstOrNull()
+                ?: PsiphonConfigBuilder.defaultProbeSni(cdnProvider),
+        )
+    }
+    var customIps by remember { mutableStateOf(initial?.cdnIps ?: "") }
     var lowPower by remember { mutableStateOf(initial?.lowPower ?: true) }
     var aggressive by remember { mutableStateOf(initial?.aggressive ?: false) }
     var scanning by remember { mutableStateOf(false) }
     var scanNote by remember { mutableStateOf("") }
+    var scanResults by remember { mutableStateOf<List<PsiphonMahsaScanner.Hit>>(emptyList()) }
     var scanJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val scanProgress = stringResource(Res.string.psiphon_scan_progress)
     val scanFound = stringResource(Res.string.psiphon_scan_found)
     val scanNone = stringResource(Res.string.psiphon_scan_none)
+    val matchLabel = stringResource(Res.string.psiphon_scan_match)
+    val validLabel = stringResource(Res.string.psiphon_scan_valid)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -116,6 +130,40 @@ fun PsiphonSheet(
                     minLines = 2,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Text(
+                    stringResource(Res.string.psiphon_scanner_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                PickerField(
+                    label = stringResource(Res.string.psiphon_scan_provider),
+                    options = listOf(
+                        PsiphonConfigBuilder.CDN_AKAMAI to "Akamai",
+                        PsiphonConfigBuilder.CDN_FASTLY to "Fastly",
+                        PsiphonConfigBuilder.CDN_BUNNY to "Bunny",
+                        PsiphonConfigBuilder.CDN_CLOUDFLARE to "Cloudflare",
+                        PsiphonConfigBuilder.CDN_CUSTOM to stringResource(Res.string.psiphon_scan_custom),
+                    ),
+                    selected = cdnProvider,
+                    onSelect = { cdnProvider = it },
+                )
+                if (cdnProvider == PsiphonConfigBuilder.CDN_CUSTOM) {
+                    OutlinedTextField(
+                        value = customIps,
+                        onValueChange = { customIps = it },
+                        label = { Text(stringResource(Res.string.psiphon_scan_custom_ips)) },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                OutlinedTextField(
+                    value = probeSni,
+                    onValueChange = { probeSni = it },
+                    label = { Text(stringResource(Res.string.psiphon_scan_probe_sni)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                SwitchRow(Res.string.psiphon_scan_check_cert, checkCertificate) { checkCertificate = it }
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -126,21 +174,34 @@ fun PsiphonSheet(
                         onClick = {
                             scanning = true
                             scanNote = ""
+                            scanResults = emptyList()
                             scanJob = scope.launch {
                                 try {
-                                    val hits = PsiphonCdnScanner.scan(cdnIps) { progress ->
+                                    val result = PsiphonMahsaScanner.scan(
+                                        provider = cdnProvider,
+                                        savedIps = cdnIps,
+                                        customIps = customIps,
+                                        probeSni = probeSni.trim(),
+                                        checkCertificate = checkCertificate,
+                                    ) { progress ->
                                         scanNote = scanProgress
                                             .replace("%1", progress.tested.toString())
                                             .replace("%2", progress.total.toString())
-                                            .replace("%3", progress.found.toString())
+                                            .replace("%3", progress.match.toString())
+                                            .replace("%4", progress.valid.toString())
+                                            .replace("%5", progress.failed.toString())
                                     }
-                                    if (hits.isEmpty()) {
+                                    scanResults = result.hits.take(16)
+                                    val applied = PsiphonMahsaScanner.appliedIps(result)
+                                    if (applied.isEmpty()) {
                                         scanNote = scanNone
                                     } else {
-                                        cdnIps = hits.joinToString("\n") { it.ip }
+                                        cdnIps = applied.joinToString("\n")
+                                        if (probeSni.isNotBlank()) cdnSni = probeSni.trim()
                                         scanNote = scanFound
-                                            .replace("%1", hits.size.toString())
-                                            .replace("%2", hits.first().millis.toString())
+                                            .replace("%1", applied.size.toString())
+                                            .replace("%2", result.hits.first().millis.toString())
+                                            .replace("%3", result.failed.toString())
                                     }
                                 } catch (e: CancellationException) {
                                     scanNote = ""
@@ -168,6 +229,25 @@ fun PsiphonSheet(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                scanResults.forEach { hit ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            hit.ip,
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            (if (hit.category == PsiphonMahsaScanner.Category.MATCH) matchLabel else validLabel) +
+                                " · ${hit.millis} ms",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (hit.category == PsiphonMahsaScanner.Category.MATCH) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
             }
             SwitchRow(Res.string.psiphon_low_power, lowPower) { lowPower = it }
             SwitchRow(Res.string.psiphon_aggressive, aggressive) { aggressive = it }
@@ -181,6 +261,8 @@ fun PsiphonSheet(
                             mode = mode,
                             cdnIps = cdnIps.trim(),
                             cdnSni = cdnSni.trim(),
+                            cdnProvider = cdnProvider,
+                            cdnCheckCertificate = checkCertificate,
                             lowPower = lowPower,
                             aggressive = aggressive,
                         ),

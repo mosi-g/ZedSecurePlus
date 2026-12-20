@@ -8,6 +8,12 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
 import java.net.URL
+import java.security.cert.X509Certificate
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 
 internal actual suspend fun httpGetViaSocks(
     url: String,
@@ -172,3 +178,79 @@ internal actual suspend fun tcpConnectMillis(host: String, port: Int, timeoutMs:
         }
     }
 
+
+internal actual suspend fun tlsProbe(
+    host: String,
+    port: Int,
+    sni: String,
+    verifyHostnames: List<String>,
+    checkCertificate: Boolean,
+    timeoutMs: Int,
+): TlsProbe? = withContext(Dispatchers.IO) {
+    val factory = if (checkCertificate) {
+        SSLContext.getDefault().socketFactory
+    } else {
+        // Inspection only: accept any chain so the certificate can be read
+        // and categorised, exactly like the scanner's cert-check toggle off.
+        val trustAll = object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+        }
+        SSLContext.getInstance("TLS").apply {
+            init(null, arrayOf<TrustManager>(trustAll), null)
+        }.socketFactory
+    }
+    var socket: SSLSocket? = null
+    val start = System.currentTimeMillis()
+    try {
+        socket = factory.createSocket() as SSLSocket
+        val params = socket.sslParameters
+        if (sni.isNotBlank()) params.serverNames = listOf(SNIHostName(sni))
+        // Hostname verification is done manually below against the SNI and
+        // the provider verify names; the chain check above is the toggle.
+        params.endpointIdentificationAlgorithm = null
+        socket.sslParameters = params
+        socket.soTimeout = timeoutMs
+        socket.connect(InetSocketAddress(host, port), timeoutMs)
+        socket.startHandshake()
+        val millis = System.currentTimeMillis() - start
+        val cert = socket.session.peerCertificates.firstOrNull() as? X509Certificate
+        val names = cert?.let { certificateNames(it) }.orEmpty()
+        val wanted = (listOf(sni) + verifyHostnames).filter { it.isNotBlank() }
+        TlsProbe(millis = millis, certificateMatches = names.any { name ->
+            wanted.any { hostnameMatches(name, it) || hostnameMatches(it, name) }
+        })
+    } catch (e: Exception) {
+        null
+    } finally {
+        runCatching { socket?.takeIf { !it.isClosed }?.close() }
+    }
+}
+
+private fun certificateNames(cert: X509Certificate): List<String> {
+    val names = mutableListOf<String>()
+    runCatching {
+        cert.subjectAlternativeNames?.forEach { entry ->
+            if (entry.size >= 2 && entry[0] == 2) (entry[1] as? String)?.let { names += it }
+        }
+    }
+    if (names.isEmpty()) {
+        cert.subjectX500Principal.name.split(',').forEach { part ->
+            val trimmed = part.trim()
+            if (trimmed.startsWith("CN=", ignoreCase = true)) names += trimmed.substring(3)
+        }
+    }
+    return names.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+}
+
+/** [pattern] may be a wildcard such as *.fastly.net. */
+private fun hostnameMatches(pattern: String, hostname: String): Boolean {
+    val p = pattern.trim().lowercase()
+    val h = hostname.trim().lowercase()
+    if (p == h) return true
+    if (!p.startsWith("*.")) return false
+    val suffix = p.substring(1)
+    return h.endsWith(suffix) && h.length > suffix.length &&
+        !h.dropLast(suffix.length).contains('.')
+}

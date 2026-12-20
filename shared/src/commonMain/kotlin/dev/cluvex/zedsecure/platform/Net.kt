@@ -37,3 +37,24 @@ internal expect suspend fun dnsOverTcp(
 
 internal expect suspend fun tcpConnectMillis(host: String, port: Int, timeoutMs: Int): Long
 
+
+internal class TlsProbe(
+    val millis: Long,
+    /** The peer certificate covers the probing SNI or a provider verify name. */
+    val certificateMatches: Boolean,
+)
+
+/**
+ * One TLS handshake to [host]:[port] sending [sni] (blank sends no SNI).
+ * When [checkCertificate] is set the platform trust store must accept the
+ * chain; otherwise any certificate is accepted and only inspected. Returns
+ * null when TCP or the handshake fails or times out.
+ */
+internal expect suspend fun tlsProbe(
+    host: String,
+    port: Int,
+    sni: String,
+    verifyHostnames: List<String>,
+    checkCertificate: Boolean,
+    timeoutMs: Int,
+): TlsProbe?
