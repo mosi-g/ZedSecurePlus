@@ -77,7 +77,10 @@ data class WindscribeServer(
     val ip3: String,
     val wgPublicKey: String,
     val load: Int?,
-    /** OpenVPN CA (datacenter ovpn_x509) when the inventory carried it. */
+    /**
+     * Raw OpenVPN CA bundle (datacenter ovpn_x509) when the inventory
+     * carried it; normalized/validated in provisionAll, never used raw.
+     */
     val ovpnCa: String = "",
 )
 
@@ -572,10 +575,50 @@ class WindscribeApi {
                     names.any { p.name.equals(it, true) }
                 }?.ports?.firstOrNull() ?: fallback
 
+        // The inventory's ovpn_x509 bundle is not a clean CA PEM: it
+        // can carry literal \\n escapes, extra text and an OpenVPN
+        // static key, all of which sing-box rejects as an "invalid
+        // certificate authority bundle". Normalize + validate it once
+        // per distinct bundle (datacenters share theirs across nodes);
+        // a bundle with no real certificate yields null and the
+        // OpenVPN-family entries for that server are skipped rather
+        // than installed broken. The static key, when present, is the
+        // tls-auth key (client direction 1).
+        val caCache = mutableMapOf<String, Pair<String?, String?>>()
+        fun caBundle(raw: String): Pair<String?, String?> = caCache.getOrPut(raw) {
+            CertFiles.normalizeCaPem(raw) to CertFiles.extractOpenVpnStaticKey(raw)
+        }
+        fun ovpnText(network: String, host: String, port: Int, caPem: String, staticKey: String?): String =
+            buildString {
+                appendLine("client")
+                appendLine("dev tun")
+                appendLine("proto $network")
+                appendLine("remote $host $port")
+                appendLine("resolv-retry infinite")
+                appendLine("nobind")
+                appendLine("persist-key")
+                appendLine("persist-tun")
+                appendLine("remote-cert-tls server")
+                appendLine("auth SHA512")
+                appendLine("cipher AES-256-GCM")
+                appendLine("data-ciphers AES-256-GCM:AES-128-GCM")
+                appendLine("auth-user-pass")
+                if (staticKey != null) appendLine("key-direction 1")
+                appendLine("<ca>")
+                append(caPem)
+                appendLine("</ca>")
+                if (staticKey != null) {
+                    appendLine("<tls-auth>")
+                    append(staticKey)
+                    appendLine("</tls-auth>")
+                }
+            }
+
         val out = mutableListOf<WindscribeEntry>()
         for (server in catalog.servers) {
             val place = listOf(server.countryCode, server.city, server.nick)
                 .filter { it.isNotBlank() }.distinct().joinToString(" · ")
+            val (caPem, staticKey) = caBundle(server.ovpnCa)
             out += WindscribeEntry(
                 server = server,
                 protocol = WindscribeMeta.PROTOCOL_WIREGUARD,
@@ -595,7 +638,7 @@ class WindscribeApi {
                     allowedIps = allowedIps,
                 ),
             )
-            if (server.ovpnCa.isNotBlank()) {
+            if (caPem != null) {
                 // ip2 is the node's OpenVPN address (udpIp/tcpIp in the
                 // official client); the hostname may resolve elsewhere.
                 val ovpnHost = server.ip2.ifBlank { server.hostname }
@@ -607,24 +650,7 @@ class WindscribeApi {
                         server = server,
                         protocol = label,
                         name = "Windscribe $place · $label",
-                        ovpnText = buildString {
-                            appendLine("client")
-                            appendLine("dev tun")
-                            appendLine("proto $network")
-                            appendLine("remote $ovpnHost $port")
-                            appendLine("resolv-retry infinite")
-                            appendLine("nobind")
-                            appendLine("persist-key")
-                            appendLine("persist-tun")
-                            appendLine("remote-cert-tls server")
-                            appendLine("auth SHA512")
-                            appendLine("cipher AES-256-GCM")
-                            appendLine("data-ciphers AES-256-GCM:AES-128-GCM")
-                            appendLine("auth-user-pass")
-                            appendLine("<ca>")
-                            appendLine(server.ovpnCa.trim())
-                            appendLine("</ca>")
-                        },
+                        ovpnText = ovpnText(network, ovpnHost, port, caPem, staticKey),
                         ovpnUsername = ovpnUser,
                         ovpnPassword = ovpnPass,
                     )
@@ -635,25 +661,9 @@ class WindscribeApi {
             // (ProxyTunnelManager): WStunnel dials wss://<ip>:443/tcp/
             // 127.0.0.1/1194, Stealth dials https://<ip3>:443, and the
             // OpenVPN inside connects to the local proxy port.
-            if (server.ovpnCa.isNotBlank()) {
-                val localOvpn = buildString {
-                    appendLine("client")
-                    appendLine("dev tun")
-                    appendLine("proto tcp")
-                    appendLine("remote 127.0.0.1 ${WsTunnelProfile.LOCAL_PORT}")
-                    appendLine("resolv-retry infinite")
-                    appendLine("nobind")
-                    appendLine("persist-key")
-                    appendLine("persist-tun")
-                    appendLine("remote-cert-tls server")
-                    appendLine("auth SHA512")
-                    appendLine("cipher AES-256-GCM")
-                    appendLine("data-ciphers AES-256-GCM:AES-128-GCM")
-                    appendLine("auth-user-pass")
-                    appendLine("<ca>")
-                    appendLine(server.ovpnCa.trim())
-                    appendLine("</ca>")
-                }
+            if (caPem != null) {
+                val localOvpn =
+                    ovpnText("tcp", "127.0.0.1", WsTunnelProfile.LOCAL_PORT, caPem, staticKey)
                 for ((label, mode, host) in listOf(
                     Triple(WindscribeMeta.PROTOCOL_WSTUNNEL, WsTunnelProfile.MODE_WSTUNNEL, server.ip),
                     Triple(WindscribeMeta.PROTOCOL_STEALTH, WsTunnelProfile.MODE_STEALTH, server.ip3),
@@ -678,8 +688,10 @@ class WindscribeApi {
                     )
                 }
             }
-            // IKEv2 needs no CA from the inventory: dial the node's
-            // ikev2Ip, identify it by hostname, same service pair.
+            // IKEv2 dials the node's ikev2Ip and identifies it by
+            // hostname, same service pair; the normalized CA rides
+            // along when the bundle had a valid one, and the entry is
+            // still installed without it (system trust) when it did not.
             out += WindscribeEntry(
                 server = server,
                 protocol = WindscribeMeta.PROTOCOL_IKEV2,
@@ -687,6 +699,7 @@ class WindscribeApi {
                 ikev2 = Ikev2Profile(
                     server = server.ip.ifBlank { server.hostname },
                     remoteId = server.hostname,
+                    caCertPem = caPem.orEmpty(),
                     username = ikeUser,
                     password = Ikev2Profile.sealPassword(ikePass),
                 ),

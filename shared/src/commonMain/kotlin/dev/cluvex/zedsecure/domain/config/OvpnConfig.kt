@@ -199,15 +199,44 @@ object OvpnConfig {
     }
 
     private fun tls(directives: List<Directive>, blocks: Map<String, List<String>>): JsonObject? {
-        val ca = blocks["ca"]
+        // The <ca> block is normalized and validated before it reaches
+        // sing-box, whose Go PEM parser rejects a whole profile over a
+        // bundle with literal \n escapes, extra text, a bundled static
+        // key or unwrapped base64 ("invalid certificate authority
+        // bundle"). A <ca> with no real certificate in it is refused
+        // here, at import, instead of installing a profile that can
+        // only fail at connect time.
+        val caRaw = blocks["ca"]?.joinToString("\n")
+        val ca = caRaw?.let { CertFiles.normalizeCaPem(it) }
+            ?.lineSequence()?.filter { it.isNotBlank() }?.toList()
+        if (caRaw != null && ca == null) {
+            throw UnsupportedException(Reason.UnsupportedCredentials, "invalid CA certificate")
+        }
         val sendsClientCert = !directives.flag("client-cert-not-required") &&
             blocks["cert"] != null && blocks["key"] != null
-        val cert = blocks["cert"]?.takeIf { sendsClientCert }
-        val key = blocks["key"]?.takeIf { sendsClientCert }
+        val cert = blocks["cert"]?.takeIf { sendsClientCert }?.let { lines ->
+            CertFiles.normalizeCaPem(lines.joinToString("\n"))
+                ?.lineSequence()?.filter { it.isNotBlank() }?.toList()
+                ?: unescapedLines(lines)
+        }
+        val key = blocks["key"]?.takeIf { sendsClientCert }?.let(::unescapedLines)
+        // A static key bundled inside <ca> (Windscribe's ovpn_x509
+        // shape) is the profile's tls-auth when no wrap block exists;
+        // as the client side its direction is 1 ("client").
+        val bundledStaticKey = if (
+            blocks.containsKey("tls-crypt-v2") || blocks.containsKey("tls-crypt") ||
+            blocks.containsKey("tls-auth")
+        ) {
+            null
+        } else {
+            caRaw?.let { CertFiles.extractOpenVpnStaticKey(it) }
+                ?.lineSequence()?.filter { it.isNotBlank() }?.toList()
+        }
         val wrapType = when {
             blocks.containsKey("tls-crypt-v2") -> "tls_crypt_v2"
             blocks.containsKey("tls-crypt") -> "tls_crypt"
             blocks.containsKey("tls-auth") -> "tls_auth"
+            bundledStaticKey != null -> "tls_auth"
             else -> null
         }
         val verify = directives.first("verify-x509-name")
@@ -251,17 +280,26 @@ object OvpnConfig {
             remoteEku?.let { put("remote_certificate_eku", it) }
             nsCertType?.let { put("ns_certificate_type", it) }
             if (wrapType != null) {
-                val material = blocks["tls-crypt-v2"] ?: blocks["tls-crypt"] ?: blocks.getValue("tls-auth")
+                val material = (blocks["tls-crypt-v2"] ?: blocks["tls-crypt"]
+                    ?: blocks["tls-auth"])?.let(::unescapedLines)
+                    ?: bundledStaticKey ?: emptyList()
                 putJsonObject("control_wrap") {
                     put("type", wrapType)
                     putJsonArray("key") { material.forEach { line -> add(line) } }
                     if (wrapType == "tls_auth") {
-                        keyDirection(directives, "tls-auth")?.let { put("direction", it) }
+                        val direction = keyDirection(directives, "tls-auth")
+                            ?: if (bundledStaticKey != null) "client" else null
+                        direction?.let { put("direction", it) }
                     }
                 }
             }
         }
     }
+
+    /** Inline-block lines with literal \\n escapes undone (see [CertFiles]). */
+    private fun unescapedLines(lines: List<String>): List<String> =
+        CertFiles.unescapeLiteralNewlines(lines.joinToString("\n"))
+            .lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
 
     private fun tlsGroupList(raw: String?): String? {
         val tokens = raw?.split(':')?.map { it.trim().uppercase() }?.filter { it.isNotEmpty() }

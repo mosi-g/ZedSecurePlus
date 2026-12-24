@@ -33,7 +33,6 @@ class AppAiBridge(
         { _, _, _ -> AI_UNSUPPORTED },
     private val exitInfoFn: suspend () -> String = { AI_UNSUPPORTED },
     private val mtuHintFn: () -> MtuServerHint? = { null },
-    private val chainConfig: (VpnProfile) -> String? = { null },
 ) : AiAppBridge {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = false }
 
@@ -220,7 +219,13 @@ class AppAiBridge(
         if (profiles.isEmpty()) return id?.let { notFound(it) } ?: "there are no saved servers"
 
         val results = profiles.map { p ->
-            val ms = runCatching { PingService.realDelay(p, chainConfig = chainConfig) }.getOrDefault(-1L)
+            val ms = runCatching {
+                PingService.realDelay(
+                    p,
+                    chainConfig = repository::chainProbeConfig,
+                    carrierFor = repository::overAetherCarrierSettings,
+                )
+            }.getOrDefault(-1L)
             buildJsonObject {
                 put("id", p.id)
                 put("name", p.name)

@@ -383,6 +383,7 @@ fun ServersScreen(
     // Installed account whose sheet is open; null means add/login.
     var windscribeTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var protonTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
+    var showLanternAccount by remember { mutableStateOf(false) }
     var showDnsTunnel by remember { mutableStateOf(false) }
     var showMasterDns by remember { mutableStateOf(false) }
     var showOpenConnect by remember { mutableStateOf(false) }
@@ -402,6 +403,8 @@ fun ServersScreen(
         } else if (account.isProton) {
             protonTarget = account
             showProton = true
+        } else if (account.isLantern) {
+            showLanternAccount = true
         }
     }
 
@@ -565,6 +568,7 @@ fun ServersScreen(
                     concurrency = realPingConcurrency,
                     delayUrl = delayTestUrl,
                     chainConfig = repository::chainProbeConfig,
+                    carrierFor = repository::overAetherCarrierSettings,
 
                     clearPings = { repository.clearPings(it, persist = false) },
                     detectCountry = detectServerLocation,
@@ -587,6 +591,7 @@ fun ServersScreen(
                     concurrency = realPingConcurrency,
                     delayUrl = delayTestUrl,
                     chainConfig = repository::chainProbeConfig,
+                    carrierFor = repository::overAetherCarrierSettings,
 
                     clearPings = { repository.clearPings(it, persist = false) },
                     detectCountry = detectServerLocation,
@@ -1285,6 +1290,8 @@ fun ServersScreen(
                             val ms = PingService.realDelay(
                                 profile,
                                 url = delayTestUrl.ifBlank { dev.cluvex.zedsecure.data.net.NetworkInfoRepository.DELAY_TEST_URL },
+                                chainConfig = repository::chainProbeConfig,
+                                carrierFor = repository::overAetherCarrierSettings,
                             )
                             val cc = if (ms > 0 && detectServerLocation) GeoLookup.countryOf(profile.address) else null
                             repository.setPing(profile.id, if (ms > 0) ms.toInt() else PingService.FAILED_PING, cc)
@@ -1469,7 +1476,7 @@ fun ServersScreen(
                                     updating = updatingSubId == openSubscription.id,
                                     onUpdate = { updateSubscription(openSubscription) },
                                     onAccountAction = {
-                                        if (openSubscription.isWindscribe || openSubscription.isProton) {
+                                        if (openSubscription.isAccount) {
                                             openAccount(openSubscription)
                                         } else {
                                             showSubs = true
@@ -1490,7 +1497,7 @@ fun ServersScreen(
                                     animate = !reduceMotion,
                                     onUpdate = { updateSubscription(openSubscription) },
                                     onAccountAction = {
-                                        if (openSubscription.isWindscribe || openSubscription.isProton) {
+                                        if (openSubscription.isAccount) {
                                             openAccount(openSubscription)
                                         } else {
                                             showSubs = true
@@ -1510,7 +1517,7 @@ fun ServersScreen(
                                     updating = updatingSubId == openSubscription.id,
                                     onUpdate = { updateSubscription(openSubscription) },
                                     onAccountAction = {
-                                        if (openSubscription.isWindscribe || openSubscription.isProton) {
+                                        if (openSubscription.isAccount) {
                                             openAccount(openSubscription)
                                         } else {
                                             showSubs = true
@@ -1724,7 +1731,14 @@ fun ServersScreen(
 
     if (showAddSheet) {
         AddServerSheet(
-            accounts = subscriptions.filter { it.isWindscribe || it.isProton },
+            accounts = run {
+                val windscribe = subscriptions.filter { it.isWindscribe }
+                val collapsed = windscribe.groupBy { it.windscribeUsername }.values.map { buckets ->
+                    val primary = buckets.firstOrNull { it.windscribeProtocol == "WireGuard" } ?: buckets.first()
+                    primary.copy(serverCount = buckets.sumOf { it.serverCount })
+                }
+                collapsed + subscriptions.filter { it.isProton || it.isLantern }
+            },
             onAccount = { account ->
                 showAddSheet = false
                 openAccount(account)
@@ -1760,8 +1774,7 @@ fun ServersScreen(
             },
             onLantern = {
                 showAddSheet = false
-                repository.addLantern("Lantern")
-                toastRes(Res.string.lantern_added)
+                showLanternAccount = true
             },
             onWindscribe = {
                 showAddSheet = false
@@ -1968,6 +1981,20 @@ fun ServersScreen(
                 showProton = false
                 protonTarget = null
                 toastRes(Res.string.proton_added)
+                onServerActivated()
+            },
+        )
+    }
+
+    if (showLanternAccount) {
+        LanternSheet(
+            initial = null,
+            initialName = "Lantern",
+            onDismiss = { showLanternAccount = false },
+            onSave = { _, serverTag, _ ->
+                showLanternAccount = false
+                repository.installLanternSubscription(selectedTag = serverTag)
+                toastRes(Res.string.lantern_added)
                 onServerActivated()
             },
         )
@@ -2888,7 +2915,7 @@ private fun AddServerSheet(
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
             )
             OptionGroup(Res.string.add_group_accounts)
-            AccountOptions(accounts, onAccount, onWindscribe, onProton)
+            AccountOptions(accounts, onAccount, onWindscribe, onProton, onLantern)
 
             OptionGroup(Res.string.add_group_import)
             Option(Res.drawable.ic_content_paste, Res.string.servers_add_clipboard, onPasteLink)
@@ -2904,7 +2931,6 @@ private fun AddServerSheet(
             OptionGroup(Res.string.add_group_tunnels)
             Option(Res.drawable.ic_public, Res.string.warp_add_title, onWarp, free = true)
             Option(Res.drawable.ic_bolt, Res.string.psiphon_add_title, onPsiphon, free = true)
-            Option(Res.drawable.ic_fill_auto_awesome, Res.string.lantern_add_title, onLantern, free = true)
             Option(Res.drawable.ic_lock, Res.string.tor_add_title, onTor, free = true)
             Option(Res.drawable.ic_speed, Res.string.ssh_add_title, onSsh)
             if (LocalPlatform.current.supportsSniSpoof) Option(Res.drawable.ic_bolt, Res.string.snispoof_add_title, onSniSpoof)
@@ -2994,6 +3020,20 @@ private fun GlassAddServerSheet(
                     )
                 }
             }
+            val lantern = accounts.filter { it.isLantern }
+            if (lantern.isEmpty()) {
+                dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
+                    stringResource(Res.string.lantern_add_title), ios.yellow(false), icons.Sparkles, onLantern,
+                    subtitle = stringResource(Res.string.lantern_not_added), badge = free,
+                )
+            } else {
+                lantern.forEach { account ->
+                    dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
+                        stringResource(Res.string.lantern_add_title), ios.yellow(false), icons.Sparkles, { onAccount(account) },
+                        subtitle = accountSubtitle(account), badge = free,
+                    )
+                }
+            }
         }
         dev.cluvex.zedsecure.ui.glass.GlassSheetGroup(stringResource(Res.string.add_group_import)) {
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.servers_add_clipboard), ios.blue(false), icons.Clipboard, onPasteLink)
@@ -3008,7 +3048,6 @@ private fun GlassAddServerSheet(
         dev.cluvex.zedsecure.ui.glass.GlassSheetGroup(stringResource(Res.string.add_group_tunnels)) {
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.warp_add_title), ios.orange(false), icons.Cloud, onWarp, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.psiphon_add_title), ios.green(false), icons.Bolt, onPsiphon, badge = free)
-            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.lantern_add_title), ios.yellow(false), icons.Sparkles, onLantern, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.tor_add_title), ios.purple(false), icons.Layers, onTor, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.ssh_add_title), ios.gray(false), icons.Code, onSsh)
             if (platform.supportsSniSpoof) {
@@ -3040,6 +3079,7 @@ private fun AccountOptions(
     onAccount: (dev.cluvex.zedsecure.domain.config.Subscription) -> Unit,
     onWindscribe: () -> Unit,
     onProton: () -> Unit,
+    onLantern: () -> Unit = {},
 ) {
     val windscribe = accounts.filter { it.isWindscribe }
     if (windscribe.isEmpty()) {
@@ -3052,6 +3092,42 @@ private fun AccountOptions(
         AccountOption(proton = true, account = null, onClick = onProton)
     } else {
         proton.forEach { account -> AccountOption(proton = true, account = account) { onAccount(account) } }
+    }
+    val lantern = accounts.filter { it.isLantern }
+    if (lantern.isEmpty()) {
+        LanternAccountOption(account = null, onClick = onLantern)
+    } else {
+        lantern.forEach { account -> LanternAccountOption(account = account) { onAccount(account) } }
+    }
+}
+
+@Composable
+private fun LanternAccountOption(
+    account: dev.cluvex.zedsecure.domain.config.Subscription?,
+    onClick: () -> Unit,
+) {
+    Surface(onClick = onClick, color = Color.Transparent, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painterResource(Res.drawable.ic_fill_auto_awesome),
+                null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(18.dp))
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(Res.string.lantern_add_title), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text(
+                    if (account == null) stringResource(Res.string.lantern_not_added) else accountSubtitle(account),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

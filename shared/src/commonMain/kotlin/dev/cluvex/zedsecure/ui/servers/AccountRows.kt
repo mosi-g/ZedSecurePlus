@@ -19,6 +19,12 @@ internal fun accountProviderTitle(proton: Boolean): String =
 @Composable
 internal fun accountSubtitle(account: Subscription?): String {
     if (account == null) return stringResource(Res.string.account_not_added)
+    if (account.isLantern) {
+        return listOf(
+            stringResource(Res.string.lantern_free_access),
+            stringResource(Res.string.servers_count, account.serverCount),
+        ).joinToString(" · ")
+    }
     return listOf(
         account.windscribeUsername,
         stringResource(if (account.windscribePremium) Res.string.windscribe_premium else Res.string.windscribe_free),

@@ -1128,6 +1128,8 @@
     <string name="account_windscribe">Windscribe</string>
     <string name="account_not_added">Not added — tap to sign in</string>
     <string name="account_check">Check account</string>
+    <string name="lantern_free_access">Free Access</string>
+    <string name="lantern_not_added">Free Access — tap to add</string>
     <string name="account_fetch_servers">Fetch servers again</string>
     <string name="proton_account_guest">Guest account</string>
     <string name="proton_account_signed_in">Signed-in account</string>

@@ -6,6 +6,7 @@ import dev.cluvex.zedsecure.ZedSecureApp
 import dev.cluvex.zedsecure.data.assets.GeoAssetsRepository
 import dev.cluvex.zedsecure.data.config.ConfigRepository
 import dev.cluvex.zedsecure.data.assets.GeoCodeReader
+import dev.cluvex.zedsecure.domain.config.Ikev2Engine
 import dev.cluvex.zedsecure.domain.config.Ikev2Profile
 import dev.cluvex.zedsecure.domain.config.LocalPorts
 import dev.cluvex.zedsecure.domain.config.LocalProxy
@@ -58,7 +59,12 @@ class StartPlanner(context: Context) {
         AutoSelect.clearPrepared()
         if (chosen == null) return Plan.Failure(appContext.getString(R.string.select_config_first))
         val opened = chosen.unsealed()
-        opened.ikev2Settings()?.let { return Plan.Ikev2(opened.name, it) }
+        // aetherShape FIRST: an over-Aether IKEv2 (Windscribe note meta)
+        // must be seen as chained before any IKEv2 early-return, or the
+        // system VPN would dial direct and never ride Aether. System
+        // IKEv2 is only for a profile running alone; a chained inner is
+        // forced onto sing-box in buildCrossChainWrapper so it can dial
+        // through the carrier.
         val shape = try {
             configRepository.aetherShape(opened)
         } catch (e: Exception) {
@@ -66,6 +72,22 @@ class StartPlanner(context: Context) {
         }
         val profile = (shape as? ConfigRepository.AetherShape.Replaced)?.profile ?: opened
         val aetherChain = shape as? ConfigRepository.AetherShape.Chained
+        if (aetherChain == null) {
+            profile.ikev2Settings()?.let { return Plan.Ikev2(profile.name, it) }
+        }
+        // Stealth/WStunnel cannot take an upstream proxy: the wstunnel
+        // core has no such setting and the wrapper itself is the bypass,
+        // so aetherShape deliberately leaves it alone/direct even when
+        // its note meta says over-Aether. Keep that behaviour, but never
+        // silently — the user asked for Aether and is not getting it.
+        if (profile.isWsTunnel && overAetherMeta(profile)) {
+            val mode = if (profile.wsTunnelSettings()?.isStealth == true) "Stealth" else "WStunnel"
+            dev.cluvex.zedsecure.core.LogBus.append(
+                "W/Aether: $mode profile '${profile.name}' is marked over-Aether, but " +
+                    "$mode cannot dial through an upstream proxy; it will dial DIRECT, " +
+                    "not over Aether",
+            )
+        }
         // The Aether engine may be the profile itself or only the carrier
         // of an over-Aether Psiphon/Tor/Windscribe chain.
         if ((profile.isAether || aetherChain?.outer?.isAether == true) &&
@@ -298,8 +320,44 @@ class StartPlanner(context: Context) {
         return buildCrossChainWrapper(inner, outer)
     }
 
-    private fun buildCrossChainWrapper(inner: VpnProfile, outer: VpnProfile): String {
+    /** Over-Aether flag carried in the note meta (Windscribe/Proton). */
+    private fun overAetherMeta(profile: VpnProfile): Boolean =
+        dev.cluvex.zedsecure.domain.config.WindscribeMeta.parse(profile.note)?.overAether == true ||
+            dev.cluvex.zedsecure.domain.config.ProtonMeta.parse(profile.note)?.second == true
 
+    private fun buildCrossChainWrapper(rawInner: VpnProfile, outer: VpnProfile): String {
+        // A chained inner must dial through the carrier. System IKEv2
+        // cannot (it dials direct), so force it onto sing-box, whose
+        // endpoint takes the carrier detour in withCarrierProxy. If the
+        // forced form is unusable (certificate auth with only a
+        // KeyChain alias, no PEM), fail closed instead of leaking direct.
+        val unsealedInner = rawInner.unsealed()
+        if (unsealedInner.isSystemIkev2) {
+            val settings = unsealedInner.ikev2Settings()
+            if (settings == null || !settings.copy(engine = Ikev2Engine.SING_BOX).isValid) {
+                dev.cluvex.zedsecure.core.LogBus.append(
+                    "E/Aether: chained IKEv2 profile '${unsealedInner.name}' cannot run on " +
+                        "sing-box (certificate auth needs PEM material, not a system alias); " +
+                        "refusing to dial direct outside the carrier",
+                )
+                throw IllegalStateException(
+                    "chained IKEv2 profile cannot run on sing-box; refusing direct system IKEv2",
+                )
+            }
+            dev.cluvex.zedsecure.core.LogBus.append(
+                "I/Aether: chained IKEv2 profile '${unsealedInner.name}' forced to sing-box " +
+                    "so it dials via the carrier, not the direct system VPN",
+            )
+        }
+        val inner = unsealedInner.runnable(forceSingBoxIkev2 = true)
+        // Stealth/WStunnel has no upstream-proxy setting; as a chain
+        // inner it would dial direct around the carrier. Fail closed
+        // (alone it stays direct, with the warning in plan()).
+        if (inner.isWsTunnel) {
+            throw dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException(
+                dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException.DIALER, inner.name,
+            )
+        }
         if (inner.isTor &&
             !dev.cluvex.zedsecure.core.tor.TorConfigBuilder.supportsUpstreamProxy(
                 settingsRepository.settings.value,

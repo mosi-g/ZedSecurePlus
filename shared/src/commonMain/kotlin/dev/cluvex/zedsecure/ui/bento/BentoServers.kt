@@ -334,7 +334,7 @@ fun BentoProviderCard(
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             links.forEach { (label, url) -> LinkChip(label, tone) { onOpenUrl(url) } }
-            LinkChip(stringResource(if (sub.isWindscribe || sub.isProton) Res.string.account_check else Res.string.subs_title), tone, onAccountAction)
+            LinkChip(stringResource(if (sub.isAccount) Res.string.account_check else Res.string.subs_title), tone, onAccountAction)
         }
     }
 }

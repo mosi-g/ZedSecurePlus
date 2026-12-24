@@ -46,6 +46,7 @@ object SubscriptionAutoUpdate {
             concurrency = plan.concurrency,
             delayUrl = plan.delayUrl,
             chainConfig = repository::chainProbeConfig,
+            carrierFor = repository::overAetherCarrierSettings,
             clearPings = { repository.clearPings(it, persist = false) },
             detectCountry = plan.detectCountry,
             onResult = { id, ms, cc -> repository.setPing(id, ms, cc, persist = false) },

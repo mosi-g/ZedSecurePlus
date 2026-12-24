@@ -870,10 +870,43 @@ class ConfigRepository(private val store: KeyValueStore) {
         return XrayJsonBuilder.buildChainHops(servers, options = options, forSpeedtest = forSpeedtest)
     }
 
-    fun chainProbeConfig(profile: VpnProfile): String? {
-        if (!profile.isProxyChain) return null
+    /**
+     * The Aether carrier settings for an over-Aether profile, or null
+     * when the profile does not run over Aether (or cannot: WsTunnel
+     * cores take no upstream proxy and always dial direct).
+     */
+    fun overAetherCarrierSettings(
+        profile: VpnProfile,
+    ): dev.cluvex.zedsecure.domain.config.AetherProfile? {
+        val shape = runCatching { aetherShape(profile.unsealed()) }.getOrNull() ?: return null
+        val chained = shape as? AetherShape.Chained ?: return null
+        return chained.outer.aetherSettings()
+    }
+
+    /**
+     * Probe config for ping/real-delay. Proxy chains build their chain
+     * config; over-Aether profiles build the inner config patched to
+     * dial through the carrier SOCKS at [carrierPort] (started by the
+     * ping batch), so the test travels the same path as the
+     * connection instead of going direct. Null carrier port for an
+     * over-Aether profile means no probe — never a direct fallback.
+     */
+    fun chainProbeConfig(profile: VpnProfile, carrierPort: Int? = null): String? {
+        if (profile.isProxyChain) {
+            return runCatching {
+                buildChainConfig(profile, XrayJsonBuilder.BuildOptions(), forSpeedtest = true)
+            }.getOrNull()
+        }
+        val shape = runCatching { aetherShape(profile.unsealed()) }.getOrNull() ?: return null
+        val chained = shape as? AetherShape.Chained ?: return null
+        val port = carrierPort ?: return null
         return runCatching {
-            buildChainConfig(profile, XrayJsonBuilder.BuildOptions(), forSpeedtest = true)
+            val inner = chained.inner.runnable()
+            val config = inner.toXrayConfigJson(
+                options = XrayJsonBuilder.BuildOptions(),
+                forSpeedtest = true,
+            )
+            XrayJsonBuilder.withCarrierProxy(config, port)
         }.getOrNull()
     }
 
@@ -1269,103 +1302,147 @@ class ConfigRepository(private val store: KeyValueStore) {
         session: WindscribeSession? = null,
         aetherProfileId: String = "",
     ): Subscription {
-        val existing = existingSubId?.let { id -> _subscriptions.value.firstOrNull { it.id == id } }
-            ?: _subscriptions.value.firstOrNull { it.isWindscribe && it.windscribeUsername == username }
-        val subId = existing?.id ?: newId()
-        val previous = _profiles.value.filter { it.subscriptionId == subId }
-        val previousActive = previous.firstOrNull { it.id == _activeId.value }
+        // Split by protocol bucket: one subscription per protocol
+        // (WireGuard / OpenVPN / IKEv2 / Stealth / WStunnel), like
+        // separate subs, so each protocol lists, tests and auto-selects
+        // on its own. The legacy single sub (no bucket) is adopted as
+        // the WireGuard bucket, keeping its id and saved session.
+        fun bucketOf(protocol: String): String = when {
+            protocol.startsWith("OpenVPN") -> "OpenVPN"
+            else -> protocol
+        }
+        val accountSubs = _subscriptions.value.filter {
+            it.isWindscribe && it.windscribeUsername == username
+        }
+        val anchorSub = existingSubId?.let { id -> _subscriptions.value.firstOrNull { it.id == id } }
+            ?: accountSubs.firstOrNull()
+        val previousAll = _profiles.value.filter { p ->
+            accountSubs.any { it.id == p.subscriptionId } ||
+                (anchorSub != null && p.subscriptionId == anchorSub.id)
+        }
+        val previousActive = previousAll.firstOrNull { it.id == _activeId.value }
         val now = currentTimeMillis()
-        val built = entries.mapNotNull { entry ->
-            val meta = dev.cluvex.zedsecure.domain.config.WindscribeMeta(
-                username = username,
-                premium = premium,
-                city = entry.server.city,
-                hostname = entry.server.hostname,
-                overAether = overAether,
-                protocol = entry.protocol,
-            ).encode()
-            val old = previous.firstOrNull {
-                val m = dev.cluvex.zedsecure.domain.config.WindscribeMeta.parse(it.note)
-                m?.hostname == entry.server.hostname && m.protocol == entry.protocol
-            }
-            val profile = when {
-                entry.wg != null -> VpnProfile.fromAnyLink(
-                    link = ShareLink.build(entry.wg),
-                    id = old?.id ?: newId(),
-                    addedAt = old?.addedAt ?: now,
-                    name = entry.name,
-                    subscriptionId = subId,
-                )
-                entry.ovpnText != null -> {
-                    val fragment = OvpnConfig.toSingBoxFragment(
-                        entry.ovpnText, name = entry.name,
-                        username = entry.ovpnUsername, password = entry.ovpnPassword,
-                    )
-                    val server = SingBoxJson.servers(fragment).firstOrNull() ?: return@mapNotNull null
-                    VpnProfile.fromSingBox(server, old?.id ?: newId(), old?.addedAt ?: now, subId, entry.name)
+        val buckets = entries.groupBy { bucketOf(it.protocol) }
+        val bucketOrder = listOf("WireGuard", "OpenVPN", "IKEv2", "Stealth", "WStunnel")
+        val orderedBuckets = bucketOrder.filter { it in buckets } +
+            buckets.keys.filter { it !in bucketOrder }
+        val newSubs = mutableListOf<Subscription>()
+        val builtAll = mutableListOf<VpnProfile>()
+        for (bucket in orderedBuckets) {
+            val existing = accountSubs.firstOrNull { it.windscribeProtocol == bucket }
+                ?: if (bucket == "WireGuard") {
+                    accountSubs.firstOrNull { it.windscribeProtocol.isBlank() }
+                } else {
+                    null
                 }
-                entry.wsTunnel != null -> VpnProfile.fromWsTunnel(
-                    settings = entry.wsTunnel,
-                    id = old?.id ?: newId(),
-                    addedAt = old?.addedAt ?: now,
-                    name = entry.name,
-                ).copy(subscriptionId = subId)
-                entry.ikev2 != null -> VpnProfile.fromIkev2(
-                    settings = entry.ikev2,
-                    id = old?.id ?: newId(),
-                    addedAt = old?.addedAt ?: now,
-                    name = entry.name,
-                ).copy(subscriptionId = subId)
-                else -> return@mapNotNull null
+            val subId = existing?.id ?: newId()
+            val built = buckets.getValue(bucket).mapNotNull { entry ->
+                val meta = dev.cluvex.zedsecure.domain.config.WindscribeMeta(
+                    username = username,
+                    premium = premium,
+                    city = entry.server.city,
+                    hostname = entry.server.hostname,
+                    overAether = overAether,
+                    protocol = entry.protocol,
+                ).encode()
+                val old = previousAll.firstOrNull {
+                    val m = dev.cluvex.zedsecure.domain.config.WindscribeMeta.parse(it.note)
+                    m?.hostname == entry.server.hostname && m.protocol == entry.protocol
+                }
+                val profile = when {
+                    entry.wg != null -> VpnProfile.fromAnyLink(
+                        link = ShareLink.build(entry.wg),
+                        id = old?.id ?: newId(),
+                        addedAt = old?.addedAt ?: now,
+                        name = entry.name,
+                        subscriptionId = subId,
+                    )
+                    entry.ovpnText != null -> {
+                        val fragment = OvpnConfig.toSingBoxFragment(
+                            entry.ovpnText, name = entry.name,
+                            username = entry.ovpnUsername, password = entry.ovpnPassword,
+                        )
+                        val server = SingBoxJson.servers(fragment).firstOrNull()
+                            ?: return@mapNotNull null
+                        VpnProfile.fromSingBox(server, old?.id ?: newId(), old?.addedAt ?: now, subId, entry.name)
+                    }
+                    entry.wsTunnel != null -> VpnProfile.fromWsTunnel(
+                        settings = entry.wsTunnel,
+                        id = old?.id ?: newId(),
+                        addedAt = old?.addedAt ?: now,
+                        name = entry.name,
+                    ).copy(subscriptionId = subId)
+                    entry.ikev2 != null -> VpnProfile.fromIkev2(
+                        settings = entry.ikev2,
+                        id = old?.id ?: newId(),
+                        addedAt = old?.addedAt ?: now,
+                        name = entry.name,
+                    ).copy(subscriptionId = subId)
+                    else -> return@mapNotNull null
+                }
+                profile.copy(
+                    countryCode = entry.server.countryCode.takeIf { it.length == 2 },
+                    note = meta,
+                    lastPingMs = old?.lastPingMs,
+                    bytesDown = old?.bytesDown ?: 0,
+                    bytesUp = old?.bytesUp ?: 0,
+                )
             }
-            profile.copy(
-                countryCode = entry.server.countryCode.takeIf { it.length == 2 },
-                note = meta,
-                lastPingMs = old?.lastPingMs,
-                bytesDown = old?.bytesDown ?: 0,
-                bytesUp = old?.bytesUp ?: 0,
+            if (built.isEmpty()) continue
+            builtAll += built
+            newSubs += (existing ?: Subscription(
+                id = subId,
+                name = "Windscribe · $username · $bucket",
+                url = "windscribe://$username#${bucket.lowercase()}",
+            )).copy(
+                name = "Windscribe · $username · $bucket",
+                url = "windscribe://$username#${bucket.lowercase()}",
+                kind = Subscription.KIND_WINDSCRIBE,
+                windscribeUsername = username,
+                windscribePremium = premium,
+                windscribeOverAether = overAether,
+                windscribeProtocol = bucket,
+                aetherProfileId = aetherProfileId.ifBlank { existing?.aetherProfileId.orEmpty() },
+                lastUpdated = now,
+                serverCount = built.size,
+                // Traffic counted once, on the WireGuard bucket.
+                download = if (bucket == "WireGuard") trafficUsedBytes else null,
+                total = if (bucket == "WireGuard") trafficMaxBytes else null,
             )
         }
-        val anchor = _profiles.value.indexOfFirst { it.subscriptionId == subId }
-        val rest = _profiles.value.filterNot { it.subscriptionId == subId }
-        _profiles.value = if (anchor < 0) rest + built
-            else rest.subList(0, anchor.coerceAtMost(rest.size)) + built + rest.subList(anchor.coerceAtMost(rest.size), rest.size)
+        val oldSubIds = accountSubs.map { it.id }.toSet() +
+            listOfNotNull(anchorSub?.id)
+        val anchor = _profiles.value.indexOfFirst { it.subscriptionId in oldSubIds }
+        val rest = _profiles.value.filterNot { it.subscriptionId in oldSubIds }
+        _profiles.value = if (anchor < 0) rest + builtAll
+            else rest.subList(0, anchor.coerceAtMost(rest.size)) + builtAll +
+                rest.subList(anchor.coerceAtMost(rest.size), rest.size)
         persistProfiles()
-
-        val sub = (existing ?: Subscription(
-            id = subId,
-            name = "Windscribe · $username",
-            url = "windscribe://$username",
-        )).copy(
-            name = existing?.name?.takeIf { it.isNotBlank() } ?: "Windscribe · $username",
-            url = "windscribe://$username",
-            kind = Subscription.KIND_WINDSCRIBE,
-            windscribeUsername = username,
-            windscribePremium = premium,
-            windscribeOverAether = overAether,
-            aetherProfileId = aetherProfileId.ifBlank { existing?.aetherProfileId.orEmpty() },
-            lastUpdated = now,
-            serverCount = built.size,
-            download = trafficUsedBytes,
-            total = trafficMaxBytes,
-        )
-        _subscriptions.value = if (existing == null) _subscriptions.value + sub
-            else _subscriptions.value.map { if (it.id == subId) sub else it }
+        // Replace the account's subs with the bucket subs, keeping the
+        // position of the first old one; empty buckets disappear.
+        val subAnchor = _subscriptions.value.indexOfFirst { it.id in oldSubIds }
+        val restSubs = _subscriptions.value.filterNot { it.id in oldSubIds }
+        _subscriptions.value = if (subAnchor < 0) restSubs + newSubs
+            else restSubs.subList(0, subAnchor.coerceAtMost(restSubs.size)) + newSubs +
+                restSubs.subList(subAnchor.coerceAtMost(restSubs.size), restSubs.size)
         persistSubscriptions()
-        if (session != null) {
+        val primary = newSubs.firstOrNull { it.windscribeProtocol == "WireGuard" }
+            ?: newSubs.firstOrNull()
+        if (session != null && primary != null) {
             store.putString(
-                windscribeSessionKey(subId),
+                windscribeSessionKey(primary.id),
                 Ikev2Profile.sealSecret(session.toStoredJson()),
             )
         }
-        val keepActive = previousActive?.let { old ->
-            built.firstOrNull { it.id == old.id }
-        }
+        val keepActive = previousActive?.let { old -> builtAll.firstOrNull { it.id == old.id } }
         if (keepActive != null) setActive(keepActive.id)
         else if (_activeId.value == null || profile(_activeId.value!!) == null) {
-            setActive(built.firstOrNull()?.id ?: _profiles.value.firstOrNull()?.id)
+            setActive(builtAll.firstOrNull()?.id ?: _profiles.value.firstOrNull()?.id)
         }
-        return sub
+        return primary ?: anchorSub ?: Subscription(
+            id = newId(), name = "Windscribe · $username", url = "windscribe://$username",
+            kind = Subscription.KIND_WINDSCRIBE, windscribeUsername = username,
+        )
     }
 
     /**
@@ -1439,6 +1516,91 @@ class ConfigRepository(private val store: KeyValueStore) {
         return sub
     }
 
+    /**
+     * Install/refresh Lantern as an account-style subscription
+     * ("Free Access" — there is no account): one sub holding an Auto
+     * profile plus one pinned profile per server radiance has
+     * fetched, exactly like Proton/Windscribe hold their configs.
+     * Refresh re-reads the core's servers.json; until the first
+     * Lantern connection that list is empty and the sub is Auto-only.
+     * An empty re-read never wipes existing pins.
+     */
+    fun installLanternSubscription(selectedTag: String = ""): Subscription {
+        val existing = _subscriptions.value.firstOrNull { it.isLantern }
+        val subId = existing?.id ?: newId()
+        val previous = _profiles.value.filter { it.subscriptionId == subId }
+        val previousActive = previous.firstOrNull { it.id == _activeId.value }
+        val now = currentTimeMillis()
+        val servers = dev.cluvex.zedsecure.domain.config.LanternServers.parse(
+            runCatching { dev.cluvex.zedsecure.platform.lanternServersJson() }.getOrNull(),
+        )
+        fun oldFor(tag: String) = previous.firstOrNull { it.lanternSettings()?.serverTag == tag }
+        val built = mutableListOf<VpnProfile>()
+        val oldAuto = oldFor("")
+        built += VpnProfile.fromLantern(
+            id = oldAuto?.id ?: newId(),
+            addedAt = oldAuto?.addedAt ?: now,
+            name = "Lantern · Auto",
+            serverTag = "",
+            serverLabel = "",
+        ).copy(
+            subscriptionId = subId,
+            lastPingMs = oldAuto?.lastPingMs,
+            bytesDown = oldAuto?.bytesDown ?: 0,
+            bytesUp = oldAuto?.bytesUp ?: 0,
+        )
+        if (servers.isEmpty() && previous.size > 1) {
+            // Core has not fetched (or file was cleared): keep pins.
+            built += previous.filter { it.lanternSettings()?.serverTag?.isNotBlank() == true }
+        } else {
+            for (server in servers) {
+                val old = oldFor(server.tag)
+                built += VpnProfile.fromLantern(
+                    id = old?.id ?: newId(),
+                    addedAt = old?.addedAt ?: now,
+                    name = "Lantern · ${server.label}",
+                    serverTag = server.tag,
+                    serverLabel = server.label,
+                ).copy(
+                    subscriptionId = subId,
+                    countryCode = server.countryCode?.takeIf { it.length == 2 },
+                    lastPingMs = old?.lastPingMs,
+                    bytesDown = old?.bytesDown ?: 0,
+                    bytesUp = old?.bytesUp ?: 0,
+                )
+            }
+        }
+        val anchor = _profiles.value.indexOfFirst { it.subscriptionId == subId }
+        val rest = _profiles.value.filterNot { it.subscriptionId == subId }
+        _profiles.value = if (anchor < 0) rest + built
+            else rest.subList(0, anchor.coerceAtMost(rest.size)) + built +
+                rest.subList(anchor.coerceAtMost(rest.size), rest.size)
+        persistProfiles()
+        val sub = (existing ?: Subscription(
+            id = subId,
+            name = "Lantern",
+            url = "lantern://free-access",
+        )).copy(
+            name = "Lantern",
+            url = "lantern://free-access",
+            kind = Subscription.KIND_LANTERN,
+            lastUpdated = now,
+            serverCount = (built.size - 1).coerceAtLeast(0),
+        )
+        _subscriptions.value = if (existing == null) _subscriptions.value + sub
+            else _subscriptions.value.map { if (it.id == subId) sub else it }
+        persistSubscriptions()
+        val selected = built.firstOrNull { it.lanternSettings()?.serverTag == selectedTag }
+        val keepActive = previousActive?.let { old -> built.firstOrNull { it.id == old.id } }
+        when {
+            selectedTag.isNotBlank() && selected != null -> setActive(selected.id)
+            keepActive != null -> setActive(keepActive.id)
+            _activeId.value == null || profile(_activeId.value!!) == null ->
+                setActive(built.firstOrNull()?.id ?: _profiles.value.firstOrNull()?.id)
+        }
+        return sub
+    }
+
     // ── persisted account sessions (Windscribe / Proton) ─────────────
     // Sealed with the same mechanism as profile passwords and kept in
     // the app-private KeyValueStore, keyed by subscription id, so a
@@ -1452,15 +1614,23 @@ class ConfigRepository(private val store: KeyValueStore) {
 
     /** Saved Windscribe session for [subId] (or the Windscribe sub). */
     fun storedWindscribeSession(subId: String?): WindscribeSession? {
-        val id = accountSubId(subId, Subscription.KIND_WINDSCRIBE) ?: return null
-        val raw = store.getString(windscribeSessionKey(id)) ?: return null
-        return windscribeSessionFromStoredJson(Ikev2Profile.openSecret(raw))
+        // Session lives on the WireGuard bucket; any bucket may ask.
+        val candidates = listOfNotNull(subId) + _subscriptions.value
+            .filter { it.isWindscribe }
+            .sortedBy { if (it.windscribeProtocol == "WireGuard") 0 else 1 }
+            .map { it.id }
+        for (id in candidates.distinct()) {
+            val raw = store.getString(windscribeSessionKey(id)) ?: continue
+            return windscribeSessionFromStoredJson(Ikev2Profile.openSecret(raw))
+        }
+        return null
     }
 
     /** Drop the saved Windscribe session (expired, or other account). */
     fun clearWindscribeSession(subId: String?) {
-        val id = accountSubId(subId, Subscription.KIND_WINDSCRIBE) ?: return
-        store.remove(windscribeSessionKey(id))
+        val ids = _subscriptions.value.filter { it.isWindscribe }.map { it.id } +
+            listOfNotNull(subId)
+        ids.distinct().forEach { store.remove(windscribeSessionKey(it)) }
     }
 
     /** Saved Proton guest/account auth for [subId] (or the Proton sub). */
@@ -1483,15 +1653,23 @@ class ConfigRepository(private val store: KeyValueStore) {
         overAether: Boolean,
         aetherProfileId: String? = null,
     ) {
+        val target = _subscriptions.value.firstOrNull { it.id == subscriptionId }
+        val accountIds = if (target?.isWindscribe == true) {
+            _subscriptions.value
+                .filter { it.isWindscribe && it.windscribeUsername == target.windscribeUsername }
+                .map { it.id }.toSet()
+        } else {
+            setOf(subscriptionId)
+        }
         _subscriptions.value = _subscriptions.value.map {
-            if (it.id == subscriptionId) it.copy(
+            if (it.id in accountIds) it.copy(
                 windscribeOverAether = overAether,
                 aetherProfileId = aetherProfileId ?: it.aetherProfileId,
             ) else it
         }
         persistSubscriptions()
         _profiles.value = _profiles.value.map { profile ->
-            if (profile.subscriptionId != subscriptionId) profile
+            if (profile.subscriptionId !in accountIds) profile
             else dev.cluvex.zedsecure.domain.config.WindscribeMeta.parse(profile.note)
                 ?.let { profile.copy(note = it.copy(overAether = overAether).encode()) }
                 ?: dev.cluvex.zedsecure.domain.config.ProtonMeta.parse(profile.note)
@@ -1996,10 +2174,16 @@ class ConfigRepository(private val store: KeyValueStore) {
     }
 
     fun removeSubscription(id: String, alsoRemoveServers: Boolean = true) {
+        val removed = _subscriptions.value.firstOrNull { it.id == id }
         _subscriptions.value = _subscriptions.value.filterNot { it.id == id }
         persistSubscriptions()
-        // The saved account session belongs to the subscription.
-        store.remove(windscribeSessionKey(id))
+        // The saved account session belongs to the account: drop it
+        // only when no Windscribe bucket of that user remains.
+        val sessionStillNeeded = removed?.isWindscribe == true &&
+            _subscriptions.value.any {
+                it.isWindscribe && it.windscribeUsername == removed.windscribeUsername
+            }
+        if (!sessionStillNeeded) store.remove(windscribeSessionKey(id))
         store.remove(protonAuthKey(id))
         if (alsoRemoveServers) removeAll { it.subscriptionId == id }
     }
@@ -2037,7 +2221,9 @@ class ConfigRepository(private val store: KeyValueStore) {
     private suspend fun refreshAccountSubscription(sub: Subscription): Result<Int> =
         withContext(Dispatchers.IO) {
             try {
-                val count = if (sub.isWindscribe) {
+                val count = if (sub.isLantern) {
+                    installLanternSubscription().serverCount
+                } else if (sub.isWindscribe) {
                     val stored = storedWindscribeSession(sub.id)
                         ?: throw IllegalStateException("windscribe subscription: sign in to refresh")
                     val api = WindscribeApi()
@@ -2057,7 +2243,10 @@ class ConfigRepository(private val store: KeyValueStore) {
                             existingSubId = sub.id,
                             session = session,
                             aetherProfileId = current.aetherProfileId,
-                        ).serverCount
+                        )
+                        _subscriptions.value
+                            .filter { it.isWindscribe && it.windscribeUsername == session.username }
+                            .sumOf { it.serverCount }
                     } catch (e: WindscribeException) {
                         // Only a dead session is dropped; a network
                         // failure keeps it for the next refresh.
@@ -2110,7 +2299,7 @@ class ConfigRepository(private val store: KeyValueStore) {
 
     suspend fun updateSubscription(id: String): Result<Int> {
         val known = _subscriptions.value.firstOrNull { it.id == id }
-        if (known != null && (known.isWindscribe || known.isProton)) {
+        if (known != null && known.isAccount) {
             return refreshAccountSubscription(known)
         }
         return withContext(Dispatchers.IO) {
@@ -2272,7 +2461,7 @@ class ConfigRepository(private val store: KeyValueStore) {
         // update-all), not in the background: re-fetching registers
         // fresh WireGuard keys / a Proton certificate each time.
         _subscriptions.value.filter {
-            !it.isWindscribe && !it.isProton &&
+            !it.isAccount &&
                 SubscriptionSchedule.isDue(it, globalIntervalHours, nowMs)
         }
 
@@ -2286,7 +2475,13 @@ class ConfigRepository(private val store: KeyValueStore) {
 
     suspend fun updateAllSubscriptions(): Int {
         var total = 0
+        // Windscribe buckets refresh as one account: one fetch
+        // reinstalls every protocol sub, so dedupe by username.
+        val seenWindscribe = mutableSetOf<String>()
         _subscriptions.value.filter { it.enabled }.forEach { sub ->
+            if (sub.isWindscribe && !seenWindscribe.add(sub.windscribeUsername)) {
+                return@forEach
+            }
             updateSubscription(sub.id).onSuccess { total += it }
         }
         return total

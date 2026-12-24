@@ -423,7 +423,15 @@ object XrayJsonBuilder {
                         // dialerProxy sockopt does steer to the previous hop.
                         add(
                             if (hop.server.protocol.isWireguardFamily && insideTunnel(dialer)) {
-                                wireguardSingBoxOutbound(built, carrierPort = null, dialerProxy = dialer) ?: built
+                                // Fail closed: keeping the Xray wireguard
+                                // outbound would dial the peer direct,
+                                // ignoring the previous hop/carrier.
+                                wireguardSingBoxOutbound(built, carrierPort = null, dialerProxy = dialer)
+                                    ?: throw IllegalStateException(
+                                        "chained WireGuard hop '${hop.label}' cannot be converted " +
+                                            "to a sing-box endpoint (AmneziaWG or missing keys/peers); " +
+                                            "refusing to dial direct outside the previous hop",
+                                    )
                             } else {
                                 built
                             },
@@ -2025,6 +2033,21 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
         putSockopt(s, options, dialerProxy)
     }
 
+    /**
+     * Repoint a whole inner config at the carrier SOCKS on [carrierPort]
+     * (Aether/cross-chain outer). Every proxy outbound that would
+     * otherwise dial direct is patched, not just the first entry:
+     * rule/group outbounds and auto-select members are independent
+     * roots and leaked direct when only the entry was patched.
+     * Chain hops (dialerProxy/proxySettings to another proxy outbound)
+     * are left alone — their root is patched and steers them.
+     * direct/block/dns (freedom/blackhole/dns/loopback) and the
+     * autoselect group itself are left alone; its members are patched.
+     * Fail closed: a config with no patchable proxy outbound, an
+     * unconvertible WireGuard/sing-box root (see [carrierEntry]), a
+     * protocol-less outbound or a dialer cycle throws instead of
+     * running direct outside the carrier.
+     */
     fun withCarrierProxy(configJson: String, carrierPort: Int): String {
         val root = leanJson.parseToJsonElement(Jsonc.strip(configJson)) as JsonObject
 
@@ -2033,34 +2056,127 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
         if (outbounds.isEmpty()) {
             throw IllegalArgumentException("config has an empty outbounds list; cannot attach a carrier")
         }
-        val byTag = outbounds.mapNotNull { ob ->
-            val o = ob as? JsonObject ?: return@mapNotNull null
-            val t = o["tag"]?.jsonPrimitiveOrNull()?.content ?: return@mapNotNull null
-            t to o
-        }.toMap()
+        val objects = outbounds.map { element ->
+            element as? JsonObject
+                ?: throw IllegalArgumentException(
+                    "config has a non-object outbound; cannot attach a carrier safely",
+                )
+        }
+        fun tagOf(o: JsonObject): String? = o["tag"]?.jsonPrimitiveOrNull()?.content
+        fun protocolOf(o: JsonObject): String? =
+            (o["protocol"] as? JsonPrimitive)?.content?.lowercase()
         fun dialerTagOf(o: JsonObject): String? =
             (o["streamSettings"] as? JsonObject)?.let { it["sockopt"] as? JsonObject }
                 ?.get("dialerProxy")?.jsonPrimitiveOrNull()?.content
-        var entry = outbounds.first() as? JsonObject ?: return configJson
+        fun proxyTagOf(o: JsonObject): String? =
+            (o["proxySettings"] as? JsonObject)?.get("tag")?.jsonPrimitiveOrNull()?.content
+        val byTag = objects.mapNotNull { o -> tagOf(o)?.let { it to o } }.toMap()
 
-        var steps = 0
-        while (steps++ < outbounds.size) {
-            val next = dialerTagOf(entry)?.takeIf { it != "fragment" }?.let { byTag[it] } ?: break
-            entry = next
+        // True when [tag] names an existing outbound that itself dials
+        // through a proxy (so following it reaches a patched root).
+        fun steersToProxy(tag: String): Boolean {
+            val target = byTag[tag] ?: return false
+            val protocol = protocolOf(target) ?: return false
+            return protocol !in NON_PROXY_PROTOCOLS
+        }
+
+        fun needsCarrier(o: JsonObject): Boolean {
+            val tag = tagOf(o)
+            if (tag == FRAGMENT_TAG || tag == CHAIN_OUT_TAG) return false
+            val protocol = protocolOf(o)
+                ?: throw IllegalStateException(
+                    "outbound '${tag ?: "?"}' has no protocol; cannot steer it " +
+                        "through the carrier, refusing to leave it direct",
+                )
+            if (protocol in NON_PROXY_PROTOCOLS || protocol == "autoselect") return false
+            val dialer = dialerTagOf(o)?.takeIf { it.isNotBlank() }
+            if (dialer != null) {
+                // fragment/chain-out are replaced by this carrier (a
+                // WireGuard/sing-box root still needs detour conversion
+                // even if it already points at chain-out). A missing or
+                // direct/block/dns dialer means this outbound currently
+                // dials direct, so repoint it. A real proxy dialer is a
+                // chain hop whose root is patched instead.
+                return dialer == FRAGMENT_TAG || dialer == CHAIN_OUT_TAG || !steersToProxy(dialer)
+            }
+            val proxyTag = proxyTagOf(o)?.takeIf { it.isNotBlank() }
+            if (proxyTag != null) return !steersToProxy(proxyTag)
+            return true
+        }
+
+        val patchedIndices = objects.indices.filter { needsCarrier(objects[it]) }.toSet()
+        if (patchedIndices.isEmpty()) {
+            throw IllegalStateException(
+                "config has no proxy outbound to attach the carrier to; " +
+                    "refusing to run it direct outside the carrier",
+            )
+        }
+        // A kept chain hop must terminate at a patched root; a dialer
+        // cycle never reaches the carrier.
+        objects.forEachIndexed { index, o ->
+            if (index in patchedIndices) return@forEachIndexed
+            val protocol = protocolOf(o)
+            if (protocol == null || protocol in NON_PROXY_PROTOCOLS || protocol == "autoselect") {
+                return@forEachIndexed
+            }
+            val seen = mutableSetOf<String>()
+            var cursor: JsonObject? = o
+            while (cursor != null) {
+                val tag = tagOf(cursor)
+                if (tag != null && !seen.add(tag)) {
+                    throw IllegalStateException(
+                        "outbound dialer chain cycles at '$tag'; " +
+                            "cannot steer it through the carrier",
+                    )
+                }
+                val next = dialerTagOf(cursor)?.takeIf { it.isNotBlank() }
+                    ?: proxyTagOf(cursor)?.takeIf { it.isNotBlank() }
+                cursor = next
+                    ?.takeIf { it != FRAGMENT_TAG && it != CHAIN_OUT_TAG }
+                    ?.let { byTag[it] }
+                    ?.takeIf { protocolOf(it) !in NON_PROXY_PROTOCOLS }
+            }
+        }
+
+        // The fragment outbound is dropped below, so a kept
+        // direct/block/dns/group outbound must not keep pointing at it.
+        fun stripFragmentDialer(o: JsonObject): JsonObject {
+            if (dialerTagOf(o) != FRAGMENT_TAG) return o
+            val stream = o["streamSettings"] as? JsonObject ?: return o
+            val sockopt = (stream["sockopt"] as? JsonObject)?.filterKeys { it != "dialerProxy" }
+            val keptStream = stream.filterKeys { it != "sockopt" }
+            return buildJsonObject {
+                o.forEach { (k, v) ->
+                    when {
+                        k != "streamSettings" -> put(k, v)
+                        keptStream.isNotEmpty() || !sockopt.isNullOrEmpty() -> put(
+                            k,
+                            JsonObject(
+                                keptStream + listOfNotNull(
+                                    sockopt?.takeIf { it.isNotEmpty() }
+                                        ?.let { "sockopt" to JsonObject(it) },
+                                ).toMap(),
+                            ),
+                        )
+                        else -> Unit
+                    }
+                }
+            }
         }
 
         val patched = buildJsonObject {
             root.forEach { (k, v) ->
                 if (k != "outbounds") { put(k, v); return@forEach }
                 putJsonArray("outbounds") {
-                    outbounds.forEach { element ->
-                        val ob = element as? JsonObject
-                        val tag = ob?.get("tag")?.jsonPrimitiveOrNull()?.content
-
-                        if (tag == "fragment") return@forEach
-
-                        if (ob == null || ob !== entry) { add(element); return@forEach }
-                        add(carrierEntry(ob, carrierPort))
+                    objects.forEachIndexed { index, ob ->
+                        val tag = tagOf(ob)
+                        // fragment is superseded by the carrier; an old
+                        // chain-out is replaced by the fresh one below.
+                        if (tag == FRAGMENT_TAG || tag == CHAIN_OUT_TAG) return@forEachIndexed
+                        add(
+                            if (index in patchedIndices) carrierEntry(ob, carrierPort)
+                            else stripFragmentDialer(ob),
+                        )
                     }
                     add(chainOutOutbound(carrierPort))
                 }
@@ -2089,7 +2205,13 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
         return buildJsonObject {
             var replaced = false
             outbound.forEach { (k, v) ->
-                if (k == "streamSettings") { put(k, newStream); replaced = true } else put(k, v)
+                when (k) {
+                    "streamSettings" -> { put(k, newStream); replaced = true }
+                    // The carrier dialer replaces any proxySettings hop;
+                    // leaving it could still steer this outbound direct.
+                    "proxySettings" -> Unit
+                    else -> put(k, v)
+                }
             }
             if (!replaced) put("streamSettings", newStream)
         }
@@ -2110,20 +2232,35 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
      *   to the carrier, so the handshake rides the carrier's UDP relay
      *   (SOCKS5 UDP ASSOCIATE) and a hostname endpoint is handed to the
      *   carrier to resolve instead of being resolved locally/direct.
-     *   AmneziaWG keeps the Xray outbound (sing-box has no AWG obfs).
      * - A `singbox` outbound's inner dials likewise cannot be steered by
      *   the outer dialerProxy alone, so the carrier is injected into its
      *   fragment as a SOCKS detour on the last hop of its detour chain
      *   (OpenVPN/WG/other sing-box inners over Aether).
+     *
+     * Fail closed: when a WireGuard/sing-box root cannot be converted
+     * to detour form (AmneziaWG — sing-box has no AWG obfs — missing
+     * keys/peers, or an unparseable fragment), this throws instead of
+     * falling back to a dialerProxy those outbounds ignore, which
+     * dialed direct outside the carrier.
      */
-    private fun carrierEntry(outbound: JsonObject, carrierPort: Int): JsonObject =
-        when ((outbound["protocol"] as? JsonPrimitive)?.content?.lowercase()) {
+    private fun carrierEntry(outbound: JsonObject, carrierPort: Int): JsonObject {
+        val tag = (outbound["tag"] as? JsonPrimitive)?.content ?: "?"
+        return when ((outbound["protocol"] as? JsonPrimitive)?.content?.lowercase()) {
             "wireguard" -> wireguardSingBoxOutbound(outbound, carrierPort, dialerProxy = null)
-                ?: withCarrierDialer(outbound)
+                ?: throw IllegalStateException(
+                    "WireGuard outbound '$tag' cannot be converted to a sing-box detour " +
+                        "(AmneziaWG or missing keys/peers); refusing to dial direct " +
+                        "outside the carrier",
+                )
             "singbox" -> singBoxWithCarrierDetour(outbound, carrierPort)
-                ?: withCarrierDialer(outbound)
+                ?: throw IllegalStateException(
+                    "sing-box outbound '$tag' cannot take a carrier detour " +
+                        "(unparseable or empty fragment); refusing to dial direct " +
+                        "outside the carrier",
+                )
             else -> withCarrierDialer(outbound)
         }
+    }
 
     private const val CARRIER_SOCKS_TAG = "chain-out-socks"
     private const val CARRIER_WG_TAG = "chain-wg"
@@ -2277,12 +2414,14 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
             }
         }
         // The detour inside the fragment is the steering now; an outer
-        // dialerProxy would chain the carrier twice where honoured.
+        // dialerProxy would chain the carrier twice where honoured, and
+        // a stale proxySettings could still steer this outbound direct.
         val stream = outbound["streamSettings"] as? JsonObject
         val sockopt = (stream?.get("sockopt") as? JsonObject)?.filterKeys { it != "dialerProxy" }
         return buildJsonObject {
             outbound.forEach { (k, v) ->
                 when (k) {
+                    "proxySettings" -> Unit
                     "settings" -> put(k, JsonObject(settings + ("config" to newFragment)))
                     "streamSettings" -> {
                         val kept = (stream ?: JsonObject(emptyMap())).filterKeys { it != "sockopt" }

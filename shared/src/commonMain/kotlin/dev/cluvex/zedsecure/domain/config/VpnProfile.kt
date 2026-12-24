@@ -253,9 +253,23 @@ data class VpnProfile(
 
     val isEditable: Boolean get() = !isLocked
 
-    fun runnable(): VpnProfile {
+    /**
+     * The form that actually runs. IKEv2 on sing-box becomes a sing-box
+     * fragment; system IKEv2 stays as-is and can only run alone — the
+     * system VPN dials direct and cannot be steered through a carrier.
+     * [forceSingBoxIkev2] is for a chained inner (e.g. over Aether):
+     * even a system-IKEv2 profile is forced onto sing-box there so its
+     * endpoint can take a detour through the carrier instead of leaking
+     * direct. Callers must check the forced form is usable (certificate
+     * auth needs PEM material on sing-box, not a KeyChain alias).
+     */
+    fun runnable(forceSingBoxIkev2: Boolean = false): VpnProfile {
         val settings = (source as? ProfileSource.Ikev2)?.settings ?: return this
-        return if (settings.onSingBox) copy(source = Ikev2SingBox.source(settings)) else this
+        return if (settings.onSingBox || forceSingBoxIkev2) {
+            copy(source = Ikev2SingBox.source(settings))
+        } else {
+            this
+        }
     }
 
     fun unsealed(): VpnProfile {

@@ -3,16 +3,20 @@ package dev.cluvex.zedsecure.data.net
 import dev.cluvex.zedsecure.core.CoreProbe
 import dev.cluvex.zedsecure.core.LogBus
 import dev.cluvex.zedsecure.core.VpnManager
+import dev.cluvex.zedsecure.domain.config.AetherProfile
 import dev.cluvex.zedsecure.domain.config.CustomConfig
 import dev.cluvex.zedsecure.domain.config.VpnProfile
 import dev.cluvex.zedsecure.platform.currentTimeMillis
 import dev.cluvex.zedsecure.platform.httpTimedTransfer
+import dev.cluvex.zedsecure.platform.socks5ConnectMillis
 import dev.cluvex.zedsecure.platform.tcpConnectMillis
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -21,6 +25,17 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 object PingService {
+    /** A running Aether carrier for over-Aether ping probes: its local
+     * SOCKS5 [port], and [close] to stop it. Installed per platform via
+     * [aetherCarrierStarter]; null starter (or a null handle) means the
+     * carrier cannot run here and its profiles simply fail the ping —
+     * they are never probed direct, which would measure a path the
+     * connection itself never takes. */
+    class CarrierHandle(val port: Int, val close: () -> Unit)
+
+    @kotlin.concurrent.Volatile
+    var aetherCarrierStarter: (suspend (AetherProfile) -> CarrierHandle?)? = null
+
     @kotlin.concurrent.Volatile
     var probeOptions: () -> dev.cluvex.zedsecure.domain.config.XrayJsonBuilder.BuildOptions =
         { dev.cluvex.zedsecure.domain.config.XrayJsonBuilder.BuildOptions() }
@@ -51,8 +66,65 @@ object PingService {
     suspend fun realDelay(
         profile: VpnProfile,
         url: String = NetworkInfoRepository.DELAY_TEST_URL,
-        chainConfig: (VpnProfile) -> String? = { null },
-    ): Long = withContext(Dispatchers.IO) { measureProfile(profile, url, chainConfig) }
+        chainConfig: (VpnProfile, Int?) -> String? = { _, _ -> null },
+        carrierFor: (VpnProfile) -> AetherProfile? = { null },
+    ): Long = withContext(Dispatchers.IO) {
+        val carrier = carrierSettingsOf(profile, carrierFor)
+        val settings = carrier.settings
+        when {
+            carrier.failed -> -1L
+            settings == null -> measureProfile(profile, url, chainConfig, carrierPort = null)
+            else -> withCarrier(settings) { handle ->
+                if (handle == null) -1L
+                else measureProfile(profile, url, chainConfig, carrierPort = handle.port)
+            }
+        }
+    }
+
+    /** Outcome of asking [carrierFor]: the carrier settings, null for a
+     * plain profile, or [failed] when the lookup itself blew up — that
+     * profile may still be over-Aether, so it must not fall back to a
+     * direct probe. */
+    private class CarrierLookup(val settings: AetherProfile?, val failed: Boolean = false)
+
+    private fun carrierSettingsOf(
+        profile: VpnProfile,
+        carrierFor: (VpnProfile) -> AetherProfile?,
+    ): CarrierLookup = try {
+        CarrierLookup(carrierFor(profile))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        LogBus.append("W/PingService carrier lookup failed for ${profile.name}: ${e.message}")
+        CarrierLookup(null, failed = true)
+    }
+
+    /** Starts one carrier, runs [block] with its handle (null when the
+     * platform has no starter or the carrier failed to come up), and
+     * always closes the carrier afterwards, cancellation included. */
+    private suspend fun <T> withCarrier(
+        settings: AetherProfile,
+        block: suspend (CarrierHandle?) -> T,
+    ): T {
+        val starter = aetherCarrierStarter
+        val handle = if (starter == null) {
+            null
+        } else {
+            try {
+                starter(settings)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                LogBus.append("W/PingService Aether carrier failed to start: ${e.message}")
+                null
+            }
+        }
+        try {
+            return block(handle)
+        } finally {
+            if (handle != null) runCatching { handle.close() }
+        }
+    }
 
     suspend fun activeConnectionHealth(
         url: String = NetworkInfoRepository.DELAY_TEST_URL,
@@ -133,7 +205,8 @@ object PingService {
         concurrency: Int = REAL_PING_CONCURRENCY,
         delayUrl: String = NetworkInfoRepository.DELAY_TEST_URL,
 
-        chainConfig: (VpnProfile) -> String? = { null },
+        chainConfig: (VpnProfile, Int?) -> String? = { _, _ -> null },
+        carrierFor: (VpnProfile) -> AetherProfile? = { null },
         detectCountry: Boolean = false,
         onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
         onResult: (id: String, ms: Int?, countryCode: String?) -> Unit,
@@ -154,37 +227,83 @@ object PingService {
         var done = 0
         val doneLock = Semaphore(1)
         onProgress(0, total)
-        targets.map { profile ->
-            launch(Dispatchers.IO) {
-                val heavy = useRealDelay || profile.isProxyChain
-                val pool = if (heavy && profile.isCustom) customPermits else permits
-                val ms = pool.withPermit {
-                    if (heavy) measureProfile(profile, url, chainConfig)
-                    else tcpPing(profile.address, profile.port)
-                }
 
-                val latency = if (ms > 0) ms.toInt() else FAILED_PING
+        suspend fun measureBatch(batch: List<VpnProfile>, carrierPort: Int?, carrierFailed: Boolean) =
+            coroutineScope {
+                batch.map { profile ->
+                    launch(Dispatchers.IO) {
+                        val heavy = useRealDelay || profile.isProxyChain
+                        val pool = if (heavy && profile.isCustom) customPermits else permits
+                        val ms = pool.withPermit {
+                            when {
+                                // No carrier, no probe: an over-Aether profile
+                                // measured direct would report a path its
+                                // connection never takes.
+                                carrierFailed -> -1L
+                                heavy -> measureProfile(profile, url, chainConfig, carrierPort)
+                                carrierPort != null -> socks5ConnectMillis(
+                                    profile.address, profile.port, carrierPort, TCP_TIMEOUT_MS,
+                                )
+                                else -> tcpPing(profile.address, profile.port)
+                            }
+                        }
 
-                onResult(profile.id, latency, profile.countryCode)
-                doneLock.withPermit { onProgress(++done, total) }
+                        val latency = if (ms > 0) ms.toInt() else FAILED_PING
 
-                if (detectCountry && latency > 0 && profile.countryCode == null) {
-                    geoScope.launch {
-                        val country = geoPermits.withPermit { GeoLookup.countryOf(profile.address) }
-                        if (country != null) onResult(profile.id, latency, country)
+                        onResult(profile.id, latency, profile.countryCode)
+                        doneLock.withPermit { onProgress(++done, total) }
+
+                        // No country lookup for carrier profiles: it
+                        // resolves the server host direct, outside the
+                        // carrier the profile is meant to travel through.
+                        if (detectCountry && carrierPort == null && latency > 0 && profile.countryCode == null) {
+                            geoScope.launch {
+                                val country = geoPermits.withPermit { GeoLookup.countryOf(profile.address) }
+                                if (country != null) onResult(profile.id, latency, country)
+                            }
+                        }
                     }
-                }
+                }.joinAll()
             }
-        }.joinAll()
+
+        // Over-Aether profiles are grouped by carrier settings (equal
+        // settings share one carrier): each carrier starts once, its
+        // profiles are measured through it, then it closes before the
+        // next group. Plain profiles go first so a slow carrier scan
+        // does not hold up the rest of the list.
+        val plain = ArrayList<VpnProfile>()
+        val unprobeable = ArrayList<VpnProfile>()
+        val carrierGroups = LinkedHashMap<AetherProfile, MutableList<VpnProfile>>()
+        for (profile in targets) {
+            val carrier = carrierSettingsOf(profile, carrierFor)
+            val settings = carrier.settings
+            when {
+                carrier.failed -> unprobeable += profile
+                settings == null -> plain += profile
+                else -> carrierGroups.getOrPut(settings) { ArrayList() } += profile
+            }
+        }
+        measureBatch(plain, carrierPort = null, carrierFailed = false)
+        measureBatch(unprobeable, carrierPort = null, carrierFailed = true)
+        for ((settings, batch) in carrierGroups) {
+            withCarrier(settings) { handle ->
+                measureBatch(batch, carrierPort = handle?.port, carrierFailed = handle == null)
+            }
+        }
     }
 
     private suspend fun measureProfile(
         profile: VpnProfile,
         url: String,
-        chainConfig: (VpnProfile) -> String? = { null },
+        chainConfig: (VpnProfile, Int?) -> String? = { _, _ -> null },
+        carrierPort: Int? = null,
     ): Long {
-        val config = if (profile.isProxyChain) {
-            chainConfig(profile) ?: return -1L
+        val config = if (carrierPort != null || profile.isProxyChain) {
+            // Over-Aether: the probe config dials through the carrier
+            // SOCKS, and there is no direct precheck — the server may
+            // only be reachable inside the carrier. A null config
+            // fails the ping rather than probing direct.
+            runCatching { chainConfig(profile, carrierPort) }.getOrNull() ?: return -1L
         } else {
             if (shouldPrecheck(profile)) {
                 if (tcpConnectMillis(profile.address, profile.port, PRECHECK_TIMEOUT_MS) < 0) return -1L

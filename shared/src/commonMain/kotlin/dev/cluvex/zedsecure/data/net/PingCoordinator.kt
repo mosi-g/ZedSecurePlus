@@ -1,5 +1,6 @@
 package dev.cluvex.zedsecure.data.net
 
+import dev.cluvex.zedsecure.domain.config.AetherProfile
 import dev.cluvex.zedsecure.domain.config.VpnProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +29,8 @@ object PingCoordinator {
         useRealDelay: Boolean,
         concurrency: Int,
         delayUrl: String,
-        chainConfig: (VpnProfile) -> String?,
+        chainConfig: (VpnProfile, Int?) -> String?,
+        carrierFor: (VpnProfile) -> AetherProfile?,
         clearPings: (List<String>) -> Unit,
         detectCountry: Boolean = false,
         onResult: (id: String, ms: Int?, countryCode: String?) -> Unit,
@@ -48,6 +50,7 @@ object PingCoordinator {
                     concurrency = concurrency,
                     delayUrl = delayUrl,
                     chainConfig = chainConfig,
+                    carrierFor = carrierFor,
                     detectCountry = detectCountry,
                     onProgress = { done, total ->
                         if (mine == generation) _progress.value = Progress(done, total, useRealDelay)

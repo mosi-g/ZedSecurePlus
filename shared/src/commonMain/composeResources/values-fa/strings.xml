@@ -1098,6 +1098,8 @@
     <string name="account_windscribe">Windscribe</string>
     <string name="account_not_added">اضافه نشده — برای ورود بزن</string>
     <string name="account_check">بررسی حساب</string>
+    <string name="lantern_free_access">دسترسی رایگان</string>
+    <string name="lantern_not_added">دسترسی رایگان — برای افزودن بزن</string>
     <string name="account_fetch_servers">دریافت دوبارهٔ سرورها</string>
     <string name="proton_account_guest">حساب مهمان</string>
     <string name="proton_account_signed_in">حساب واردشده</string>

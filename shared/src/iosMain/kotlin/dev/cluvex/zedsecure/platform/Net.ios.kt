@@ -123,3 +123,47 @@ internal actual suspend fun tcpConnectMillis(host: String, port: Int, timeoutMs:
     PosixNet.shut(fd)
     elapsed
 }
+
+internal actual suspend fun socks5ConnectMillis(
+    host: String,
+    port: Int,
+    socksPort: Int,
+    timeoutMs: Int,
+): Long = withContext(Dispatchers.IO) {
+    val request = socks5ConnectRequest(host, port) ?: return@withContext -1L
+    if (socksPort !in 1..65_535 || timeoutMs <= 0) return@withContext -1L
+    val started = TimeSource.Monotonic.markNow()
+    fun remainingMs(): Int =
+        (timeoutMs - started.elapsedNow().inWholeMilliseconds).toInt()
+    val connectMs = remainingMs()
+    if (connectMs <= 0) return@withContext -1L
+    val fd = PosixNet.connectTcp("127.0.0.1", socksPort, connectMs)
+    if (fd < 0) return@withContext -1L
+    try {
+        fun readExactly(count: Int): ByteArray? {
+            val left = remainingMs()
+            return if (left <= 0) null else PosixNet.readExactly(fd, count, left)
+        }
+        if (!PosixNet.writeAll(fd, byteArrayOf(5, 1, 0), remainingMs().coerceAtLeast(1))) {
+            return@withContext -1L
+        }
+        val greeting = readExactly(2) ?: return@withContext -1L
+        if (greeting[0].toInt() != 5 || greeting[1].toInt() != 0) return@withContext -1L
+        if (!PosixNet.writeAll(fd, request, remainingMs().coerceAtLeast(1))) {
+            return@withContext -1L
+        }
+        val head = readExactly(4) ?: return@withContext -1L
+        if (head[0].toInt() != 5 || head[1].toInt() != 0) return@withContext -1L
+        val atyp = head[3].toInt() and 0xff
+        val tail = if (atyp == 3) {
+            val length = readExactly(1)?.get(0)?.toInt()?.and(0xff) ?: return@withContext -1L
+            socks5ReplyTailLength(atyp, length)
+        } else {
+            socks5ReplyTailLength(atyp)
+        } ?: return@withContext -1L
+        readExactly(tail) ?: return@withContext -1L
+        started.elapsedNow().inWholeMilliseconds.coerceAtLeast(1)
+    } finally {
+        PosixNet.shut(fd)
+    }
+}

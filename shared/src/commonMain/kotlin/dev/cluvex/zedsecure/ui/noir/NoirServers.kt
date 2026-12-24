@@ -723,7 +723,7 @@ fun NoirServersProviderCard(
             }
             NoirChip(
                 label = stringResource(
-                    if (sub.isWindscribe || sub.isProton) Res.string.account_check else Res.string.noir_servers_manage,
+                    if (sub.isAccount) Res.string.account_check else Res.string.noir_servers_manage,
                 ),
                 selected = false,
                 onClick = onAccountAction,
@@ -943,6 +943,24 @@ fun NoirServersAddSheet(
                         )
                     }
                 }
+                val lantern = accounts.filter { it.isLantern }
+                if (lantern.isEmpty()) {
+                    add(
+                        NoirServersAddEntry(
+                            GlassIcons.Sparkles, Res.string.lantern_add_title, onLantern,
+                            subtitle = stringResource(Res.string.lantern_not_added), free = true,
+                        ),
+                    )
+                } else {
+                    lantern.forEach { account ->
+                        add(
+                            NoirServersAddEntry(
+                                GlassIcons.Sparkles, Res.string.lantern_add_title, { onAccount(account) },
+                                subtitle = accountSubtitle(account), free = true,
+                            ),
+                        )
+                    }
+                }
             },
         )
         ServersAddGroup(
@@ -963,7 +981,6 @@ fun NoirServersAddSheet(
             buildList {
                 add(NoirServersAddEntry(GlassIcons.Cloud, Res.string.warp_add_title, onWarp, free = true))
                 add(NoirServersAddEntry(GlassIcons.Bolt, Res.string.psiphon_add_title, onPsiphon, free = true))
-                add(NoirServersAddEntry(GlassIcons.Sparkles, Res.string.lantern_add_title, onLantern, free = true))
                 add(NoirServersAddEntry(GlassIcons.Layers, Res.string.tor_add_title, onTor, free = true))
                 add(NoirServersAddEntry(GlassIcons.Code, Res.string.ssh_add_title, onSsh))
                 if (platform.supportsSniSpoof) add(NoirServersAddEntry(GlassIcons.Wand, Res.string.snispoof_add_title, onSniSpoof))

@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import libv2ray.Libv2ray
 
@@ -50,6 +51,45 @@ class AppContainer(context: Context) {
         }
         dev.cluvex.zedsecure.data.net.PingService.probeOptions = {
             dev.cluvex.zedsecure.domain.config.XrayJsonBuilder.BuildOptions(useSystemCa = settingsRepository.settings.value.useSystemCa)
+        }
+        // Over-Aether ping probes run their own short-lived Aether
+        // carrier: a free local port (never the running tunnel's) and
+        // its own config file, so it cannot disturb a live connection.
+        // Null on unsupported devices or when the carrier never comes
+        // up; PingService then fails those profiles instead of
+        // probing them direct.
+        val appContext = context.applicationContext
+        dev.cluvex.zedsecure.data.net.PingService.aetherCarrierStarter = { settings ->
+            if (!dev.cluvex.zedsecure.core.AetherController.isSupported(appContext)) {
+                null
+            } else {
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    val controller = dev.cluvex.zedsecure.core.AetherController(appContext)
+                    val port = dev.cluvex.zedsecure.core.LocalPortPicker.pick(
+                        dev.cluvex.zedsecure.domain.config.LocalPorts.AETHER,
+                    )
+                    val configDir = java.io.File(appContext.cacheDir, "aether-ping").apply { mkdirs() }
+                    val configPath = java.io.File(configDir, "aether-$port.toml").absolutePath
+                    val arguments = dev.cluvex.zedsecure.domain.config.AetherCommand.build(
+                        settings, port, configPath,
+                    )
+                    val ready = runCatching {
+                        controller.start(arguments) &&
+                            controller.awaitReady(port, settings.readyBudgetMs)
+                    }.getOrDefault(false)
+                    if (ready && kotlinx.coroutines.currentCoroutineContext().isActive) {
+                        dev.cluvex.zedsecure.data.net.PingService.CarrierHandle(port) {
+                            controller.stop()
+                        }
+                    } else {
+                        // Failed to come up, or the ping was cancelled
+                        // while it was starting: never leave the
+                        // carrier process behind.
+                        runCatching { controller.stop() }
+                        null
+                    }
+                }
+            }
         }
 
         dev.cluvex.zedsecure.core.AutoSelect.readStatus = {
