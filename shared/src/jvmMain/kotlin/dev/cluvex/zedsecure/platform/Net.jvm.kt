@@ -47,7 +47,7 @@ internal actual suspend fun httpGetViaSocks(
     }
 }
 
-internal actual suspend fun httpTimedTransfer(
+actual suspend fun httpTimedTransfer(
     url: String,
     socksPort: Int?,
     upload: Boolean,

@@ -9,14 +9,14 @@ internal expect suspend fun httpGetViaSocks(
     closeConnection: Boolean = false,
 ): String
 
-internal class HttpTiming(
+class HttpTiming(
     val bytes: Long,
     val wallNanos: Long,
     val ttfbNanos: Long,
     val serverMillis: Double,
 )
 
-internal expect suspend fun httpTimedTransfer(
+expect suspend fun httpTimedTransfer(
     url: String,
     socksPort: Int?,
     upload: Boolean,
