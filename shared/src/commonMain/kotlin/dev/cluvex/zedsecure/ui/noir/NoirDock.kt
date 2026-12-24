@@ -86,6 +86,7 @@ import dev.cluvex.zedsecure.shared.resources.state_idle
 import dev.cluvex.zedsecure.shared.resources.state_reconnecting
 import dev.cluvex.zedsecure.ui.connection.ConnectionUiState
 import dev.cluvex.zedsecure.ui.glass.glassTabIcon
+import dev.cluvex.zedsecure.ui.home.profileCountryFromName
 import dev.cluvex.zedsecure.ui.home.serverFlagOf
 import dev.cluvex.zedsecure.ui.navigation.TopDestination
 import dev.cluvex.zedsecure.ui.onboarding.TourTargets
@@ -294,7 +295,11 @@ private fun NoirStatusPill(
     val stateText = dockStateLabel(state)
     val homeLabel = stringResource(Res.string.nav_home)
     val title = net.city?.takeIf { it.isNotBlank() } ?: serverName ?: stateText
-    val flag = serverFlagOf(net, serverCountry, showExit = live && locatesExit)
+    val flag = serverFlagOf(
+        net,
+        serverCountry ?: profileCountryFromName(serverName),
+        showExit = live && locatesExit,
+    )
     val dot = when {
         live -> c.accent
         busy -> c.amber

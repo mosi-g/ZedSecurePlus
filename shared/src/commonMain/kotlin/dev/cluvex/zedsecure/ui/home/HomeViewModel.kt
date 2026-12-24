@@ -7,11 +7,14 @@ import dev.cluvex.zedsecure.core.CoreProbe
 import dev.cluvex.zedsecure.data.net.GeoPreference
 import dev.cluvex.zedsecure.data.net.NetworkInfo
 import dev.cluvex.zedsecure.data.net.NetworkInfoRepository
+import dev.cluvex.zedsecure.domain.config.ProfileCountry
+import dev.cluvex.zedsecure.platform.countryDisplayName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -26,10 +29,47 @@ internal class ServerFlag(val country: String?, val locating: Boolean) {
 
 internal fun serverFlagOf(info: NetworkInfo, serverCountry: String?, showExit: Boolean): ServerFlag =
     if (showExit) {
-        ServerFlag(info.countryCode, locating = info.countryCode == null && (info.loading || info.placeLoading))
+        // The exit lookup is the truth when it answers, but it is a
+        // one-shot network probe: when it comes back empty the known
+        // server country still beats a generic placeholder flag.
+        val country = info.countryCode ?: serverCountry
+        ServerFlag(country, locating = country == null && (info.loading || info.placeLoading))
     } else {
         ServerFlag(serverCountry, locating = false)
     }
+
+private val protonProfileName = Regex("""(?i)^proton\s+([a-z]{2})(?:[-#\s]|$)""")
+private val windscribeProfileName = Regex("""(?i)^windscribe\s+([a-z]{2})(?:\s|·|$)""")
+
+/**
+ * Country carried by the profile name itself: a flag emoji, Proton's
+ * "Proton MX-FREE#16" / "Proton CH#12", or Windscribe's
+ * "Windscribe MX · Mexico City · … · WireGuard". Managed profiles do
+ * store a countryCode, but the home screen only receives it when the
+ * detect-server-location setting is on, so the name is the fallback
+ * that is always there.
+ */
+internal fun profileCountryFromName(name: String?): String? {
+    val text = name?.trim().orEmpty()
+    if (text.isEmpty()) return null
+    ProfileCountry.fromFlag(text)?.let { return it }
+    val match = protonProfileName.find(text) ?: windscribeProfileName.find(text) ?: return null
+    return match.groupValues[1].uppercase()
+}
+
+/**
+ * Fill in the exit country from the connected profile when the exit-IP
+ * lookup has not produced one, so the flag/board/sheet show the server
+ * country instead of a generic placeholder. A lookup result, whenever
+ * it arrives, replaces this (it is re-derived from the raw info).
+ */
+internal fun NetworkInfo.withExitCountryFallback(serverCountry: String?, serverName: String?): NetworkInfo {
+    if (!countryCode.isNullOrBlank()) return this
+    val fallback = serverCountry?.trim()?.uppercase()?.takeIf { it.length == 2 }
+        ?: profileCountryFromName(serverName)
+        ?: return this
+    return copy(countryCode = fallback, country = country ?: countryDisplayName(fallback))
+}
 
 class HomeViewModel(
     private val repository: NetworkInfoRepository = NetworkInfoRepository(),
@@ -100,32 +140,53 @@ class HomeViewModel(
         job = viewModelScope.launch {
             if (settleDelayMs > 0) delay(settleDelayMs)
 
-            val health = async(Dispatchers.IO) { repository.health(preferredDelayUrl) }
-            val ping = async(Dispatchers.IO) { health.await().ms.takeIf { it > 0 }?.toInt() }
-            val info = async(Dispatchers.IO) {
-                var r = repository.fetchInfo(preferredIpApiUrl, force)
-                if (r.ipv4 == null) {
-                    delay(RETRY_DELAY_MS)
-                    r = repository.fetchInfo(preferredIpApiUrl, force)
+            // "Connected" is announced as soon as the tunnel interface
+            // is up, before a WireGuard handshake (Proton/Windscribe)
+            // has necessarily completed, so a single probe round right
+            // after connecting can time out on a tunnel that then works
+            // fine — and that stale fault / missing exit info used to
+            // stick for the whole session. Keep probing for a while and
+            // only publish a fault once every attempt has failed. An
+            // exit-IP answer is proof the tunnel carries traffic, so it
+            // clears the fault even if the delay probe itself timed out
+            // (its endpoint may be blocked from the exit country).
+            var attempt = 0
+            var best: NetworkInfo? = null
+            while (true) {
+                attempt++
+                val health = async(Dispatchers.IO) { repository.health(preferredDelayUrl) }
+                val info = async(Dispatchers.IO) {
+                    repository.fetchInfo(preferredIpApiUrl, force || attempt > 1)
                 }
-                r
-            }
-
-            launch {
+                val resolved = info.await()
                 val h = health.await()
-                _info.update { withHealth(it, h).copy(pingLoading = false) }
+                ensureActive()
+                // Keep whatever an earlier attempt in this round did
+                // learn, but not the pre-refresh info: a manual refresh
+                // of a tunnel that has since died must still fault.
+                val merged = resolved.copy(
+                    ipv4 = resolved.ipv4 ?: best?.ipv4,
+                    ipv6 = resolved.ipv6 ?: best?.ipv6,
+                    city = resolved.city ?: best?.city,
+                    country = resolved.country ?: best?.country,
+                    countryCode = resolved.countryCode ?: best?.countryCode,
+                )
+                best = merged
+                val online = h.ok || merged.ipv4 != null || merged.ipv6 != null ||
+                    GeoPreference.hasLocation(merged)
+                val done = online || attempt >= MAX_PROBE_ATTEMPTS
+                _info.value = merged.copy(
+                    loading = !done,
+                    pingLoading = !done,
+                    placeLoading = !done,
+                    pingMs = h.ms.takeIf { it > 0 }?.toInt() ?: merged.pingMs,
+                    fault = if (done && !online) faultOf(h.error) else null,
+                    exitKey = exitKey,
+                )
+                if (done) break
+                delay(RETRY_DELAY_MS * attempt)
+                ensureActive()
             }
-
-            val resolved = info.await()
-            val h = health.await()
-            _info.value = resolved.copy(
-                loading = false,
-                pingLoading = false,
-                placeLoading = false,
-                pingMs = ping.await() ?: resolved.pingMs,
-                fault = if (h.ok) null else faultOf(h.error),
-                exitKey = exitKey,
-            )
         }
     }
 
@@ -140,6 +201,10 @@ class HomeViewModel(
     private fun withHealth(current: NetworkInfo, outcome: CoreProbe.DelayOutcome): NetworkInfo =
         if (outcome.ok) {
             current.copy(pingMs = outcome.ms.toInt(), fault = null)
+        } else if (current.ipv4 != null || current.ipv6 != null || GeoPreference.hasLocation(current)) {
+            // The exit lookup already proved the tunnel carries
+            // traffic; a timed-out delay probe alone is not a fault.
+            current.copy(fault = null)
         } else {
             current.copy(fault = faultOf(outcome.error))
         }
@@ -156,6 +221,7 @@ class HomeViewModel(
             country = fresh.country,
             countryCode = fresh.countryCode,
             error = null,
+            fault = null,
             viaTunnel = fresh.viaTunnel,
             underVpn = fresh.underVpn,
         )
@@ -165,6 +231,7 @@ class HomeViewModel(
         error?.takeIf { it.isNotBlank() }?.let { ConnectionFault.classify(it) }
 
     private companion object {
-        const val RETRY_DELAY_MS = 1_200L
+        const val RETRY_DELAY_MS = 2_500L
+        const val MAX_PROBE_ATTEMPTS = 4
     }
 }

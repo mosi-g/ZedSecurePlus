@@ -2,6 +2,7 @@
 
 package dev.cluvex.zedsecure.ui.servers
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -19,13 +21,13 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.cluvex.zedsecure.data.config.ConfigRepository
@@ -40,6 +42,7 @@ import dev.cluvex.zedsecure.domain.config.ProtonVerificationException
 import dev.cluvex.zedsecure.ui.platform.ProtonSignInDialog
 import dev.cluvex.zedsecure.ui.platform.ProtonVerifyDialog
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -51,6 +54,13 @@ import org.jetbrains.compose.resources.stringResource
  * guest/account session is persisted sealed, so refresh reuses the
  * same account and only an expired session signs in (or mints a
  * fresh guest) again.
+ *
+ * With [existingSubId] this is the "Check account" sheet: it opens
+ * and stays open showing the account details and the Direct /
+ * Over-Aether settings (applied immediately), and fetching servers
+ * again is an explicit button — never an automatic fetch that
+ * installs and closes the sheet. Only a brand-new account calls
+ * [onAdded] (and closes) after its first install.
  */
 @Composable
 fun ProtonSheet(
@@ -69,6 +79,14 @@ fun ProtonSheet(
     }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Servers installed by an explicit fetch in this sheet; shown as a
+    // summary while the sheet stays open (existing account only).
+    var installedCount by remember { mutableStateOf<Int?>(null) }
+    val subscriptions by repository.subscriptions.collectAsStateWithLifecycle()
+    val account = existingSubId?.let { id -> subscriptions.firstOrNull { it.id == id } }
+    val storedAuth = remember(existingSubId, account?.lastUpdated, installedCount, error) {
+        repository.storedProtonAuth(existingSubId)
+    }
     var signInUrl by remember { mutableStateOf<String?>(null) }
     val guestApi = remember { ProtonApi() }
     var verify by remember { mutableStateOf<ProtonVerificationException?>(null) }
@@ -81,7 +99,7 @@ fun ProtonSheet(
     val errGuest = stringResource(Res.string.proton_err_guest)
 
     fun install(result: ProtonResult, auth: ProtonStoredAuth?) {
-        repository.installProtonSubscription(
+        val sub = repository.installProtonSubscription(
             entries = result.entries,
             premium = result.premium,
             overAether = overAether,
@@ -90,7 +108,22 @@ fun ProtonSheet(
             auth = auth,
             aetherProfileId = aetherProfileId,
         )
-        onAdded()
+        if (existingSubId == null) {
+            onAdded()
+        } else {
+            // Check-account sheet: stay open, just report the count.
+            installedCount = sub.serverCount
+        }
+    }
+
+    /** Mode/carrier change: for an installed account it applies to
+     *  the subscription's configs immediately, no fetch needed. */
+    fun applyMode(newOverAether: Boolean, newAetherProfileId: String) {
+        overAether = newOverAether
+        aetherProfileId = newAetherProfileId
+        if (existingSubId != null) {
+            repository.setWindscribeOverAether(existingSubId, newOverAether, newAetherProfileId)
+        }
     }
 
     fun fetch(cookies: String, userAgent: String, onExpired: (() -> Unit)? = null) {
@@ -165,6 +198,9 @@ fun ProtonSheet(
             try {
                 val result = ProtonApi().fetchGuest(auth.uid, auth.token)
                 install(result, auth)
+                // The sheet stays open now, so busy must clear here
+                // (the expired branch below hands over to guest()).
+                busy = false
             } catch (e: ProtonException) {
                 busy = false
                 if (e.error == ProtonError.EXPIRED) {
@@ -185,17 +221,10 @@ fun ProtonSheet(
         }
     }
 
-    // Refresh from the subscription: reuse the persisted session
-    // immediately, no sign-in and no new guest unless it expired.
-    LaunchedEffect(Unit) {
-        if (existingSubId == null) return@LaunchedEffect
-        val stored = repository.storedProtonAuth(existingSubId) ?: return@LaunchedEffect
-        if (stored.guest) {
-            refreshGuest(stored)
-        } else {
-            fetch(stored.cookies, stored.userAgent)
-        }
-    }
+    // No auto-fetch on open: with an existing account this sheet is
+    // "Check account" (details + mode, stays open); fetching servers
+    // again is the explicit button below, and the refresh icon on
+    // the subscription card does the same without opening this sheet.
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -214,11 +243,64 @@ fun ProtonSheet(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
-            Text(
-                stringResource(Res.string.proton_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (existingSubId == null) {
+                Text(
+                    stringResource(Res.string.proton_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                // Account details from the installed subscription and
+                // the saved session — shown without any fetch.
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        stringResource(Res.string.windscribe_account),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            account?.name?.takeIf { it.isNotBlank() }
+                                ?: stringResource(Res.string.proton_add_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            stringResource(
+                                if (account?.windscribePremium == true) {
+                                    Res.string.windscribe_premium
+                                } else {
+                                    Res.string.windscribe_free
+                                },
+                            ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Text(
+                        stringResource(
+                            when {
+                                storedAuth == null -> Res.string.proton_session_none
+                                storedAuth.guest -> Res.string.proton_account_guest
+                                else -> Res.string.proton_account_signed_in
+                            },
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        stringResource(Res.string.servers_count, account?.serverCount ?: 0),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
             Text(
                 stringResource(Res.string.windscribe_mode),
                 style = MaterialTheme.typography.labelLarge,
@@ -226,20 +308,27 @@ fun ProtonSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = !overAether,
-                    onClick = { overAether = false },
+                    onClick = { applyMode(false, aetherProfileId) },
                     label = { Text(stringResource(Res.string.windscribe_mode_direct)) },
                 )
                 FilterChip(
                     selected = overAether,
-                    onClick = { overAether = true },
+                    onClick = { applyMode(true, aetherProfileId) },
                     label = { Text(stringResource(Res.string.windscribe_mode_aether)) },
                 )
             }
             if (overAether) {
-                AetherProfilePicker(aetherProfiles, aetherProfileId) { aetherProfileId = it }
+                AetherProfilePicker(aetherProfiles, aetherProfileId) { applyMode(true, it) }
             }
             if (error != null) {
                 Text(error!!, color = MaterialTheme.colorScheme.error)
+            }
+            installedCount?.let { count ->
+                Text(
+                    stringResource(Res.string.subs_updated, count),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
             if (busy) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -247,30 +336,72 @@ fun ProtonSheet(
                     Text(stringResource(Res.string.proton_fetching))
                 }
             }
-            Button(
-                onClick = {
-                    // Same guest account as last time, not a new one,
-                    // unless Proton says the saved token expired.
-                    val stored = repository.storedProtonAuth(existingSubId)
-                    if (stored != null && stored.guest) refreshGuest(stored) else guest()
-                },
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(stringResource(Res.string.proton_guest)) }
+            if (existingSubId != null && storedAuth != null) {
+                // Explicit re-fetch with the saved session; the sheet
+                // stays open and only an expired sign-in reopens the
+                // sign-in page (an expired guest mints a fresh one).
+                Button(
+                    onClick = {
+                        val stored = repository.storedProtonAuth(existingSubId)
+                        when {
+                            stored == null -> signInUrl = ProtonApi.SIGN_IN_URL
+                            stored.guest -> refreshGuest(stored)
+                            else -> fetch(stored.cookies, stored.userAgent) {
+                                signInUrl = ProtonApi.SIGN_IN_URL
+                            }
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(Res.string.account_fetch_servers)) }
+            }
+            if (existingSubId == null || storedAuth?.guest != true) {
+                val guestButton: @Composable () -> Unit = {
+                    Text(stringResource(Res.string.proton_guest))
+                }
+                if (existingSubId == null) {
+                    Button(
+                        onClick = {
+                            // Same guest account as last time, not a new
+                            // one, unless Proton says it expired.
+                            val stored = repository.storedProtonAuth(existingSubId)
+                            if (stored != null && stored.guest) refreshGuest(stored) else guest()
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { guestButton() }
+                } else {
+                    OutlinedButton(
+                        onClick = { guest() },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { guestButton() }
+                }
+            }
             OutlinedButton(
                 onClick = {
                     val stored = repository.storedProtonAuth(existingSubId)
-                    if (stored != null && !stored.guest) {
+                    if (existingSubId == null && stored != null && !stored.guest) {
                         fetch(stored.cookies, stored.userAgent) {
                             signInUrl = ProtonApi.SIGN_IN_URL
                         }
                     } else {
+                        // Existing account: this is the re-login /
+                        // switch-account path, so go straight to the
+                        // sign-in page instead of fetching silently.
                         signInUrl = ProtonApi.SIGN_IN_URL
                     }
                 },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(Res.string.proton_sign_in)) }
+            if (existingSubId != null) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(Res.string.close)) }
+            }
         }
     }
 

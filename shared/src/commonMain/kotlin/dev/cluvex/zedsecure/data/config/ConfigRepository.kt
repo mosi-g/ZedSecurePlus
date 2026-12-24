@@ -43,8 +43,14 @@ import dev.cluvex.zedsecure.domain.config.Subscription
 import dev.cluvex.zedsecure.domain.config.SubscriptionHeaders
 import dev.cluvex.zedsecure.domain.config.SubscriptionMeta
 import dev.cluvex.zedsecure.domain.config.Ikev2Profile
+import dev.cluvex.zedsecure.domain.config.ProtonApi
+import dev.cluvex.zedsecure.domain.config.ProtonError
+import dev.cluvex.zedsecure.domain.config.ProtonException
 import dev.cluvex.zedsecure.domain.config.ProtonStoredAuth
 import dev.cluvex.zedsecure.domain.config.SubscriptionParser
+import dev.cluvex.zedsecure.domain.config.WindscribeApi
+import dev.cluvex.zedsecure.domain.config.WindscribeError
+import dev.cluvex.zedsecure.domain.config.WindscribeException
 import dev.cluvex.zedsecure.domain.config.WindscribeSession
 import dev.cluvex.zedsecure.domain.config.toStoredJson
 import dev.cluvex.zedsecure.domain.config.windscribeSessionFromStoredJson
@@ -52,6 +58,7 @@ import dev.cluvex.zedsecure.domain.config.SubscriptionSchedule
 import dev.cluvex.zedsecure.domain.config.VpnProfile
 import dev.cluvex.zedsecure.domain.config.XrayJsonBuilder
 import kotlin.io.encoding.Base64
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -2014,14 +2021,103 @@ class ConfigRepository(private val store: KeyValueStore) {
         persistSubscriptions()
     }
 
-    suspend fun updateSubscription(id: String): Result<Int> = withContext(Dispatchers.IO) {
+    /**
+     * Refresh a Windscribe/Proton account subscription in place: the
+     * saved session re-fetches every server the account may use and
+     * the configs are replaced under the same subscription, keeping
+     * the Direct/Over-Aether mode and Aether carrier as they are at
+     * install time. No login happens while the session is valid; an
+     * expired Windscribe session or Proton sign-in is dropped and
+     * reported as a failure (the account sheet then asks for login),
+     * while an expired Proton guest is replaced by a fresh guest,
+     * which needs no credentials. This is what the refresh button on
+     * an account card runs — account subscriptions have no fetchable
+     * URL (`windscribe://…` / `proton://account` are placeholders).
+     */
+    private suspend fun refreshAccountSubscription(sub: Subscription): Result<Int> =
+        withContext(Dispatchers.IO) {
+            try {
+                val count = if (sub.isWindscribe) {
+                    val stored = storedWindscribeSession(sub.id)
+                        ?: throw IllegalStateException("windscribe subscription: sign in to refresh")
+                    val api = WindscribeApi()
+                    try {
+                        val session = api.refreshSession(stored)
+                        val catalog = api.fetchCatalog(session)
+                        val entries = api.provisionAll(session, catalog)
+                        // Re-read: the mode may have changed while fetching.
+                        val current = _subscriptions.value.firstOrNull { it.id == sub.id } ?: sub
+                        installWindscribeSubscription(
+                            username = session.username,
+                            premium = session.premium,
+                            overAether = current.windscribeOverAether,
+                            entries = entries,
+                            trafficUsedBytes = session.trafficUsedBytes,
+                            trafficMaxBytes = session.trafficMaxBytes,
+                            existingSubId = sub.id,
+                            session = session,
+                            aetherProfileId = current.aetherProfileId,
+                        ).serverCount
+                    } catch (e: WindscribeException) {
+                        // Only a dead session is dropped; a network
+                        // failure keeps it for the next refresh.
+                        if (e.error == WindscribeError.AUTH) clearWindscribeSession(sub.id)
+                        throw e
+                    }
+                } else {
+                    val stored = storedProtonAuth(sub.id)
+                        ?: throw IllegalStateException("proton subscription: sign in to refresh")
+                    val api = ProtonApi()
+                    var auth: ProtonStoredAuth? = stored
+                    val result = try {
+                        if (stored.guest) {
+                            api.fetchGuest(stored.uid, stored.token)
+                        } else {
+                            api.fetchServers(stored.cookies, stored.userAgent)
+                        }
+                    } catch (e: ProtonException) {
+                        if (e.error == ProtonError.EXPIRED || e.error == ProtonError.NOT_SIGNED_IN) {
+                            clearProtonAuth(sub.id)
+                        }
+                        if (stored.guest && e.error == ProtonError.EXPIRED) {
+                            // Fresh guest on a clean instance: the old
+                            // one still holds the dead uid/token.
+                            val freshApi = ProtonApi()
+                            val fresh = freshApi.createGuest()
+                            auth = freshApi.currentGuestAuth
+                            fresh
+                        } else {
+                            throw e
+                        }
+                    }
+                    val current = _subscriptions.value.firstOrNull { it.id == sub.id } ?: sub
+                    installProtonSubscription(
+                        entries = result.entries,
+                        premium = result.premium,
+                        overAether = current.windscribeOverAether,
+                        existingSubId = sub.id,
+                        auth = auth,
+                        aetherProfileId = current.aetherProfileId,
+                    ).serverCount
+                }
+                Result.success(count)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    suspend fun updateSubscription(id: String): Result<Int> {
+        val known = _subscriptions.value.firstOrNull { it.id == id }
+        if (known != null && (known.isWindscribe || known.isProton)) {
+            return refreshAccountSubscription(known)
+        }
+        return withContext(Dispatchers.IO) {
         runCatching {
             val sub = _subscriptions.value.firstOrNull { it.id == id }
                 ?: throw IllegalArgumentException("unknown subscription")
 
-            // Windscribe accounts refresh by signing in again from the
-            // subscription's own menu, never by fetching a URL.
-            if (sub.isWindscribe) throw IllegalStateException("windscribe subscription: sign in to refresh")
             if (sub.url.isBlank()) return@runCatching 0
             val primaryUa = resolveUa(sub.userAgent)
             val response = runCatching { fetch(sub.url, primaryUa) }
@@ -2097,6 +2193,7 @@ class ConfigRepository(private val store: KeyValueStore) {
             persistSubscriptions()
             added
         }
+        }
     }
 
     private fun addMissingProtocols(subscriptionId: String, staging: String, url: String): Int {
@@ -2171,7 +2268,13 @@ class ConfigRepository(private val store: KeyValueStore) {
     }
 
     fun dueSubscriptions(globalIntervalHours: Int, nowMs: Long = currentTimeMillis()): List<Subscription> =
-        _subscriptions.value.filter { SubscriptionSchedule.isDue(it, globalIntervalHours, nowMs) }
+        // Account subscriptions refresh on demand (card button /
+        // update-all), not in the background: re-fetching registers
+        // fresh WireGuard keys / a Proton certificate each time.
+        _subscriptions.value.filter {
+            !it.isWindscribe && !it.isProton &&
+                SubscriptionSchedule.isDue(it, globalIntervalHours, nowMs)
+        }
 
     suspend fun updateDueSubscriptions(globalIntervalHours: Int): Int {
         var ok = 0

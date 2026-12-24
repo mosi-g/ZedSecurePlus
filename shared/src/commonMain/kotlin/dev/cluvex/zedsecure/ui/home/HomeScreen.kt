@@ -200,7 +200,26 @@ fun HomeScreen(
     val exitKey = NetworkInfoRepository.exitKey(ui.sessionId, exitGeneration)
     val locating = live && showConnectionInfo
     val blank = remember(locating) { NetworkInfo(loading = locating, pingLoading = locating, placeLoading = locating) }
-    val info = held.takeIf { it.exitKey == exitKey } ?: blank
+    val heldInfo = held.takeIf { it.exitKey == exitKey } ?: blank
+
+    // Real download traffic in this session is proof the tunnel is
+    // online, whatever the one-shot delay/geo probes concluded while
+    // it was still coming up; latch it so the fault banner cannot
+    // reappear between bursts. The threshold sits well above a
+    // WireGuard handshake's worth of bytes.
+    var trafficSeen by remember(ui.sessionId) { mutableStateOf(false) }
+    LaunchedEffect(live, ui.totalDownload) {
+        if (live && ui.totalDownload > 32_768L) trafficSeen = true
+    }
+    val info = remember(heldInfo, live, bentoActive?.country, bentoActive?.name, activeConfigName, trafficSeen) {
+        if (!live) {
+            heldInfo
+        } else {
+            heldInfo
+                .withExitCountryFallback(bentoActive?.country, bentoActive?.name ?: activeConfigName)
+                .let { if (trafficSeen && it.fault != null) it.copy(fault = null) else it }
+        }
+    }
 
     LaunchedEffect(live, exitKey, showConnectionInfo, ipApiUrl, delayTestUrl) {
         homeVm.preferredIpApiUrl = ipApiUrl.ifBlank { null }

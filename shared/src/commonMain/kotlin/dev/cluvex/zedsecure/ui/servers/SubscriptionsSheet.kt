@@ -313,19 +313,29 @@ fun SubscriptionsPanel(
                                         else CircularProgressIndicator(Modifier.size(20.dp))
                                     }
                                 } else {
-                                    IconButton(onClick = {
-                                        if (sub.isWindscribe) {
-                                            windscribeTarget = sub
-                                        } else if (sub.isProton) {
-                                            protonTarget = sub
-                                        } else {
+                                    // Refresh means re-fetch servers for
+                                    // every kind — account subscriptions
+                                    // re-fetch with their saved session
+                                    // (ConfigRepository handles it). The
+                                    // edit icon is the account sheet.
+                                    IconButton(
+                                        onClick = {
                                             busyId = sub.id
                                             scope.launch {
                                                 repository.updateSubscription(sub.id)
+                                                    .onSuccess {
+                                                        platform.toast(
+                                                            getString(Res.string.servers_imported, it),
+                                                        )
+                                                    }
+                                                    .onFailure {
+                                                        platform.toast(getString(Res.string.subs_failed))
+                                                    }
                                                 busyId = null
                                             }
-                                        }
-                                    }) {
+                                        },
+                                        enabled = busyId == null,
+                                    ) {
                                         Icon(
                                             painterResource(Res.drawable.ic_schedule),
                                             contentDescription = stringResource(Res.string.subs_update),

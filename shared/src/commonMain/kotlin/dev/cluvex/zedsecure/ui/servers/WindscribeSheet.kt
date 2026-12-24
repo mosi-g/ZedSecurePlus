@@ -63,6 +63,7 @@ import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
 import dev.cluvex.zedsecure.ui.components.PickerField
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -96,6 +97,14 @@ private fun modeOf(initialMode: String?, initialMeta: WindscribeMeta?): Windscri
  * Over-Aether is only a flag in the saved profiles' meta — no chain
  * profiles are shown. The password lives only in this sheet's state
  * until the session is established and is never stored.
+ *
+ * With [existingSubId] this is the "Check account" sheet: it opens
+ * and stays open on the account details (from the saved session,
+ * revalidated in place) and the Direct / Over-Aether settings,
+ * which apply immediately. It does not fetch the server catalog on
+ * open — that is the explicit "Fetch servers again" button, and
+ * the refresh icon on the subscription card re-fetches and updates
+ * the configs without opening this sheet at all.
  *
  * Edit wiring: pass [initialMeta] (WindscribeMeta.parse(profile.note)),
  * [replaceId] = the existing profile id, and optionally
@@ -131,6 +140,7 @@ fun WindscribeSheet(
                 existingSubId = existingSubId,
                 initialAetherProfileId = initialAetherProfileId,
                 onAdded = onAdded,
+                onDismiss = onDismiss,
                 showTitle = false,
                 modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp),
             )
@@ -151,6 +161,7 @@ fun WindscribeSheet(
             existingSubId = existingSubId,
             initialAetherProfileId = initialAetherProfileId,
             onAdded = onAdded,
+            onDismiss = onDismiss,
             showTitle = true,
             modifier = Modifier
                 .fillMaxWidth()
@@ -172,6 +183,7 @@ private fun WindscribePanel(
     existingSubId: String?,
     initialAetherProfileId: String,
     onAdded: () -> Unit,
+    onDismiss: () -> Unit,
     showTitle: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -201,6 +213,13 @@ private fun WindscribePanel(
     var testTotal by remember { mutableStateOf(0) }
     var testJob by remember { mutableStateOf<Job?>(null) }
     var installedSummary by remember { mutableStateOf<String?>(null) }
+
+    // Installed account opened via "Check account" / Accounts.
+    val checkAccount = existingSubId != null
+    val subscriptions by repository.subscriptions.collectAsStateWithLifecycle()
+    val accountServerCount = existingSubId?.let { id ->
+        subscriptions.firstOrNull { it.id == id }?.serverCount
+    }
 
     val working = busy != WindscribeBusy.NONE
     val canLogin = !working && session == null && username.isNotBlank() && password.isNotEmpty() &&
@@ -255,17 +274,36 @@ private fun WindscribePanel(
         }
     }
 
+    /** Mode/carrier change: for an installed account it applies to
+     *  the subscription's configs immediately, no fetch/save needed. */
+    fun applyMode(newMode: WindscribeMode, newAetherProfileId: String) {
+        mode = newMode
+        aetherProfileId = newAetherProfileId
+        if (existingSubId != null) {
+            repository.setWindscribeOverAether(
+                existingSubId,
+                newMode == WindscribeMode.OVER_AETHER,
+                newAetherProfileId,
+            )
+        }
+    }
+
     // Refresh without login: reuse the persisted session, revalidate
     // it, and only show the login form when it has actually expired.
     // A network failure keeps the saved session for the next attempt.
+    // Check-account mode shows the saved account details right away
+    // and does NOT go off fetching the server catalog — fetching is
+    // the explicit button below (or the card's refresh icon). The
+    // add/edit flows keep loading the catalog for the picker.
     LaunchedEffect(Unit) {
         val stored = repository.storedWindscribeSession(existingSubId) ?: return@LaunchedEffect
         if (username.isBlank()) username = stored.username
+        if (checkAccount) session = stored
         busy = WindscribeBusy.LOGIN
         try {
             val refreshed = api.refreshSession(stored)
             session = refreshed
-            loadCatalog(refreshed)
+            if (!checkAccount) loadCatalog(refreshed)
         } catch (e: CancellationException) {
             busy = WindscribeBusy.NONE
             throw e
@@ -273,8 +311,11 @@ private fun WindscribePanel(
             busy = WindscribeBusy.NONE
             if ((e as? WindscribeException)?.error == WindscribeError.AUTH) {
                 repository.clearWindscribeSession(existingSubId)
+                if (checkAccount) session = null
             }
             fail(e)
+        } finally {
+            if (checkAccount && busy == WindscribeBusy.LOGIN) busy = WindscribeBusy.NONE
         }
     }
 
@@ -459,11 +500,13 @@ private fun WindscribePanel(
                 fontWeight = FontWeight.Bold,
             )
         }
-        Text(
-            stringResource(Res.string.windscribe_hint),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        if (!checkAccount) {
+            Text(
+                stringResource(Res.string.windscribe_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (existingSubId != null && session == null) {
             Text(
                 stringResource(Res.string.windscribe_refresh_hint),
@@ -519,7 +562,7 @@ private fun WindscribePanel(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
-            ModePicker(mode, { mode = it }, aetherProfiles, aetherProfileId) { aetherProfileId = it }
+            ModePicker(mode, { applyMode(it, aetherProfileId) }, aetherProfiles, aetherProfileId) { applyMode(mode, it) }
 
             val art = captchaArt
             if (art != null) {
@@ -543,16 +586,28 @@ private fun WindscribePanel(
                 }
             }
         } else {
-            AccountPanel(activeSession)
-            ModePicker(mode, { mode = it }, aetherProfiles, aetherProfileId) { aetherProfileId = it }
+            AccountPanel(activeSession, accountServerCount)
+            ModePicker(mode, { applyMode(it, aetherProfileId) }, aetherProfiles, aetherProfileId) { applyMode(mode, it) }
             if (activeCatalog == null) {
-                // Signed in but the server list failed to load: retry the
-                // fetch with the live session instead of a fresh login.
+                // Check-account mode lands here on open: fetching the
+                // server list is this explicit button, never automatic.
+                // After a failed load the same button retries with the
+                // live session instead of a fresh login.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = { scope.launch { loadCatalog(activeSession) } },
                         enabled = !working,
-                    ) { Text(stringResource(Res.string.windscribe_retry_servers)) }
+                    ) {
+                        Text(
+                            stringResource(
+                                if (checkAccount && error == null) {
+                                    Res.string.account_fetch_servers
+                                } else {
+                                    Res.string.windscribe_retry_servers
+                                },
+                            ),
+                        )
+                    }
                     TextButton(onClick = { resetAccount() }, enabled = !working) {
                         Text(stringResource(Res.string.windscribe_other_account))
                     }
@@ -654,7 +709,13 @@ private fun WindscribePanel(
                     when (busy) {
                         WindscribeBusy.SERVERS -> Res.string.windscribe_loading_servers
                         WindscribeBusy.SAVE -> Res.string.windscribe_saving
-                        else -> Res.string.windscribe_working
+                        // Revalidating the saved session in check mode
+                        // is not a sign-in.
+                        else -> if (checkAccount && activeSession != null) {
+                            Res.string.account_check
+                        } else {
+                            Res.string.windscribe_working
+                        }
                     },
                 ),
                 style = MaterialTheme.typography.bodyMedium,
@@ -675,8 +736,25 @@ private fun WindscribePanel(
                 ),
                 enabled = !working,
                 busy = working,
-                onClick = { if (installedSummary != null) onAdded() else save() },
+                onClick = {
+                    when {
+                        installedSummary == null -> save()
+                        // Check-account sheet just closes; onAdded's
+                        // "added" toast is for a brand-new account.
+                        checkAccount -> onDismiss()
+                        else -> onAdded()
+                    }
+                },
             )
+        }
+        if (checkAccount && installedSummary == null) {
+            // The sheet stays open until the user closes it; mode
+            // changes above already applied, nothing to save.
+            OutlinedButton(
+                onClick = onDismiss,
+                enabled = !working,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(stringResource(Res.string.close)) }
         }
     }
 
@@ -710,7 +788,7 @@ private fun ModePicker(
 }
 
 @Composable
-private fun AccountPanel(session: WindscribeSession) {
+private fun AccountPanel(session: WindscribeSession, serverCount: Int? = null) {
     Column(
         Modifier
             .fillMaxWidth()
@@ -773,6 +851,9 @@ private fun AccountPanel(session: WindscribeSession) {
         }
         session.expiry?.let {
             Text(stringResource(Res.string.windscribe_expiry, it), style = MaterialTheme.typography.bodyMedium)
+        }
+        serverCount?.let {
+            Text(stringResource(Res.string.servers_count, it), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

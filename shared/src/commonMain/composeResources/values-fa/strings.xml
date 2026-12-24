@@ -659,7 +659,7 @@
     <string name="windscribe_captcha_hint">وینداسکرایب کپچا خواست. حروف داخل تصویر را وارد کن:</string>
     <string name="windscribe_captcha_answer">پاسخ کپچا</string>
     <string name="windscribe_captcha_refresh">کپچای جدید</string>
-    <string name="windscribe_installed">%1$d کانفیگ داخل سابسکریپشن Windscribe نصب شد (%2$s). از لیست سرورها هرکدام را انتخاب کن؛ مستقیم/روی اثر و رفرش سرورها از لیست ساب‌ها قابل تغییر است.</string>
+    <string name="windscribe_installed">%1$d کانفیگ داخل سابسکریپشن Windscribe نصب شد (%2$s). از لیست سرورها هرکدام را انتخاب کن؛ مستقیم/روی اثر از همین‌جا و رفرش سرورها با دکمهٔ به‌روزرسانی روی کارت اشتراک انجام می‌شود.</string>
     <string name="windscribe_refresh_hint">رفرش با همان نشست ذخیره‌شده انجام می‌شود؛ فقط اگر منقضی شده باشد دوباره وارد شو.</string>
     <string name="windscribe_login">ورود و افزودن</string>
     <string name="windscribe_working">در حال ورود به Windscribe…</string>
@@ -1098,6 +1098,10 @@
     <string name="account_windscribe">Windscribe</string>
     <string name="account_not_added">اضافه نشده — برای ورود بزن</string>
     <string name="account_check">بررسی حساب</string>
+    <string name="account_fetch_servers">دریافت دوبارهٔ سرورها</string>
+    <string name="proton_account_guest">حساب مهمان</string>
+    <string name="proton_account_signed_in">حساب واردشده</string>
+    <string name="proton_session_none">نشست ذخیره‌شده‌ای نیست — دوباره وارد شو</string>
 
     <string name="battery_opt_title">بهینه‌سازی باتری</string>
     <string name="battery_opt_on">بهینه‌سازی باتری برای ZedSecure روشن است و می‌تواند تونل را در پس‌زمینه قطع کند. برای باز کردن فهرست سیستم و انتخاب «بهینه نشود» بزنید.</string>
