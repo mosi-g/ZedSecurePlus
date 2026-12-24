@@ -884,7 +884,7 @@ fun NoirServersAddSheet(
     onLantern: () -> Unit,
     onWindscribe: () -> Unit,
     onProton: () -> Unit,
-    onDnsTunnel: () -> Unit,
+    onDnsTunnel: (String, String?) -> Unit,
     onMasterDns: () -> Unit,
     onOpenConnect: () -> Unit,
     onIkev2: () -> Unit,
@@ -898,6 +898,7 @@ fun NoirServersAddSheet(
     onSubscription: () -> Unit,
     onWhiteDns: () -> Unit = {},
     onRakhsh: () -> Unit = {},
+    onDnsPool: () -> Unit = {},
 ) {
     val platform = LocalPlatform.current
     val free = stringResource(Res.string.add_free_badge)
@@ -993,7 +994,6 @@ fun NoirServersAddSheet(
                 if (platform.supportsQrScan) add(NoirServersAddEntry(GlassIcons.QrFill, Res.string.servers_add_scan_qr, onScanQr))
                 add(NoirServersAddEntry(GlassIcons.Qr, Res.string.servers_add_scan_image, onScanQrImage))
                 add(NoirServersAddEntry(GlassIcons.Pencil, Res.string.servers_add_manual, onManual))
-                add(NoirServersAddEntry(GlassIcons.Sparkles, Res.string.lantern_add_title, onLantern, free = true))
                 add(NoirServersAddEntry(GlassIcons.Code, Res.string.servers_add_custom, onCustom))
             },
         )
@@ -1002,6 +1002,7 @@ fun NoirServersAddSheet(
             free,
             buildList {
                 add(NoirServersAddEntry(GlassIcons.Cloud, Res.string.warp_add_title, onWarp, free = true))
+                add(NoirServersAddEntry(GlassIcons.Sparkles, Res.string.lantern_add_title, onLantern, free = true))
                 add(NoirServersAddEntry(GlassIcons.Bolt, Res.string.psiphon_add_title, onPsiphon, free = true))
                 add(NoirServersAddEntry(GlassIcons.Layers, Res.string.tor_add_title, onTor, free = true))
                 add(NoirServersAddEntry(GlassIcons.Code, Res.string.ssh_add_title, onSsh))
@@ -1012,8 +1013,15 @@ fun NoirServersAddSheet(
             Res.string.add_group_dns,
             free,
             listOf(
-                NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_tunnel_add_title, onDnsTunnel),
+                NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_dnstt, onClick = { onDnsTunnel("dnstt", null) }),
+                NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_noizdns, onClick = { onDnsTunnel("noizdns", null) }),
+                NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_vaydns, onClick = { onDnsTunnel("vaydns", null) }),
+                NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_slipstream, onClick = { onDnsTunnel("slipstream", null) }),
+                NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_doh, onClick = { onDnsTunnel("dnstt", "doh") }),
+                NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_soar, onClick = { onDnsTunnel("soar", null) }),
+                NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_cottendns, onClick = { onDnsTunnel("cottendns", null) }),
                 NoirServersAddEntry(GlassIcons.Antenna, Res.string.master_dns_add_title, onMasterDns),
+                NoirServersAddEntry(GlassIcons.Antenna, Res.string.dns_pool_group, onDnsPool),
             ),
         )
         ServersAddGroup(

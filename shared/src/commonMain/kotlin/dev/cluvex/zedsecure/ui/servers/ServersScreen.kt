@@ -52,6 +52,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -144,6 +145,10 @@ fun ServersScreen(
     reduceMotion: Boolean = false,
     detectServerLocation: Boolean = false,
     onDetectServerLocation: ((Boolean) -> Unit)? = null,
+    dnsPoolEnabled: Boolean = false,
+    dnsPoolText: String = "",
+    dnsPoolFullVerification: Boolean = false,
+    onDnsPoolChange: ((Boolean, String, Boolean) -> Unit)? = null,
 ) {
     val platform = LocalPlatform.current
     val scope = rememberCoroutineScope()
@@ -389,7 +394,10 @@ fun ServersScreen(
     var rakhshTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var showLanternAccount by remember { mutableStateOf(false) }
     var showDnsTunnel by remember { mutableStateOf(false) }
+    var dnsEngine by remember { mutableStateOf<String?>(null) }
+    var dnsTransport by remember { mutableStateOf<String?>(null) }
     var showMasterDns by remember { mutableStateOf(false) }
+    var showDnsPool by remember { mutableStateOf(false) }
     var showOpenConnect by remember { mutableStateOf(false) }
     var showIkev2 by remember { mutableStateOf(false) }
     var showWsTunnel by remember { mutableStateOf(false) }
@@ -1287,7 +1295,20 @@ fun ServersScreen(
                     val onEdit = { editTarget = profile }
                     val onMoveGroup = { moveTarget = profile }
                     val onPingTcp: () -> Unit = {
-                        scope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                        if (profile.isRakhsh || profile.isLantern) {
+                            PingCoordinator.start(
+                                profiles = listOf(profile),
+                                useRealDelay = false,
+                                concurrency = 1,
+                                delayUrl = delayTestUrl,
+                                chainConfig = repository::chainProbeConfig,
+                                carrierFor = repository::overAetherCarrierSettings,
+                                clearPings = { repository.clearPings(it, persist = false) },
+                                detectCountry = detectServerLocation,
+                                onResult = { id, ms, cc -> repository.setPing(id, ms, cc) },
+                                flush = { repository.flushProfiles() },
+                            )
+                        } else scope.launch(kotlinx.coroutines.Dispatchers.Default) {
                             repository.clearPings(listOf(profile.id), persist = false)
                             if (profile.unsealed().let { it.isManagedTunnel && !it.isSingBoxConfig }) {
                                 val ms = PingService.tcpPing(profile.address, profile.port)
@@ -1311,7 +1332,7 @@ fun ServersScreen(
                         }
                     }
                     val onPingReal: () -> Unit = {
-                        if (profile.isLantern) {
+                        if (profile.isLantern || profile.isRakhsh) {
                             // No Xray config to real-delay through; the
                             // coordinator uses radiance's measured round trip.
                             PingCoordinator.start(
@@ -1827,9 +1848,15 @@ fun ServersScreen(
                 protonTarget = null
                 showProton = true
             },
-            onDnsTunnel = {
+            onDnsTunnel = { engine, transport ->
                 showAddSheet = false
+                dnsEngine = engine
+                dnsTransport = transport
                 showDnsTunnel = true
+            },
+            onDnsPool = {
+                showAddSheet = false
+                showDnsPool = true
             },
             onMasterDns = {
                 showAddSheet = false
@@ -1915,11 +1942,27 @@ fun ServersScreen(
     if (showDnsTunnel) {
         DnsTunnelSheet(
             repository = repository,
+            initialEngine = dnsEngine,
+            initialTransport = dnsTransport,
             onDismiss = { showDnsTunnel = false },
             onSave = { name, settings ->
                 showDnsTunnel = false
                 repository.addDnsTunnel(settings, name)
                 onServerActivated()
+            },
+        )
+    }
+
+    if (showDnsPool) {
+        DnsPoolSheet(
+            enabled = dnsPoolEnabled,
+            text = dnsPoolText,
+            fullVerification = dnsPoolFullVerification,
+            onDismiss = { showDnsPool = false },
+            onSave = { enabled, poolText, verify ->
+                showDnsPool = false
+                onDnsPoolChange?.invoke(enabled, poolText, verify)
+                toastRes(Res.string.saved)
             },
         )
     }
@@ -2958,8 +3001,9 @@ private fun AddServerSheet(
     onLantern: () -> Unit,
     onWindscribe: () -> Unit,
     onProton: () -> Unit,
-    onDnsTunnel: () -> Unit,
+    onDnsTunnel: (String, String?) -> Unit,
     onMasterDns: () -> Unit,
+    onDnsPool: () -> Unit = {},
     onOpenConnect: () -> Unit,
     onIkev2: () -> Unit,
     onWsTunnel: () -> Unit,
@@ -2977,7 +3021,7 @@ private fun AddServerSheet(
         dev.cluvex.zedsecure.ui.noir.NoirServersAddSheet(
             accounts, onAccount,
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
-            onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
+            onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription, onDnsPool,
             onWhiteDns = onWhiteDns, onRakhsh = onRakhsh,
         )
         return
@@ -2986,7 +3030,7 @@ private fun AddServerSheet(
         GlassAddServerSheet(
             accounts, onAccount,
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
-            onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
+            onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription, onDnsPool,
             onWhiteDns = onWhiteDns, onRakhsh = onRakhsh,
         )
         return
@@ -3016,19 +3060,26 @@ private fun AddServerSheet(
             }
             Option(Res.drawable.ic_add_link, Res.string.servers_add_scan_image, onScanQrImage)
             Option(Res.drawable.ic_edit, Res.string.servers_add_manual, onManual)
-            Option(Res.drawable.ic_fill_auto_awesome, Res.string.lantern_add_title, onLantern, free = true)
             Option(Res.drawable.ic_description, Res.string.servers_add_custom, onCustom)
 
             OptionGroup(Res.string.add_group_tunnels)
             Option(Res.drawable.ic_public, Res.string.warp_add_title, onWarp, free = true)
+            Option(Res.drawable.ic_fill_auto_awesome, Res.string.lantern_add_title, onLantern, free = true)
             Option(Res.drawable.ic_bolt, Res.string.psiphon_add_title, onPsiphon, free = true)
             Option(Res.drawable.ic_lock, Res.string.tor_add_title, onTor, free = true)
             Option(Res.drawable.ic_speed, Res.string.ssh_add_title, onSsh)
             if (LocalPlatform.current.supportsSniSpoof) Option(Res.drawable.ic_bolt, Res.string.snispoof_add_title, onSniSpoof)
 
             OptionGroup(Res.string.add_group_dns)
-            Option(Res.drawable.ic_public, Res.string.dns_tunnel_add_title, onDnsTunnel)
+            Option(Res.drawable.ic_public, Res.string.dns_add_dnstt, onClick = { onDnsTunnel("dnstt", null) })
+            Option(Res.drawable.ic_public, Res.string.dns_add_noizdns, onClick = { onDnsTunnel("noizdns", null) })
+            Option(Res.drawable.ic_public, Res.string.dns_add_vaydns, onClick = { onDnsTunnel("vaydns", null) })
+            Option(Res.drawable.ic_public, Res.string.dns_add_slipstream, onClick = { onDnsTunnel("slipstream", null) })
+            Option(Res.drawable.ic_public, Res.string.dns_add_doh, onClick = { onDnsTunnel("dnstt", "doh") })
+            Option(Res.drawable.ic_public, Res.string.dns_add_soar, onClick = { onDnsTunnel("soar", null) })
+            Option(Res.drawable.ic_public, Res.string.dns_add_cottendns, onClick = { onDnsTunnel("cottendns", null) })
             Option(Res.drawable.ic_public, Res.string.master_dns_add_title, onMasterDns)
+            Option(Res.drawable.ic_public, Res.string.dns_pool_group, onDnsPool)
 
             OptionGroup(Res.string.add_group_vpn)
             Option(Res.drawable.ic_lock, Res.string.openconnect_add_title, onOpenConnect)
@@ -3060,8 +3111,9 @@ private fun GlassAddServerSheet(
     onLantern: () -> Unit,
     onWindscribe: () -> Unit,
     onProton: () -> Unit,
-    onDnsTunnel: () -> Unit,
+    onDnsTunnel: (String, String?) -> Unit,
     onMasterDns: () -> Unit,
+    onDnsPool: () -> Unit = {},
     onOpenConnect: () -> Unit,
     onIkev2: () -> Unit,
     onWsTunnel: () -> Unit,
@@ -3152,11 +3204,11 @@ private fun GlassAddServerSheet(
             }
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.servers_add_scan_image), ios.indigo(false), icons.Qr, onScanQrImage)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.servers_add_manual), ios.orange(false), icons.Pencil, onManual)
-            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.lantern_add_title), ios.yellow(false), icons.Sparkles, onLantern, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.servers_add_custom), ios.gray(false), icons.Code, onCustom)
         }
         dev.cluvex.zedsecure.ui.glass.GlassSheetGroup(stringResource(Res.string.add_group_tunnels)) {
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.warp_add_title), ios.orange(false), icons.Cloud, onWarp, badge = free)
+            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.lantern_add_title), ios.yellow(false), icons.Sparkles, onLantern, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.psiphon_add_title), ios.green(false), icons.Bolt, onPsiphon, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.tor_add_title), ios.purple(false), icons.Layers, onTor, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.ssh_add_title), ios.gray(false), icons.Code, onSsh)
@@ -3165,8 +3217,15 @@ private fun GlassAddServerSheet(
             }
         }
         dev.cluvex.zedsecure.ui.glass.GlassSheetGroup(stringResource(Res.string.add_group_dns)) {
-            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_tunnel_add_title), ios.blue(false), icons.Globe, onDnsTunnel)
+            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_dnstt), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("dnstt", null) })
+            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_noizdns), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("noizdns", null) })
+            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_vaydns), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("vaydns", null) })
+            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_slipstream), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("slipstream", null) })
+            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_doh), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("dnstt", "doh") })
+            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_soar), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("soar", null) })
+            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_cottendns), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("cottendns", null) })
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.master_dns_add_title), ios.teal(false), icons.Globe, onMasterDns)
+            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_pool_group), ios.teal(false), icons.Globe, onDnsPool)
         }
         dev.cluvex.zedsecure.ui.glass.GlassSheetGroup(stringResource(Res.string.add_group_vpn)) {
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.openconnect_add_title), ios.indigo(false), icons.LockShield, onOpenConnect)
@@ -3317,6 +3376,74 @@ private fun AccountOption(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+    }
+}
+
+/** DNS pool editor, reachable from the DNS tunnels add group (the
+ * same settings the Settings DNS page edits): every DNS engine
+ * auto-picks the fastest resolvers from this pool on connect. */
+@Composable
+private fun DnsPoolSheet(
+    enabled: Boolean,
+    text: String,
+    fullVerification: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (Boolean, String, Boolean) -> Unit,
+) {
+    var poolEnabled by remember { mutableStateOf(enabled) }
+    var poolText by remember { mutableStateOf(text) }
+    var verify by remember { mutableStateOf(fullVerification) }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberAppSheetState()) {
+        Column(
+            Modifier.fillMaxWidth().appVerticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                stringResource(Res.string.dns_pool_group),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(Res.string.dns_pool_enable), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        stringResource(Res.string.dns_pool_enable_sum),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = poolEnabled, onCheckedChange = { poolEnabled = it })
+            }
+            if (poolEnabled) {
+                OutlinedTextField(
+                    value = poolText,
+                    onValueChange = { poolText = it },
+                    label = { Text(stringResource(Res.string.dns_pool_list)) },
+                    placeholder = { Text("8.8.8.8\n1.1.1.1") },
+                    minLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(Res.string.dns_pool_verify), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            stringResource(
+                                if (verify) Res.string.dns_pool_verify_on
+                                else Res.string.dns_pool_verify_off,
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = verify, onCheckedChange = { verify = it })
+                }
+            }
+            Button(
+                onClick = { onSave(poolEnabled, poolText, verify) },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(stringResource(Res.string.action_save)) }
         }
     }
 }

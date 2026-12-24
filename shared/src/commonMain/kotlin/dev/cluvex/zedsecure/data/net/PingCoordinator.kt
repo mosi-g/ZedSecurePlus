@@ -61,14 +61,16 @@ object PingCoordinator {
                 // measured round trip where TCP cannot speak (UDP
                 // outbounds, and Auto, which has no single endpoint).
                 val lantern = profiles.filter { it.isLantern }
-                val rest = profiles.filterNot { it.isLantern }
+                val rakhsh = profiles.filter { it.isRakhsh }
+                val rest = profiles.filterNot { it.isLantern || it.isRakhsh }
                 var lanternDone = 0
+                var rakhshDone = 0
                 var restDone = 0
                 val progressLock = Mutex()
                 fun report() {
                     if (mine == generation) {
                         _progress.value = Progress(
-                            lanternDone + restDone, profiles.size, useRealDelay,
+                            lanternDone + rakhshDone + restDone, profiles.size, useRealDelay,
                         )
                     }
                 }
@@ -77,6 +79,14 @@ object PingCoordinator {
                         measureLantern(lantern, useRealDelay, onResult) {
                             progressLock.withLock {
                                 lanternDone++
+                                report()
+                            }
+                        }
+                    }
+                    val rakhshJob = async {
+                        measureRakhsh(rakhsh, useRealDelay, delayUrl, onResult) {
+                            progressLock.withLock {
+                                rakhshDone++
                                 report()
                             }
                         }
@@ -98,6 +108,7 @@ object PingCoordinator {
                         )
                     }
                     lanternJob.await()
+                    rakhshJob.await()
                     restJob.await()
                     // measureAll silently skips other managed tunnels;
                     // they are done (untested) once it returns.
@@ -168,6 +179,39 @@ object PingCoordinator {
                     onDone()
                 }
             }.awaitAll()
+        }
+    }
+
+    /** Rakhsh routes: TCP carriers (wss/tcp) answer a plain TCP
+     * connect in TCP mode; real-delay mode and the UDP carriers
+     * (quicv2/kcp) go through the embedded core probe, one route
+     * at a time because the native runtime is a singleton. */
+    private suspend fun measureRakhsh(
+        profiles: List<VpnProfile>,
+        useRealDelay: Boolean,
+        delayUrl: String,
+        onResult: (id: String, ms: Int?, countryCode: String?) -> Unit,
+        onDone: suspend () -> Unit,
+    ) {
+        for (profile in profiles) {
+            val carrier = profile.transportLabel.lowercase()
+            val udpCarrier = carrier.startsWith("quic") || carrier.startsWith("kcp") ||
+                carrier.startsWith("udp")
+            val ms: Int = when {
+                !useRealDelay && !udpCarrier -> {
+                    val tcp = PingService.tcpPing(profile.address, profile.port, timeoutMs = 3_000)
+                    if (tcp > 0) tcp.toInt() else PingService.FAILED_PING
+                }
+                else -> {
+                    val probe = PingService.rakhshProbe
+                    val real = if (probe == null) -1L else runCatching {
+                        probe(profile, delayUrl)
+                    }.getOrDefault(-1L)
+                    if (real > 0) real.toInt() else PingService.FAILED_PING
+                }
+            }
+            onResult(profile.id, ms, profile.countryCode)
+            onDone()
         }
     }
 

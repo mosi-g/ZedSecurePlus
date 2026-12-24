@@ -54,15 +54,17 @@ import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 fun DnsTunnelSheet(
     initial: DnsTunnelProfile? = null,
     initialName: String = "",
+    initialEngine: String? = null,
+    initialTransport: String? = null,
     repository: ConfigRepository? = null,
     onDismiss: () -> Unit,
     onSave: (name: String, DnsTunnelProfile) -> Unit,
 ) {
     var name by remember { mutableStateOf(initialName) }
-    var engine by remember { mutableStateOf(initial?.engine ?: DnsTunnelProfile.ENGINE_DNSTT) }
+    var engine by remember { mutableStateOf(initial?.engine ?: initialEngine ?: DnsTunnelProfile.ENGINE_DNSTT) }
     var domain by remember { mutableStateOf(initial?.domain ?: "") }
     var publicKey by remember { mutableStateOf(initial?.publicKey ?: "") }
-    var transport by remember { mutableStateOf(initial?.dnsTransport ?: DnsTunnelProfile.TRANSPORT_UDP) }
+    var transport by remember { mutableStateOf(initial?.dnsTransport ?: initialTransport ?: DnsTunnelProfile.TRANSPORT_UDP) }
     var resolvers by remember { mutableStateOf(initial?.resolvers ?: "") }
     var dohUrl by remember { mutableStateOf(initial?.dohUrl ?: "") }
     var resolverMode by remember { mutableStateOf(initial?.resolverMode ?: DnsTunnelProfile.MODE_FANOUT) }

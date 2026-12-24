@@ -205,8 +205,8 @@ private fun LanternPanel(
                     // servers at once; editing one standalone profile
                     // only refreshes the list it picks from.
                     if (initial == null) {
-                        installedCount = LanternFetch.install?.invoke(selectedTag)
-                            ?: servers.size
+                        LanternFetch.install?.invoke(selectedTag)
+                        installedCount = servers.size
                     }
                 } else {
                     fetchError = Res.string.lantern_fetch_failed

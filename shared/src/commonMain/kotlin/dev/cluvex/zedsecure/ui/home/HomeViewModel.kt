@@ -87,6 +87,7 @@ class HomeViewModel(
     private var job: Job? = null
     private var pingJob: Job? = null
     private var placeJob: Job? = null
+    private var pingLoopJob: Job? = null
 
     fun toggleExpanded() {
         _expanded.value = !_expanded.value
@@ -113,6 +114,31 @@ class HomeViewModel(
             val outcome = withContext(Dispatchers.IO) { repository.health(preferredDelayUrl) }
             _info.update { withHealth(it, outcome).copy(pingLoading = false) }
         }
+    }
+
+    /** Keep the ping shown above the flag fresh: probe every
+     * second while connected (a probe still in flight is not
+     * stacked; the next tick retries). */
+    fun startPingLoop() {
+        if (pingLoopJob?.isActive == true) return
+        pingLoopJob = viewModelScope.launch {
+            while (true) {
+                if (job?.isActive != true && pingJob?.isActive != true) {
+                    pingJob = launch {
+                        val outcome = withContext(Dispatchers.IO) {
+                            repository.health(preferredDelayUrl)
+                        }
+                        _info.update { withHealth(it, outcome).copy(pingLoading = false) }
+                    }
+                }
+                delay(1_000)
+            }
+        }
+    }
+
+    fun stopPingLoop() {
+        pingLoopJob?.cancel()
+        pingLoopJob = null
     }
 
     fun refreshPlace() {
@@ -191,6 +217,7 @@ class HomeViewModel(
     }
 
     fun clear() {
+        stopPingLoop()
         job?.cancel()
         pingJob?.cancel()
         placeJob?.cancel()

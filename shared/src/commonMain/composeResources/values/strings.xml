@@ -621,7 +621,7 @@
     <string name="lantern_fetch_hint">Connects Lantern on its own, fetches its server list and adds every server to the Lantern subscription right away — no need to save or connect first.</string>
     <string name="lantern_fetch_failed">Lantern could not fetch its server list. Check the connection and try again; Auto still works.</string>
     <string name="lantern_fetch_unavailable">Fetching servers is not available on this platform yet.</string>
-    <string name="lantern_installed">Added %1$d Lantern servers to the subscription. Pick any of them in the server list.</string>
+    <string name="lantern_installed">Fetched %1$d Lantern servers. Only Lantern · Auto was added; pin one by editing it.</string>
     <string name="windscribe_add_title">Add Windscribe</string>
     <string name="windscribe_added">Windscribe added</string>
     <string name="proton_add_title">Proton VPN</string>
@@ -880,6 +880,13 @@
     <string name="title_pref_accent">Accent color</string>
     <string name="title_pref_amoled">AMOLED black</string>
     <string name="summary_pref_amoled">Pure-black surfaces in dark mode</string>
+    <string name="dns_add_dnstt">Add DNSTT</string>
+    <string name="dns_add_noizdns">Add NoizDNS</string>
+    <string name="dns_add_vaydns">Add VayDNS</string>
+    <string name="dns_add_slipstream">Add Slipstream</string>
+    <string name="dns_add_doh">Add DOH</string>
+    <string name="dns_add_soar">Add Soar</string>
+    <string name="dns_add_cottendns">Add CottenDNS</string>
     <string name="master_dns_add_title">Add MasterDNS</string>
     <string name="master_dns_domains">Tunnel domains</string>
     <string name="master_dns_key">Encryption key</string>

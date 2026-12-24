@@ -227,6 +227,11 @@ fun HomeScreen(
         if (locating) homeVm.refresh(settleDelayMs = 300, exitKey = exitKey) else homeVm.clear()
     }
 
+    // The ping above the flag refreshes every second while connected.
+    LaunchedEffect(live, showConnectionInfo) {
+        if (live && showConnectionInfo) homeVm.startPingLoop() else homeVm.stopPingLoop()
+    }
+
     var burst by remember { mutableIntStateOf(0) }
 
     var laser by remember { mutableIntStateOf(0) }

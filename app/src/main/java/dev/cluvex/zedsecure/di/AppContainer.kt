@@ -105,6 +105,104 @@ class AppContainer(context: Context) {
             }
         }
 
+        // Rakhsh real-delay ping: start the embedded core on the
+        // profile's route (promoted to primary, like a connection),
+        // prove traffic through its SOCKS front, then measure the
+        // delay URL through it — the mosi VPN route test. The core
+        // is a singleton, so PingCoordinator runs routes one at a
+        // time; when Rakhsh is the live connection its own SOCKS
+        // front is measured instead of starting a second core.
+        dev.cluvex.zedsecure.data.net.PingService.rakhshProbe = { profile, url ->
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                val meta = dev.cluvex.zedsecure.data.config.RakhshMeta.parse(profile.note)
+                val livePort = VpnManager.activeSocksPort
+                    ?.takeIf { VpnManager.activeKind.value == "rakhsh" }
+                when {
+                    meta == null -> -1L
+                    livePort != null -> runCatching {
+                        val timing = dev.cluvex.zedsecure.platform.httpTimedTransfer(
+                            url, socksPort = livePort, upload = false, uploadBytes = 0,
+                            connectTimeoutMs = 8_000, readTimeoutMs = 8_000,
+                        )
+                        (timing.ttfbNanos / 1_000_000).coerceAtLeast(1)
+                    }.getOrDefault(-1L)
+                    !dev.cluvex.zedsecure.core.RakhshNativeBridge.isSupported(appContext) -> -1L
+                    else -> {
+                        val port = dev.cluvex.zedsecure.core.LocalPortPicker.pick(10931)
+                        val dir = java.io.File(appContext.cacheDir, "rakhsh-ping").apply { mkdirs() }
+                        val file = java.io.File(dir, "entry-$port.toml")
+                        var started = false
+                        try {
+                            val effective =
+                                dev.cluvex.zedsecure.data.config.RakhshToml.rewriteListenPort(
+                                    dev.cluvex.zedsecure.data.config.RakhshToml.promote(
+                                        meta.toml, meta.route,
+                                    ),
+                                    port,
+                                )
+                            file.writeText(effective, Charsets.UTF_8)
+                            file.setReadable(false, false); file.setReadable(true, true)
+                            file.setWritable(false, false); file.setWritable(true, true)
+                            started = dev.cluvex.zedsecure.core.RakhshNativeBridge
+                                .start(file.absolutePath) == 0
+                            if (!started) {
+                                -1L
+                            } else {
+                                // Wait for the SOCKS front to accept,
+                                // prove the lane carries traffic
+                                // (discarded), then measure.
+                                val deadline = System.currentTimeMillis() + 20_000
+                                var ready = false
+                                while (!ready && System.currentTimeMillis() < deadline) {
+                                    val accepting = runCatching {
+                                        java.net.Socket().use {
+                                            it.connect(
+                                                java.net.InetSocketAddress("127.0.0.1", port), 300,
+                                            )
+                                        }
+                                    }.isSuccess
+                                    if (accepting &&
+                                        dev.cluvex.zedsecure.core.TunnelReadiness.verify(
+                                            port, timeoutMs = 6_000,
+                                        )
+                                    ) {
+                                        ready = true
+                                    } else {
+                                        runCatching { Thread.sleep(500) }
+                                    }
+                                }
+                                if (!ready) {
+                                    -1L
+                                } else {
+                                    runCatching {
+                                        val timing =
+                                            dev.cluvex.zedsecure.platform.httpTimedTransfer(
+                                                url, socksPort = port, upload = false,
+                                                uploadBytes = 0,
+                                                connectTimeoutMs = 8_000,
+                                                readTimeoutMs = 8_000,
+                                            )
+                                        (timing.ttfbNanos / 1_000_000).coerceAtLeast(1)
+                                    }.getOrDefault(-1L)
+                                }
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            -1L
+                        } finally {
+                            if (started) {
+                                runCatching {
+                                    dev.cluvex.zedsecure.core.RakhshNativeBridge.stop()
+                                }
+                            }
+                            runCatching { file.delete() }
+                        }
+                    }
+                }
+            }
+        }
+
         dev.cluvex.zedsecure.core.AutoSelect.readStatus = {
             runCatching { Libv2ray.autoSelectStatus() }.getOrNull()
         }

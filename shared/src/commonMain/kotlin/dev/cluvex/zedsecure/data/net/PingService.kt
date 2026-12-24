@@ -36,6 +36,15 @@ object PingService {
     @kotlin.concurrent.Volatile
     var aetherCarrierStarter: (suspend (AetherProfile) -> CarrierHandle?)? = null
 
+    /** Real-delay probe for a Rakhsh route, installed per platform:
+     * starts the embedded core on that route and measures through
+     * its SOCKS front (the mosi VPN way). A Rakhsh profile has no
+     * Xray config, so the generic probe always timed out, and its
+     * QUIC/KCP routes cannot be TCP-pinged at all. Null = no core
+     * on this platform; those routes then fail honestly. */
+    @kotlin.concurrent.Volatile
+    var rakhshProbe: (suspend (VpnProfile, String) -> Long)? = null
+
     @kotlin.concurrent.Volatile
     var probeOptions: () -> dev.cluvex.zedsecure.domain.config.XrayJsonBuilder.BuildOptions =
         { dev.cluvex.zedsecure.domain.config.XrayJsonBuilder.BuildOptions() }

@@ -614,7 +614,7 @@
     <string name="lantern_fetch_hint">خودش به Lantern وصل می‌شود، فهرست سرورها را می‌گیرد و همه را همان لحظه به اشتراک Lantern اضافه می‌کند؛ نیازی به ذخیره یا اتصال قبلی نیست.</string>
     <string name="lantern_fetch_failed">Lantern نتوانست فهرست سرورها را بگیرد. اتصال را بررسی کن و دوباره بزن؛ «خودکار» همچنان کار می‌کند.</string>
     <string name="lantern_fetch_unavailable">گرفتن سرورها در این پلتفرم هنوز در دسترس نیست.</string>
-    <string name="lantern_installed">%1$d سرور Lantern به اشتراک اضافه شد. از لیست سرورها هرکدام را انتخاب کن.</string>
+    <string name="lantern_installed">%1$d سرور Lantern گرفته شد. فقط Lantern · Auto اضافه شد؛ برای پین‌کردن ویرایشش کن.</string>
     <string name="windscribe_add_title">افزودن Windscribe</string>
     <string name="windscribe_added">Windscribe اضافه شد</string>
     <string name="windscribe_hint">یک بار وارد شو (حساب رایگان هم کار می‌کند). حسابت به‌صورت یک سابسکریپشن ذخیره می‌شود و همه سرورها و پروتکل‌هایی که حسابت اجازه دارد به‌صورت کانفیگ داخلش می‌آیند؛ بعداً از لیست ساب‌ها رفرشش کن. رمزت فقط برای خود Windscribe فرستاده می‌شود و ذخیره نمی‌شود.</string>
@@ -858,6 +858,13 @@
     <string name="title_pref_accent">رنگ تأکیدی</string>
     <string name="title_pref_amoled">مشکی AMOLED</string>
     <string name="summary_pref_amoled">سطوح کاملاً مشکی در حالت تیره</string>
+    <string name="dns_add_dnstt">افزودن DNSTT</string>
+    <string name="dns_add_noizdns">افزودن NoizDNS</string>
+    <string name="dns_add_vaydns">افزودن VayDNS</string>
+    <string name="dns_add_slipstream">افزودن Slipstream</string>
+    <string name="dns_add_doh">افزودن DOH</string>
+    <string name="dns_add_soar">افزودن Soar</string>
+    <string name="dns_add_cottendns">افزودن CottenDNS</string>
     <string name="master_dns_add_title">افزودن MasterDNS</string>
     <string name="master_dns_domains">دامنه‌های تونل</string>
     <string name="master_dns_key">کلید رمزنگاری</string>

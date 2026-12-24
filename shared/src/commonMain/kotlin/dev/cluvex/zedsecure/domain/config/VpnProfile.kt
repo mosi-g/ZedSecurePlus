@@ -139,6 +139,8 @@ data class VpnProfile(
 
     val isLantern: Boolean get() = source is ProfileSource.Lantern
 
+    val isRakhsh: Boolean get() = protocol.equals("RAKHSH", ignoreCase = true)
+
     val isSsh: Boolean get() = source is ProfileSource.Ssh
 
     val isSniSpoof: Boolean get() = source is ProfileSource.SniSpoof

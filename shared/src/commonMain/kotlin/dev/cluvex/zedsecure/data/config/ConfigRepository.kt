@@ -1534,30 +1534,22 @@ class ConfigRepository(private val store: KeyValueStore) {
     }
 
     /**
-     * Install/refresh Lantern as an account-style subscription
-     * ("Free Access" — there is no account): one sub holding an Auto
-     * profile plus one pinned profile per server radiance has
-     * fetched, exactly like Proton/Windscribe hold their configs.
-     * Refresh re-reads the core's servers.json; until the first
-     * Lantern connection that list is empty and the sub is Auto-only.
-     * An empty re-read never wipes existing pins.
+     * Add Lantern: only the Auto profile is installed (no sub, no
+     * pinned profiles from the fetched list).
      */
     fun installLanternSubscription(selectedTag: String = ""): Subscription {
-        // No Lantern subscription anymore (user request): fetched
-        // servers land as plain manual profiles, and any old Lantern
-        // sub row is dropped.
+        // Adding Lantern adds only the Auto profile (user request):
+        // fetched servers are not installed as pinned profiles; the
+        // sheet's list is for testing/picking, and pinning happens
+        // by editing that one profile. Any old Lantern sub row and
+        // previously installed pins are dropped.
         val existing = _subscriptions.value.firstOrNull { it.isLantern }
         val subId = existing?.id ?: newId()
         val previous = _profiles.value.filter { it.isLantern }
         val previousActive = previous.firstOrNull { it.id == _activeId.value }
         val now = currentTimeMillis()
-        val servers = dev.cluvex.zedsecure.domain.config.LanternServers.parse(
-            runCatching { dev.cluvex.zedsecure.platform.lanternServersJson() }.getOrNull(),
-        )
-        fun oldFor(tag: String) = previous.firstOrNull { it.lanternSettings()?.serverTag == tag }
-        val built = mutableListOf<VpnProfile>()
-        val oldAuto = oldFor("")
-        built += VpnProfile.fromLantern(
+        val oldAuto = previous.firstOrNull { it.lanternSettings()?.serverTag.isNullOrBlank() }
+        val auto = VpnProfile.fromLantern(
             id = oldAuto?.id ?: newId(),
             addedAt = oldAuto?.addedAt ?: now,
             name = "Lantern · Auto",
@@ -1569,36 +1561,10 @@ class ConfigRepository(private val store: KeyValueStore) {
             bytesDown = oldAuto?.bytesDown ?: 0,
             bytesUp = oldAuto?.bytesUp ?: 0,
         )
-        if (servers.isEmpty() && previous.size > 1) {
-            // Core has not fetched (or file was cleared): keep pins.
-            built += previous.filter { it.lanternSettings()?.serverTag?.isNotBlank() == true }
-        } else {
-            for (server in servers) {
-                val old = oldFor(server.tag)
-                built += VpnProfile.fromLantern(
-                    id = old?.id ?: newId(),
-                    addedAt = old?.addedAt ?: now,
-                    name = "Lantern · ${server.label}",
-                    serverTag = server.tag,
-                    serverLabel = server.label,
-                    address = server.host ?: "lantern",
-                    port = server.port ?: 0,
-                ).copy(
-                    subscriptionId = "",
-                    countryCode = server.countryCode?.takeIf { it.length == 2 },
-                    // Seed a fresh pin with radiance's own measured
-                    // round trip; a ping the user ran stays theirs.
-                    lastPingMs = old?.lastPingMs ?: server.realMs
-                        ?: if (server.realFailed) -1 else null,
-                    bytesDown = old?.bytesDown ?: 0,
-                    bytesUp = old?.bytesUp ?: 0,
-                )
-            }
-        }
         val anchor = _profiles.value.indexOfFirst { it.isLantern }
         val rest = _profiles.value.filterNot { it.isLantern }
-        _profiles.value = if (anchor < 0) rest + built
-            else rest.subList(0, anchor.coerceAtMost(rest.size)) + built +
+        _profiles.value = if (anchor < 0) rest + auto
+            else rest.subList(0, anchor.coerceAtMost(rest.size)) + auto +
                 rest.subList(anchor.coerceAtMost(rest.size), rest.size)
         persistProfiles()
         val sub = (existing ?: Subscription(
@@ -1610,17 +1576,14 @@ class ConfigRepository(private val store: KeyValueStore) {
             url = "lantern://free-access",
             kind = Subscription.KIND_LANTERN,
             lastUpdated = now,
-            serverCount = (built.size - 1).coerceAtLeast(0),
+            serverCount = 0,
         )
         _subscriptions.value = _subscriptions.value.filterNot { it.isLantern }
         persistSubscriptions()
-        val selected = built.firstOrNull { it.lanternSettings()?.serverTag == selectedTag }
-        val keepActive = previousActive?.let { old -> built.firstOrNull { it.id == old.id } }
         when {
-            selectedTag.isNotBlank() && selected != null -> setActive(selected.id)
-            keepActive != null -> setActive(keepActive.id)
+            previousActive != null && previousActive.id == auto.id -> setActive(auto.id)
             _activeId.value == null || profile(_activeId.value!!) == null ->
-                setActive(built.firstOrNull()?.id ?: _profiles.value.firstOrNull()?.id)
+                setActive(auto.id)
         }
         return sub
     }

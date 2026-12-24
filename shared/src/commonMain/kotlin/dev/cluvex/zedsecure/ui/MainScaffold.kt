@@ -456,6 +456,18 @@ fun MainScaffold(
                     },
                     detectServerLocation = settings.detectServerLocation,
                     onDetectServerLocation = { v -> onUpdateSettings { it.copy(detectServerLocation = v) } },
+                    dnsPoolEnabled = settings.dnsPoolEnabled,
+                    dnsPoolText = settings.dnsPoolText,
+                    dnsPoolFullVerification = settings.dnsPoolFullVerification,
+                    onDnsPoolChange = { enabled, poolText, verify ->
+                        onUpdateSettings {
+                            it.copy(
+                                dnsPoolEnabled = enabled,
+                                dnsPoolText = poolText,
+                                dnsPoolFullVerification = verify,
+                            )
+                        }
+                    },
                 )
                 TopDestination.Vault -> VaultScreen(
                     repository = configRepository,
