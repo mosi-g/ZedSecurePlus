@@ -53,6 +53,9 @@ android {
     signingConfigs {
         getByName("debug") {
             storeFile = debugKeystoreFile
+            // The decoded keystore is PKCS12; AGP defaults storeType to
+            // JKS, which cannot read it and fails validateSigningDebug.
+            storeType = "pkcs12"
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
