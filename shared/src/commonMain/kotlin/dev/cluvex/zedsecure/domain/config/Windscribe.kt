@@ -58,8 +58,11 @@ enum class WindscribeError {
     RATE_LIMITED, KEY_LIMIT, NO_SERVERS, COUNTRY_UNAVAILABLE, CONFIG, GOOGLE_SSO,
 }
 
-class WindscribeException(val error: WindscribeError, val apiCode: Int = 0) :
-    Exception("Windscribe $error" + if (apiCode != 0) " ($apiCode)" else "")
+class WindscribeException(
+    val error: WindscribeError,
+    val apiCode: Int = 0,
+    cause: Throwable? = null,
+) : Exception("Windscribe $error" + if (apiCode != 0) " ($apiCode)" else "", cause)
 
 data class WindscribeServer(
     val countryCode: String,
@@ -757,7 +760,7 @@ class WindscribeApi {
                 lastFailure = e
             }
         }
-        throw WindscribeException(WindscribeError.NETWORK).also { it.initCause(lastFailure) }
+        throw WindscribeException(WindscribeError.NETWORK, cause = lastFailure)
     }
 
     private suspend fun callOn(
