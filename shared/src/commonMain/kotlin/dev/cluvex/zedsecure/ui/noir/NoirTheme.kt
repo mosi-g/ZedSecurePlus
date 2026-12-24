@@ -8,6 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
@@ -83,9 +84,13 @@ object NoirPalette {
 
     fun onColor(c: Color): Color = if (c.luminance() > 0.36f) Color(0xFF0A0A0A) else Color(0xFFF7F7F4)
 
-    fun of(p: NoirPrefs): NoirColors {
-        val accent = accentOf(p)
-        val g = when (p.ground) {
+    fun of(p: NoirPrefs, dark: Boolean = true): NoirColors {
+        // Clean light Noir: warm paper ground, white cards, ink text; the
+        // accent is deepened so lime/chalk stay readable on light.
+        val accent = if (dark) accentOf(p) else lerp(accentOf(p), Color.Black, 0.38f)
+        val g = if (!dark) {
+            Ground(0xFFF7F7F4, 0xFFFFFFFF, 0xFFF0F0EA, 0xFFE6E6DE, 0xFFE3E3DA, 0xFFD2D2C8, 0xFF141412, 0xFF5C5C56, 0xFF8A8A82)
+        } else when (p.ground) {
             NoirGround.Carbon -> Ground(0xFF0A0A0A, 0xFF111111, 0xFF1A1A1A, 0xFF242424, 0xFF1F1F1F, 0xFF2E2E2C, 0xFFF2F2EF, 0xFF9A9A96, 0xFF5E5E5A)
             NoirGround.Black -> Ground(0xFF000000, 0xFF0C0C0C, 0xFF151515, 0xFF1F1F1F, 0xFF1A1A1A, 0xFF2A2A2A, 0xFFF2F2EF, 0xFF9A9A96, 0xFF5C5C58)
             NoirGround.Ink -> Ground(0xFF06080D, 0xFF0D1118, 0xFF141A23, 0xFF1C2330, 0xFF1A202B, 0xFF283040, 0xFFEEF1F6, 0xFF94A0B4, 0xFF566076)
@@ -105,15 +110,15 @@ object NoirPalette {
             accent = accent,
             onAccent = onColor(accent),
             chalk = text,
-            onChalk = Color(g.ground).let { if (it.luminance() < 0.02f) Color(0xFF0A0A0A) else it },
-            amber = Color(0xFFF2B84B),
-            idle = Color(0xFF77776F),
-            good = Color(0xFF8BDB7F),
-            warn = Color(0xFFF2B84B),
-            bad = Color(0xFFFF6B5E),
+            onChalk = if (dark) Color(g.ground).let { if (it.luminance() < 0.02f) Color(0xFF0A0A0A) else it } else Color.White,
+            amber = if (dark) Color(0xFFF2B84B) else Color(0xFFB7791F),
+            idle = if (dark) Color(0xFF77776F) else Color(0xFF9A9A92),
+            good = if (dark) Color(0xFF8BDB7F) else Color(0xFF3E7C2E),
+            warn = if (dark) Color(0xFFF2B84B) else Color(0xFFB7791F),
+            bad = if (dark) Color(0xFFFF6B5E) else Color(0xFFC0392B),
             sheet = lerp(Color(g.ground), raised, 0.7f),
             menu = Color(g.raised2),
-            scrim = Color.Black.copy(alpha = 0.62f),
+            scrim = Color.Black.copy(alpha = if (dark) 0.62f else 0.35f),
         )
     }
 
@@ -130,44 +135,57 @@ object NoirPalette {
     )
 }
 
-fun noirColorScheme(c: NoirColors): ColorScheme = darkColorScheme(
-    primary = c.accent,
-    onPrimary = c.onAccent,
-    primaryContainer = lerp(c.raised2, c.accent, 0.24f),
-    onPrimaryContainer = lerp(c.accent, Color.White, 0.5f),
-    inversePrimary = lerp(c.accent, Color.Black, 0.3f),
-    secondary = c.chalk,
-    onSecondary = c.onChalk,
-    secondaryContainer = c.raised3,
-    onSecondaryContainer = c.text,
-    tertiary = c.good,
-    onTertiary = Color.Black,
-    tertiaryContainer = lerp(c.raised2, c.good, 0.24f),
-    onTertiaryContainer = lerp(c.good, Color.White, 0.5f),
-    background = c.ground,
-    onBackground = c.text,
-    surface = c.ground,
-    onSurface = c.text,
-    surfaceVariant = c.raised2,
-    onSurfaceVariant = c.text2,
-    surfaceTint = c.raised,
-    inverseSurface = c.chalk,
-    inverseOnSurface = c.onChalk,
-    error = c.bad,
-    onError = Color.Black,
-    errorContainer = lerp(c.raised2, c.bad, 0.26f),
-    onErrorContainer = lerp(c.bad, Color.White, 0.5f),
-    outline = c.line2,
-    outlineVariant = c.line,
-    scrim = Color.Black,
-    surfaceBright = c.raised3,
-    surfaceDim = c.ground,
-    surfaceContainerLowest = c.ground,
-    surfaceContainerLow = c.raised,
-    surfaceContainer = c.raised,
-    surfaceContainerHigh = c.raised2,
-    surfaceContainerHighest = c.raised3,
-)
+fun noirColorScheme(c: NoirColors, dark: Boolean = true): ColorScheme {
+    val make: (primary: Color, onPrimary: Color, primaryContainer: Color, onPrimaryContainer: Color,
+        inversePrimary: Color, secondary: Color, onSecondary: Color, secondaryContainer: Color,
+        onSecondaryContainer: Color, tertiary: Color, onTertiary: Color, tertiaryContainer: Color,
+        onTertiaryContainer: Color, background: Color, onBackground: Color, surface: Color,
+        onSurface: Color, surfaceVariant: Color, onSurfaceVariant: Color, surfaceTint: Color,
+        inverseSurface: Color, inverseOnSurface: Color, error: Color, onError: Color,
+        errorContainer: Color, onErrorContainer: Color, outline: Color, outlineVariant: Color,
+        scrim: Color, surfaceBright: Color, surfaceDim: Color, surfaceContainerLowest: Color,
+        surfaceContainerLow: Color, surfaceContainer: Color, surfaceContainerHigh: Color,
+        surfaceContainerHighest: Color) -> ColorScheme =
+        if (dark) ::darkColorScheme else ::lightColorScheme
+    return make(
+    c.accent,
+    c.onAccent,
+    lerp(c.raised2, c.accent, 0.24f),
+    lerp(c.accent, Color.White, 0.5f),
+    lerp(c.accent, Color.Black, 0.3f),
+    c.chalk,
+    c.onChalk,
+    c.raised3,
+    c.text,
+    c.good,
+    Color.Black,
+    lerp(c.raised2, c.good, 0.24f),
+    lerp(c.good, Color.White, 0.5f),
+    c.ground,
+    c.text,
+    c.ground,
+    c.text,
+    c.raised2,
+    c.text2,
+    c.raised,
+    c.chalk,
+    c.onChalk,
+    c.bad,
+    Color.Black,
+    lerp(c.raised2, c.bad, 0.26f),
+    lerp(c.bad, Color.White, 0.5f),
+    c.line2,
+    c.line,
+    Color.Black,
+    c.raised3,
+    c.ground,
+    c.ground,
+    c.raised,
+    c.raised,
+    c.raised2,
+        c.raised3,
+    )
+}
 
 @Immutable
 class NoirFonts(

@@ -82,7 +82,14 @@ fun PsiphonSheet(
                 selected = mode,
                 onSelect = { mode = it },
             )
-            if (mode == PsiphonConfigBuilder.MODE_CDN) {
+            if (mode != PsiphonConfigBuilder.MODE_DIRECT) {
+                // CDN auto: built-in Fastly/Akamai edges + core CDN scan run
+                // on their own; the fields below are optional extras.
+                Text(
+                    stringResource(Res.string.psiphon_cdn_auto_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 OutlinedTextField(
                     value = cdnIps,
                     onValueChange = { cdnIps = it },

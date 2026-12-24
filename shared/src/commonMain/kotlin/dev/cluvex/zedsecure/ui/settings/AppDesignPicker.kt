@@ -98,30 +98,6 @@ fun AppDesignPicker(selected: AppDesign, onSelect: (AppDesign) -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     DesignCard(
-                        name = stringResource(Res.string.glass_design_name),
-                        selected = selected == AppDesign.Glass,
-                        modifier = Modifier.width(cardWidth),
-                        onClick = { onSelect(AppDesign.Glass) },
-                    ) { dev.cluvex.zedsecure.ui.glass.GlassDesignPreview() }
-                    DesignCard(
-                        name = stringResource(Res.string.home_design_bento),
-                        selected = selected == AppDesign.Bento,
-                        modifier = Modifier.width(cardWidth),
-                        onClick = { onSelect(AppDesign.Bento) },
-                    ) { BentoPreviewCard() }
-                    DesignCard(
-                        name = stringResource(Res.string.home_design_pixel),
-                        selected = selected == AppDesign.Pixel,
-                        modifier = Modifier.width(cardWidth),
-                        onClick = { onSelect(AppDesign.Pixel) },
-                    ) { PixelPreview() }
-                    DesignCard(
-                        name = stringResource(Res.string.home_design_old),
-                        selected = selected == AppDesign.Old,
-                        modifier = Modifier.width(cardWidth),
-                        onClick = { onSelect(AppDesign.Old) },
-                    ) { OldPreview() }
-                    DesignCard(
                         name = stringResource(Res.string.noir_settings_design_name),
                         selected = selected == AppDesign.Noir,
                         modifier = Modifier.width(cardWidth),
@@ -272,61 +248,7 @@ private fun GlassDesignPicker(selected: AppDesign, onSelect: (AppDesign) -> Unit
                 .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val items = listOf(
-                Triple(AppDesign.Glass, Res.string.glass_design_name, 0),
-                Triple(AppDesign.Bento, Res.string.home_design_bento, 1),
-                Triple(AppDesign.Pixel, Res.string.home_design_pixel, 2),
-                Triple(AppDesign.Old, Res.string.home_design_old, 3),
-                Triple(AppDesign.Noir, Res.string.noir_settings_design_name, 4),
-            )
-            items.forEach { (design, label, kind) ->
-                val on = selected == design
-                val shape = RoundedCornerShape(13.dp)
-                Column(
-                    Modifier
-                        .width(cardWidth)
-                        .selectable(on, remember { MutableInteractionSource() }, null, true, Role.RadioButton) { onSelect(design) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(120.dp)
-                            .border(if (on) 2.dp else 0.5.dp, if (on) c.tint else c.separator, shape)
-                            .padding(if (on) 2.dp else 0.5.dp)
-                            .clip(shape),
-                    ) {
-                        when (kind) {
-                            0 -> dev.cluvex.zedsecure.ui.glass.GlassDesignPreview()
-                            1 -> BentoPreviewCard()
-                            2 -> PixelPreview()
-                            4 -> NoirSettingsDesignPreview()
-                            else -> OldPreview()
-                        }
-                    }
-                    Text(
-                        stringResource(label),
-                        style = dev.cluvex.zedsecure.ui.glass.GlassType.caption().copy(fontWeight = FontWeight.Medium),
-                        color = c.label,
-                        maxLines = 1,
-                    )
-                    dev.cluvex.zedsecure.ui.glass.GlassRadio(on)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NoirDesignPicker(selected: AppDesign, onSelect: (AppDesign) -> Unit) {
-    val items = listOf(
-        AppDesign.Noir to Res.string.noir_settings_design_name,
-        AppDesign.Glass to Res.string.glass_design_name,
-        AppDesign.Bento to Res.string.home_design_bento,
-        AppDesign.Pixel to Res.string.home_design_pixel,
-        AppDesign.Old to Res.string.home_design_old,
-    )
+            val items = listOf(AppDesign.Noir to Res.string.noir_settings_design_name)
     SettingsSegment {
         Row(
             Modifier

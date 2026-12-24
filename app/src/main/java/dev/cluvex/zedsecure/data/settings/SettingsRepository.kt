@@ -52,7 +52,7 @@ class SettingsRepository(context: Context) {
         if (!prefs.getBoolean(KEY_BENTO_INTRO, false)) {
             val edit = prefs.edit()
             val stored = prefs.getString("app_design", null)
-            if (stored == null || stored == "Pixel" || stored == "Portal") edit.putString("app_design", AppDesign.Bento.name)
+            edit.putString("app_design", AppDesign.Noir.name) // Noir is the only design now
             edit.putBoolean(KEY_BENTO_INTRO, true).apply()
         }
         return AppSettings(
@@ -62,7 +62,7 @@ class SettingsRepository(context: Context) {
             accentColor = prefs.getInt("accent_color", d.accentColor),
             colorStyle = prefs.enum("color_style", d.colorStyle),
             colorContrast = prefs.enum("color_contrast", d.colorContrast),
-            appDesign = prefs.enum("app_design", d.appDesign),
+            appDesign = AppDesign.Noir,
             amoledBlack = prefs.getBoolean("amoled_black", d.amoledBlack),
             language = prefs.enum("language", d.language),
 

@@ -133,27 +133,82 @@ object PsiphonConfigBuilder {
             else -> NON_INPROXY_PROTOCOLS
         }.filter { it.contains("QUIC") }
 
+    // CDN "auto" fronting, modelled on Shir o Khorshid (GPL-3.0,
+    // shirokhorshid/shirokhorshid-android TunnelManager.putCdnFrontingConfig):
+    // in auto mode Psiphon itself picks the protocol, while every fronted-meek
+    // dial is rewritten to a CDN edge that is hard to block (Fastly via
+    // pypi.org, plus built-in Akamai edge IPs) with a safe SNI, and the core
+    // scans CDN candidates using its built-in spec. User-supplied IPs/SNI are
+    // optional extras on top of the built-in spec, never a requirement.
+    private val CDN_EDGE_IPS = listOf(
+        "23.215.0.206", "23.215.0.203", "23.212.250.91", "23.212.250.78",
+        "23.12.147.13", "23.12.147.29", "23.73.207.8", "23.73.207.15",
+        "92.123.102.43",
+    )
+
+    private val FASTLY_VERIFY_NAMES = listOf(
+        "www.python.org", "pypi.org", "fastly.com", "www.fastly.com",
+        "developer.fastly.com", "githubassets.com", "github.com",
+        "github.io", "githubusercontent.com",
+    )
+
+    private val AKAMAI_VERIFY_NAMES = listOf(
+        "a248.e.akamai.net", "a.akamaized.net", "a.akamaized-staging.net",
+        "a.akamaihd.net", "a.akamaihd-staging.net", "www.akamai.com",
+    )
+
     private fun JsonObjectBuilder.putCdnFronting(profile: PsiphonProfile) {
         val addresses = ipCandidates(profile.cdnIps)
         val serverNames = sniCandidates(profile.cdnSni)
-        if (addresses.isEmpty()) {
-            put("FrontedMeekCDNScanUseBuiltInSpec", true)
-        } else {
+        val edgeSni = serverNames.firstOrNull()
+
+        // Built-in CDN scan always on (this is the "auto" part); a custom
+        // spec is added only when the user supplied candidate IPs.
+        put("FrontedMeekCDNScanUseBuiltInSpec", true)
+        if (addresses.isNotEmpty()) {
             put("FrontedMeekCDNScanSpec", buildJsonObject {
                 putJsonArray("IPCandidates") { addresses.forEach { add(it) } }
                 if (serverNames.isNotEmpty()) putJsonArray("SNIServerNames") { serverNames.forEach { add(it) } }
             })
         }
-        val dialAddresses = addresses.ifEmpty { serverNames }
-        if (dialAddresses.isEmpty() || serverNames.isEmpty()) return
+
+        put("FrontedMeekDialOverridesProbability", 1.0)
         putJsonArray("FrontedMeekDialOverrides") {
+            // Fastly fronting through pypi.org.
             addJsonObject {
-                put("OverrideID", "user")
-                putJsonArray("MatchDialAddressRegexes") { add(".*") }
-                putJsonArray("DialAddresses") { dialAddresses.forEach { add(it) } }
-                put("SNIServerName", serverNames.first())
-                putJsonArray("VerifyServerNames") { serverNames.forEach { add(it) } }
+                put("OverrideID", "fastly-provider")
+                putJsonArray("MatchFrontingProviderIDRegexes") { add("(?i)fastly") }
+                putJsonArray("DialAddresses") { add("pypi.org") }
+                put("SNIServerName", "pypi.org")
+                putJsonArray("VerifyServerNames") { FASTLY_VERIFY_NAMES.forEach { add(it) } }
+                putJsonArray("ALPNProtocols") { add("h2"); add("http/1.1") }
+                put("TLSProfile", "Chrome-83")
             }
+            addJsonObject {
+                put("OverrideID", "fastly-address")
+                putJsonArray("MatchDialAddressRegexes") { add("(?i)(fastly|pypi|python|github)") }
+                putJsonArray("DialAddresses") { add("pypi.org") }
+                put("SNIServerName", "pypi.org")
+                putJsonArray("VerifyServerNames") { FASTLY_VERIFY_NAMES.forEach { add(it) } }
+                putJsonArray("ALPNProtocols") { add("h2"); add("http/1.1") }
+                put("TLSProfile", "Chrome-83")
+            }
+            // Built-in Akamai edges, then any user-supplied edge IPs.
+            (CDN_EDGE_IPS + addresses.filter { it.contains('.') && '/' !in it }).distinct()
+                .forEachIndexed { index, ip ->
+                    addJsonObject {
+                        put("OverrideID", "edge-$index")
+                        putJsonArray("MatchDialAddressRegexes") { add(".*") }
+                        putJsonArray("DialAddresses") { add(ip) }
+                        put("SNIServerName", edgeSni ?: ip)
+                        putJsonArray("VerifyServerNames") {
+                            (listOfNotNull(edgeSni) + ip + AKAMAI_VERIFY_NAMES).distinct()
+                                .forEach { add(it) }
+                        }
+                        putJsonArray("ALPNProtocols") { add("http/1.1") }
+                        put("TLSProfile", "Chrome-83")
+                    }
+                }
         }
     }
 

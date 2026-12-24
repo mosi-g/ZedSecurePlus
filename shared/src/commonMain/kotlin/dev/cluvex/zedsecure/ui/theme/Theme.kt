@@ -71,11 +71,11 @@ fun ZedSecureTheme(
         BentoPalettes.of(bento.palette, darkTheme, bentoSeed, amoledBlack)
     }
     val glassColors = remember(glass, darkTheme) { GlassPalette.of(darkTheme, glass) }
-    val noirColors = remember(noir) { dev.cluvex.zedsecure.ui.noir.NoirPalette.of(noir) }
+    val noirColors = remember(noir, darkTheme) { dev.cluvex.zedsecure.ui.noir.NoirPalette.of(noir, darkTheme) }
     val scheme = when (design) {
         AppDesign.Bento -> remember(bentoColors) { bentoColorScheme(bentoColors) }
         AppDesign.Glass -> remember(glassColors) { glassColorScheme(glassColors) }
-        AppDesign.Noir -> remember(noirColors) { dev.cluvex.zedsecure.ui.noir.noirColorScheme(noirColors) }
+        AppDesign.Noir -> remember(noirColors, darkTheme) { dev.cluvex.zedsecure.ui.noir.noirColorScheme(noirColors, darkTheme) }
         else -> (system ?: rememberZedColorScheme(darkTheme, accentColor, colorStyle, colorContrast))
             .let { if (amoledBlack) it.amoled(darkTheme) else it }
     }
