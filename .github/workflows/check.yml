@@ -20,6 +20,6 @@ jobs:
         with: { distribution: temurin, java-version: "21" }
       - uses: gradle/actions/setup-gradle@v5
       - name: Engines for the Android build
-        run: ./tools/get-cores.sh android
+        run: bash tools/get-cores.sh android
       - name: Compile Android, desktop and the shared module
         run: ./gradlew --no-configuration-cache :app:compileReleaseSources :desktop:compileKotlin
