@@ -4,6 +4,16 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="${1:?android, ios, linux, linux-arm64, windows, windows-arm64, macos-arm64 or macos-x86_64}"
 CACHE="${CORES_CACHE:-$ROOT/build/cores}"
 
+# AAPT2 (Android SDK build-tools) links libicui18n.so.74; newer runner
+# images no longer preinstall libicu74, so install it before Gradle runs.
+if [ "$TARGET" = android ] && [ "$(uname -s)" = Linux ] && command -v apt-get >/dev/null 2>&1; then
+  if ! ldconfig -p 2>/dev/null | grep -q 'libicui18n\.so\.74'; then
+    SUDO=""; [ "$(id -u)" -ne 0 ] && SUDO=sudo
+    $SUDO apt-get update -qq
+    $SUDO apt-get install -y -qq libicu74 || $SUDO apt-get install -y -qq libicu-dev
+  fi
+fi
+
 digest() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'
 }
