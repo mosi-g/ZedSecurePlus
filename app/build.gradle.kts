@@ -21,9 +21,11 @@ val hasReleaseKeystore = keystorePropertiesFile.exists()
 // (wiping app data / logins). The debug keystore is kept base64 in the repo
 // (debug.keystore.b64, standard android/androiddebugkey credentials — debug
 // only, never for release) and decoded here so every debug build, local or
-// CI, is signed with the same key and installs over the last.
-val debugKeystoreFile = layout.buildDirectory.file("debug.keystore").get().asFile.apply {
-    parentFile.mkdirs()
+// CI, is signed with the same key and installs over the last. Decoded next
+// to the .b64 (gitignored via *.keystore), not into build/: a `clean` in the
+// same invocation would delete a build/ copy after configuration wrote it,
+// leaving signing validation with a missing keystore.
+val debugKeystoreFile = layout.projectDirectory.file("debug.keystore").asFile.apply {
     writeBytes(
         java.util.Base64.getMimeDecoder()
             .decode(file("debug.keystore.b64").readText())

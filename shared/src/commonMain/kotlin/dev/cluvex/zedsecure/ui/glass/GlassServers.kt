@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.cluvex.zedsecure.platform.fmt
 import dev.cluvex.zedsecure.shared.resources.Res
+import dev.cluvex.zedsecure.shared.resources.account_check
 import dev.cluvex.zedsecure.shared.resources.bento_sub_meta
 import dev.cluvex.zedsecure.shared.resources.config_active
 import dev.cluvex.zedsecure.shared.resources.subs_days_left
