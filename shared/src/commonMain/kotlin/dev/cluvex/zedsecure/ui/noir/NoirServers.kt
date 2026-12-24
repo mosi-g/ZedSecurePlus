@@ -112,6 +112,7 @@ import dev.cluvex.zedsecure.ui.platform.LocalPlatform
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 import dev.cluvex.zedsecure.ui.platform.onSecondaryClick
 import dev.cluvex.zedsecure.ui.platform.rememberAppSheetState
+import dev.cluvex.zedsecure.ui.servers.accountSubtitle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -142,6 +143,7 @@ private class NoirServersAddEntry(
     val label: StringResource,
     val onClick: () -> Unit,
     val free: Boolean = false,
+    val subtitle: String? = null,
 )
 
 @Composable
@@ -600,7 +602,7 @@ fun NoirServersProviderCard(
     updatedAgo: String?,
     updating: Boolean,
     onUpdate: () -> Unit,
-    onManage: () -> Unit,
+    onAccountAction: () -> Unit,
     onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -720,9 +722,11 @@ fun NoirServersProviderCard(
                 )
             }
             NoirChip(
-                label = stringResource(Res.string.noir_servers_manage),
+                label = stringResource(
+                    if (sub.isWindscribe || sub.isProton) Res.string.account_check else Res.string.noir_servers_manage,
+                ),
                 selected = false,
-                onClick = onManage,
+                onClick = onAccountAction,
                 leading = GlassIcons.Sliders,
             )
         }
@@ -866,6 +870,8 @@ fun NoirServersNoMatch(onClear: () -> Unit, modifier: Modifier = Modifier) {
 
 @Composable
 fun NoirServersAddSheet(
+    accounts: List<Subscription>,
+    onAccount: (Subscription) -> Unit,
     onDismiss: () -> Unit,
     onPasteLink: () -> Unit,
     onImportFile: () -> Unit,
@@ -897,7 +903,48 @@ fun NoirServersAddSheet(
         title = stringResource(Res.string.servers_add),
         sheetState = rememberAppSheetState(),
     ) {
-        ServersFreeHint(free)
+        ServersAddGroup(
+            Res.string.add_group_accounts,
+            free,
+            buildList {
+                val windscribe = accounts.filter { it.isWindscribe }
+                if (windscribe.isEmpty()) {
+                    add(
+                        NoirServersAddEntry(
+                            GlassIcons.Globe, Res.string.account_windscribe, onWindscribe,
+                            subtitle = accountSubtitle(null),
+                        ),
+                    )
+                } else {
+                    windscribe.forEach { account ->
+                        add(
+                            NoirServersAddEntry(
+                                GlassIcons.Globe, Res.string.account_windscribe, { onAccount(account) },
+                                subtitle = accountSubtitle(account),
+                            ),
+                        )
+                    }
+                }
+                val proton = accounts.filter { it.isProton }
+                if (proton.isEmpty()) {
+                    add(
+                        NoirServersAddEntry(
+                            GlassIcons.Shield, Res.string.proton_add_title, onProton,
+                            subtitle = accountSubtitle(null),
+                        ),
+                    )
+                } else {
+                    proton.forEach { account ->
+                        add(
+                            NoirServersAddEntry(
+                                GlassIcons.Shield, Res.string.proton_add_title, { onAccount(account) },
+                                subtitle = accountSubtitle(account),
+                            ),
+                        )
+                    }
+                }
+            },
+        )
         ServersAddGroup(
             Res.string.add_group_import,
             free,
@@ -917,8 +964,6 @@ fun NoirServersAddSheet(
                 add(NoirServersAddEntry(GlassIcons.Cloud, Res.string.warp_add_title, onWarp, free = true))
                 add(NoirServersAddEntry(GlassIcons.Bolt, Res.string.psiphon_add_title, onPsiphon, free = true))
                 add(NoirServersAddEntry(GlassIcons.Sparkles, Res.string.lantern_add_title, onLantern, free = true))
-                add(NoirServersAddEntry(GlassIcons.Globe, Res.string.windscribe_add_title, onWindscribe, free = true))
-                add(NoirServersAddEntry(GlassIcons.Shield, Res.string.proton_add_title, onProton, free = true))
                 add(NoirServersAddEntry(GlassIcons.Layers, Res.string.tor_add_title, onTor, free = true))
                 add(NoirServersAddEntry(GlassIcons.Code, Res.string.ssh_add_title, onSsh))
                 if (platform.supportsSniSpoof) add(NoirServersAddEntry(GlassIcons.Wand, Res.string.snispoof_add_title, onSniSpoof))
@@ -1431,26 +1476,6 @@ private fun ServersRadar(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ServersFreeHint(free: String) {
-    val c = Noir.colors
-    val shape = NoirShapes.small()
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .clip(shape)
-            .background(c.accent.copy(alpha = 0.08f))
-            .border(1.dp, c.accent.copy(alpha = 0.22f), shape)
-            .padding(14.dp),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        ServersTag(free, color = c.onAccent, container = c.accent, modifier = Modifier.padding(top = 2.dp))
-        Text(stringResource(Res.string.add_free_hint), style = NoirType.body(14.sp), color = c.text, modifier = Modifier.weight(1f))
-    }
-}
-
-@Composable
 private fun ServersAddGroup(title: StringResource, free: String, entries: List<NoirServersAddEntry>) {
     NoirEyebrow(stringResource(title), Modifier.padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 8.dp))
     NoirCard(
@@ -1493,14 +1518,24 @@ private fun ServersAddRow(entry: NoirServersAddEntry, free: String) {
         ) {
             Icon(entry.icon, contentDescription = null, tint = if (entry.free) c.accent else c.text, modifier = Modifier.size(18.dp))
         }
-        Text(
-            stringResource(entry.label),
-            style = NoirType.body(16.sp, FontWeight.Medium),
-            color = c.text,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                stringResource(entry.label),
+                style = NoirType.body(16.sp, FontWeight.Medium),
+                color = c.text,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (entry.subtitle != null) {
+                Text(
+                    entry.subtitle,
+                    style = NoirType.body(13.sp),
+                    color = c.text2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         if (entry.free) {
             ServersTag(free, color = c.onAccent, container = c.accent)
         }

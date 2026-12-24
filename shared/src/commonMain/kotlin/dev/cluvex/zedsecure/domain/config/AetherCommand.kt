@@ -149,7 +149,7 @@ object AetherLink {
             ConfigParser.percentDecode(pair.substringBefore('=').replace('+', ' ')) to
                 ConfigParser.percentDecode(pair.substringAfter('=', "").replace('+', ' '))
         }
-        val protocol = query["protocol"]?.takeIf { it in Aether.PROTOCOLS } ?: Aether.PROTOCOL_WG
+        val protocol = query["protocol"]?.takeIf { it in Aether.PROTOCOLS } ?: Aether.PROTOCOL_MASQUE
         val two = protocol in Aether.TWO_HOP
         val name = ConfigParser.percentDecode(fragment).trim().ifEmpty { "Aether" }
         val outer = AetherEndpoint.parse(query["outer"])

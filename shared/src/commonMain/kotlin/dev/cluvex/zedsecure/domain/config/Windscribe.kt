@@ -7,6 +7,7 @@ import dev.cluvex.zedsecure.platform.secureRandomBytes
 import dev.cluvex.zedsecure.platform.sha256
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -25,9 +26,17 @@ import kotlinx.serialization.json.contentOrNull
  *                          secure_token, secure_token_sig, captcha_solution
  *                          -> { session_auth_hash, is_premium, alc, ... }
  *   GET  Inventory/locations, Inventory/servers   (Bearer session hash)
- *   GET  PortMap?version=6                        (WireGuard ports)
+ *   GET  PortMap?version=6                        (protocol ports)
+ *   GET  ServerCredentials                        -> { username, password }
  *   POST WgConfigs/init    wg_pubkey, device_id
  *                          -> { config: { PresharedKey, HashedCIDR, ... } }
+ *
+ * The Session reply does NOT carry the OpenVPN/IKEv2 service
+ * credentials; the official clients fetch them separately from
+ * ServerCredentials after login and use that one pair for OpenVPN
+ * (UDP/TCP, Stealth, WStunnel) and IKEv2 alike. Gating those
+ * protocols on credentials inside the Session reply therefore
+ * installed WireGuard only — [provisionAll] now fetches them.
  *
  * Every call also carries platform/app_version/time and
  * client_auth_hash = md5(sharedKey + time), as wsnet's addAuthQueryItems
@@ -74,7 +83,7 @@ sealed interface WindscribeLogin {
     data class Done(val session: WindscribeSession) : WindscribeLogin
 }
 
-class WindscribeSession(
+data class WindscribeSession(
     val authHash: String,
     val username: String,
     val premium: Boolean,
@@ -96,6 +105,70 @@ class WindscribeSession(
     override fun toString(): String = "WindscribeSession($username, premium=$premium)"
 }
 
+/**
+ * Persisted form of a [WindscribeSession] so a refresh reuses the
+ * saved session instead of asking for the password again. Stored
+ * sealed (see ConfigRepository) in app-private storage; the login
+ * password is never part of it. Only an AUTH failure from the API
+ * (expired/revoked hash) drops it and asks for a fresh login.
+ */
+@Serializable
+private data class StoredWindscribeSession(
+    val authHash: String = "",
+    val username: String = "",
+    val premium: Boolean = false,
+    val allowedLocationIds: List<String> = emptyList(),
+    val email: String? = null,
+    val trafficUsedBytes: Long? = null,
+    val trafficMaxBytes: Long? = null,
+    val plan: String? = null,
+    val expiry: String? = null,
+    val ovpnUsername: String? = null,
+    val ovpnPassword: String? = null,
+    val ikev2Username: String? = null,
+    val ikev2Password: String? = null,
+)
+
+fun WindscribeSession.toStoredJson(): String = Json.encodeToString(
+    StoredWindscribeSession(
+        authHash = authHash,
+        username = username,
+        premium = premium,
+        allowedLocationIds = allowedLocationIds.toList(),
+        email = email,
+        trafficUsedBytes = trafficUsedBytes,
+        trafficMaxBytes = trafficMaxBytes,
+        plan = plan,
+        expiry = expiry,
+        ovpnUsername = ovpnUsername,
+        ovpnPassword = ovpnPassword,
+        ikev2Username = ikev2Username,
+        ikev2Password = ikev2Password,
+    ),
+)
+
+fun windscribeSessionFromStoredJson(raw: String): WindscribeSession? {
+    val stored = runCatching {
+        Json { ignoreUnknownKeys = true }.decodeFromString<StoredWindscribeSession>(raw)
+    }.getOrNull() ?: return null
+    if (stored.authHash.isBlank()) return null
+    return WindscribeSession(
+        authHash = stored.authHash,
+        username = stored.username,
+        premium = stored.premium,
+        allowedLocationIds = stored.allowedLocationIds.toSet(),
+        email = stored.email,
+        trafficUsedBytes = stored.trafficUsedBytes,
+        trafficMaxBytes = stored.trafficMaxBytes,
+        plan = stored.plan,
+        expiry = stored.expiry,
+        ovpnUsername = stored.ovpnUsername,
+        ovpnPassword = stored.ovpnPassword,
+        ikev2Username = stored.ikev2Username,
+        ikev2Password = stored.ikev2Password,
+    )
+}
+
 class WindscribeProvisioned(
     val serverConfig: ServerConfig,
     val countryCode: String,
@@ -114,9 +187,8 @@ data class WindscribePortProtocol(
 /**
  * Everything the server picker needs after login: every server this
  * account may use (nearest/least-loaded first), the WireGuard port from
- * PortMap, and the other protocols PortMap advertised. Only WireGuard
- * is selectable — it is the only Windscribe protocol this engine can
- * run — the rest is shown so the limit is honest, not hidden.
+ * PortMap, and the other protocols PortMap advertised. Installing
+ * generates every supported protocol per server (see [provisionAll]).
  */
 /** One installable config from [WindscribeApi.provisionAll]. */
 class WindscribeEntry(
@@ -141,7 +213,9 @@ class WindscribeCatalog(
  * What a saved Windscribe profile remembers about its account/server,
  * stored in [VpnProfile.note] as
  * `windscribe|<user>|<premium|free>|<city>|<hostname>|<direct|aether>`.
- * No password or session hash is ever stored. The trailing mode is the
+ * No password or session hash goes in the note (the session itself is
+ * kept sealed in app-private storage, keyed by subscription, so a
+ * refresh does not ask for the password again). The trailing mode is the
  * whole over-Aether feature: the profile stays a single WireGuard link
  * in the list, and ConfigRepository.aetherShape() wraps it in Aether
  * internally at start time when the mode is `aether` — no visible
@@ -284,6 +358,50 @@ class WindscribeApi {
         return parseSession(account, authHash, fallbackUsername = "", isNewUser = isNewUser)
     }
 
+    /**
+     * Revalidate a persisted session (GET Session, the same call the
+     * official clients make on launch) and return it with fresh
+     * account details. Throws [WindscribeError.AUTH] when the saved
+     * hash has expired or been revoked — only then must the user log
+     * in again; a NETWORK failure keeps the saved session usable.
+     */
+    suspend fun refreshSession(stored: WindscribeSession): WindscribeSession {
+        val data = call("GET", "Session", emptyList(), stored.authHash)
+        val fresh = parseSession(data, stored.authHash, fallbackUsername = stored.username)
+        return fresh.copy(
+            // Fields the refresh reply omitted keep their saved values
+            // rather than silently downgrading the account.
+            allowedLocationIds = fresh.allowedLocationIds.ifEmpty { stored.allowedLocationIds },
+            email = fresh.email ?: stored.email,
+            trafficUsedBytes = fresh.trafficUsedBytes ?: stored.trafficUsedBytes,
+            trafficMaxBytes = fresh.trafficMaxBytes ?: stored.trafficMaxBytes,
+            plan = fresh.plan ?: stored.plan,
+            expiry = fresh.expiry ?: stored.expiry,
+            ovpnUsername = fresh.ovpnUsername ?: stored.ovpnUsername,
+            ovpnPassword = fresh.ovpnPassword ?: stored.ovpnPassword,
+            ikev2Username = fresh.ikev2Username ?: stored.ikev2Username,
+            ikev2Password = fresh.ikev2Password ?: stored.ikev2Password,
+        )
+    }
+
+    /**
+     * The OpenVPN/IKEv2 service credentials, fetched exactly as the
+     * official clients do after login: GET ServerCredentials with the
+     * session hash. This pair is not in the Session reply, which is
+     * why gating on Session fields installed WireGuard only.
+     */
+    suspend fun fetchServerCredentials(session: WindscribeSession): Pair<String, String> {
+        val data = call("GET", "ServerCredentials", emptyList(), session.authHash)
+        val username = listOf("username", "ovpn_username", "user")
+            .firstNotNullOfOrNull { data.str(it).takeIf { v -> v.isNotBlank() } }
+        val password = listOf("password", "ovpn_password", "pass")
+            .firstNotNullOfOrNull { data.str(it).takeIf { v -> v.isNotBlank() } }
+        if (username == null || password == null) {
+            throw WindscribeException(WindscribeError.CONFIG)
+        }
+        return username to password
+    }
+
     private fun parseSession(
         data: JsonObject,
         authHash: String,
@@ -398,12 +516,15 @@ class WindscribeApi {
     /**
      * Every config this account may use, for the subscription install:
      * one WireGuard key is registered once and reused for every server
-     * (peer key differs per datacenter), plus OpenVPN UDP/TCP and IKEv2
-     * per server when the Session reply carried their service
-     * credentials and the inventory carried the OpenVPN CA. Protocols
-     * whose credentials the API did not return are not fabricated.
-     * Only catalog servers are used, and the catalog is already
-     * account-filtered (free account -> free locations only).
+     * (peer key differs per datacenter), plus OpenVPN UDP, OpenVPN TCP,
+     * IKEv2, Stealth and WStunnel per server. Their service credentials
+     * come from ServerCredentials (fetched here, as the official
+     * clients do — the Session reply does not carry them), so all six
+     * protocols install for every catalog server; the OpenVPN-family
+     * entries additionally need the datacenter CA from the inventory.
+     * A credential failure is thrown, never silently downgraded to
+     * WireGuard-only. Only catalog servers are used, and the catalog
+     * is already account-filtered (free account -> free locations only).
      */
     suspend fun provisionAll(
         session: WindscribeSession,
@@ -428,6 +549,19 @@ class WindscribeApi {
         val allowedIps = config.str("AllowedIPs")
             .split(',').map { it.trim() }.filter { it.isNotEmpty() }
             .ifEmpty { listOf("0.0.0.0/0") }
+        // Service credentials for OpenVPN/IKEv2/Stealth/WStunnel. The
+        // Session reply almost never carries them, so fetch them from
+        // ServerCredentials like the official clients; only skip the
+        // call when a previous fetch already filled every field.
+        val sessionCredsComplete = listOf(
+            session.ovpnUsername, session.ovpnPassword,
+            session.ikev2Username, session.ikev2Password,
+        ).all { !it.isNullOrBlank() }
+        val fetchedCreds = if (sessionCredsComplete) null else fetchServerCredentials(session)
+        val ovpnUser = session.ovpnUsername?.takeIf { it.isNotBlank() } ?: fetchedCreds!!.first
+        val ovpnPass = session.ovpnPassword?.takeIf { it.isNotBlank() } ?: fetchedCreds!!.second
+        val ikeUser = session.ikev2Username?.takeIf { it.isNotBlank() } ?: fetchedCreds!!.first
+        val ikePass = session.ikev2Password?.takeIf { it.isNotBlank() } ?: fetchedCreds!!.second
         val ovpnPorts = catalog.protocols
         fun portFor(vararg names: String, fallback: Int): Int =
             ovpnPorts.firstOrNull { p -> names.any { p.name.equals(it, true) } }
@@ -458,9 +592,10 @@ class WindscribeApi {
                     allowedIps = allowedIps,
                 ),
             )
-            val ovpnUser = session.ovpnUsername
-            val ovpnPass = session.ovpnPassword
-            if (!ovpnUser.isNullOrBlank() && !ovpnPass.isNullOrBlank() && server.ovpnCa.isNotBlank()) {
+            if (server.ovpnCa.isNotBlank()) {
+                // ip2 is the node's OpenVPN address (udpIp/tcpIp in the
+                // official client); the hostname may resolve elsewhere.
+                val ovpnHost = server.ip2.ifBlank { server.hostname }
                 for ((label, network, port) in listOf(
                     Triple(WindscribeMeta.PROTOCOL_OPENVPN_UDP, "udp", portFor("udp", "openvpn udp", fallback = 443)),
                     Triple(WindscribeMeta.PROTOCOL_OPENVPN_TCP, "tcp", portFor("tcp", "openvpn tcp", fallback = 443)),
@@ -473,7 +608,7 @@ class WindscribeApi {
                             appendLine("client")
                             appendLine("dev tun")
                             appendLine("proto $network")
-                            appendLine("remote ${server.hostname} $port")
+                            appendLine("remote $ovpnHost $port")
                             appendLine("resolv-retry infinite")
                             appendLine("nobind")
                             appendLine("persist-key")
@@ -497,7 +632,7 @@ class WindscribeApi {
             // (ProxyTunnelManager): WStunnel dials wss://<ip>:443/tcp/
             // 127.0.0.1/1194, Stealth dials https://<ip3>:443, and the
             // OpenVPN inside connects to the local proxy port.
-            if (!ovpnUser.isNullOrBlank() && !ovpnPass.isNullOrBlank() && server.ovpnCa.isNotBlank()) {
+            if (server.ovpnCa.isNotBlank()) {
                 val localOvpn = buildString {
                     appendLine("client")
                     appendLine("dev tun")
@@ -540,21 +675,19 @@ class WindscribeApi {
                     )
                 }
             }
-            val ikeUser = session.ikev2Username
-            val ikePass = session.ikev2Password
-            if (!ikeUser.isNullOrBlank() && !ikePass.isNullOrBlank()) {
-                out += WindscribeEntry(
-                    server = server,
-                    protocol = WindscribeMeta.PROTOCOL_IKEV2,
-                    name = "Windscribe $place · IKEv2",
-                    ikev2 = Ikev2Profile(
-                        server = server.hostname,
-                        remoteId = server.hostname,
-                        username = ikeUser,
-                        password = Ikev2Profile.sealPassword(ikePass),
-                    ),
-                )
-            }
+            // IKEv2 needs no CA from the inventory: dial the node's
+            // ikev2Ip, identify it by hostname, same service pair.
+            out += WindscribeEntry(
+                server = server,
+                protocol = WindscribeMeta.PROTOCOL_IKEV2,
+                name = "Windscribe $place · IKEv2",
+                ikev2 = Ikev2Profile(
+                    server = server.ip.ifBlank { server.hostname },
+                    remoteId = server.hostname,
+                    username = ikeUser,
+                    password = Ikev2Profile.sealPassword(ikePass),
+                ),
+            )
         }
         return out
     }
@@ -746,7 +879,14 @@ class WindscribeApi {
                     ip3 = ip3,
                     wgPublicKey = pubkey,
                     load = node.str("net_load").toIntOrNull(),
-                    ovpnCa = dc.str("ovpn_x509"),
+                    // Datacenter CA for the OpenVPN family; accept the
+                    // spellings the clients have used, at either level,
+                    // so a renamed field cannot silently drop OpenVPN,
+                    // Stealth and WStunnel for the whole catalog.
+                    ovpnCa = listOf(
+                        dc.str("ovpn_x509"), dc.str("ovpn_ca"), dc.str("ca"),
+                        location.str("ovpn_x509"), location.str("ovpn_ca"),
+                    ).firstOrNull { it.isNotBlank() }.orEmpty(),
                 )
             }
             return out

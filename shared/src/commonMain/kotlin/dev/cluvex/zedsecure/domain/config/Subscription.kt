@@ -36,6 +36,9 @@ data class Subscription(
     val windscribeUsername: String = "",
     val windscribePremium: Boolean = false,
     val windscribeOverAether: Boolean = false,
+    // Chosen Aether carrier profile id for Windscribe/Proton over-Aether;
+    // blank = first Aether profile / auto-created MASQUE-HTTP3 default.
+    val aetherProfileId: String = "",
 ) {
     val used: Long? get() = if (upload == null && download == null) null else (upload ?: 0L) + (download ?: 0L)
     val isWindscribe: Boolean get() = kind == KIND_WINDSCRIBE

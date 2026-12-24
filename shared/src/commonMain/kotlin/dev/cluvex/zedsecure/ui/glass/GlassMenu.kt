@@ -176,10 +176,12 @@ fun GlassSheetRow(
     icon: ImageVector,
     onClick: () -> Unit,
     badge: String? = null,
+    subtitle: String? = null,
 ) {
     val c = Glass.colors
     GlassRow(
         title = title,
+        subtitle = subtitle,
         leading = { GlassBadge(color = color, icon = icon) },
         trailing = if (badge != null) {
             {

@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -87,13 +88,14 @@ private fun modeOf(initialMode: String?, initialMeta: WindscribeMeta?): Windscri
 }
 
 /**
- * Windscribe account sheet, Mlm-style: sign in (ASCII captcha and 2FA
- * handled in-sheet), see the account details the Session reply carried,
- * browse/search every server the account may use, TCP-test them, pick
- * one, and save it as a single WireGuard profile through
- * [ConfigRepository.addWindscribe]. Over-Aether is only a flag in the
- * saved profile's meta — no chain profiles are shown. The password
- * lives only in this sheet's state until the session is established.
+ * Windscribe account sheet, Mlm-style: sign in once (ASCII captcha
+ * and 2FA handled in-sheet; later refreshes reuse the persisted
+ * session and only an expired one asks again), see the account
+ * details, browse/search every server the account may use, TCP-test
+ * them, and save every protocol per server as one subscription.
+ * Over-Aether is only a flag in the saved profiles' meta — no chain
+ * profiles are shown. The password lives only in this sheet's state
+ * until the session is established and is never stored.
  *
  * Edit wiring: pass [initialMeta] (WindscribeMeta.parse(profile.note)),
  * [replaceId] = the existing profile id, and optionally
@@ -110,6 +112,7 @@ fun WindscribeSheet(
     initialMeta: WindscribeMeta? = null,
     replaceId: String? = null,
     existingSubId: String? = null,
+    initialAetherProfileId: String = "",
     onDismiss: () -> Unit,
     onAdded: () -> Unit,
 ) {
@@ -126,6 +129,7 @@ fun WindscribeSheet(
                 initialMeta = initialMeta,
                 replaceId = replaceId,
                 existingSubId = existingSubId,
+                initialAetherProfileId = initialAetherProfileId,
                 onAdded = onAdded,
                 showTitle = false,
                 modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp),
@@ -145,6 +149,7 @@ fun WindscribeSheet(
             initialMeta = initialMeta,
             replaceId = replaceId,
             existingSubId = existingSubId,
+            initialAetherProfileId = initialAetherProfileId,
             onAdded = onAdded,
             showTitle = true,
             modifier = Modifier
@@ -165,6 +170,7 @@ private fun WindscribePanel(
     initialMeta: WindscribeMeta?,
     replaceId: String?,
     existingSubId: String?,
+    initialAetherProfileId: String,
     onAdded: () -> Unit,
     showTitle: Boolean,
     modifier: Modifier = Modifier,
@@ -175,6 +181,10 @@ private fun WindscribePanel(
     var password by remember { mutableStateOf("") }
     var twoFa by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(modeOf(initialMode, initialMeta)) }
+    val aetherProfiles = remember { repository.aetherProfiles() }
+    var aetherProfileId by remember {
+        mutableStateOf(initialAetherProfileId.ifBlank { aetherProfiles.firstOrNull()?.id.orEmpty() })
+    }
     var busy by remember { mutableStateOf(WindscribeBusy.NONE) }
     var error by remember { mutableStateOf<String?>(null) }
     var captchaToken by remember { mutableStateOf<String?>(null) }
@@ -232,9 +242,39 @@ private fun WindscribePanel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // Dead session (expired/revoked): drop the saved one and
+            // fall back to the login form instead of a retry loop.
+            if ((e as? WindscribeException)?.error == WindscribeError.AUTH) {
+                repository.clearWindscribeSession(existingSubId)
+                session = null
+                catalog = null
+            }
             fail(e)
         } finally {
             busy = WindscribeBusy.NONE
+        }
+    }
+
+    // Refresh without login: reuse the persisted session, revalidate
+    // it, and only show the login form when it has actually expired.
+    // A network failure keeps the saved session for the next attempt.
+    LaunchedEffect(Unit) {
+        val stored = repository.storedWindscribeSession(existingSubId) ?: return@LaunchedEffect
+        if (username.isBlank()) username = stored.username
+        busy = WindscribeBusy.LOGIN
+        try {
+            val refreshed = api.refreshSession(stored)
+            session = refreshed
+            loadCatalog(refreshed)
+        } catch (e: CancellationException) {
+            busy = WindscribeBusy.NONE
+            throw e
+        } catch (e: Exception) {
+            busy = WindscribeBusy.NONE
+            if ((e as? WindscribeException)?.error == WindscribeError.AUTH) {
+                repository.clearWindscribeSession(existingSubId)
+            }
+            fail(e)
         }
     }
 
@@ -324,6 +364,9 @@ private fun WindscribePanel(
 
     fun resetAccount() {
         testJob?.cancel()
+        // "Other account": the saved session must not silently
+        // restore the account the user is switching away from.
+        repository.clearWindscribeSession(existingSubId)
         session = null
         catalog = null
         selectedKey = null
@@ -379,6 +422,9 @@ private fun WindscribePanel(
                     trafficUsedBytes = active.trafficUsedBytes,
                     trafficMaxBytes = active.trafficMaxBytes,
                     existingSubId = existingSubId,
+                    // Persisted sealed so the next refresh needs no login.
+                    session = active,
+                    aetherProfileId = aetherProfileId,
                 )
                 val byProtocol = entries.groupingBy { it.protocol }.eachCount()
                     .entries.joinToString(", ") { "${it.key} ×${it.value}" }
@@ -389,6 +435,11 @@ private fun WindscribePanel(
                 throw e
             } catch (e: Exception) {
                 busy = WindscribeBusy.NONE
+                if ((e as? WindscribeException)?.error == WindscribeError.AUTH) {
+                    repository.clearWindscribeSession(existingSubId)
+                    session = null
+                    catalog = null
+                }
                 fail(e)
             }
         }
@@ -468,7 +519,7 @@ private fun WindscribePanel(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
-            ModePicker(mode = mode, onSelect = { mode = it })
+            ModePicker(mode, { mode = it }, aetherProfiles, aetherProfileId) { aetherProfileId = it }
 
             val art = captchaArt
             if (art != null) {
@@ -493,7 +544,7 @@ private fun WindscribePanel(
             }
         } else {
             AccountPanel(activeSession)
-            ModePicker(mode = mode, onSelect = { mode = it })
+            ModePicker(mode, { mode = it }, aetherProfiles, aetherProfileId) { aetherProfileId = it }
             if (activeCatalog == null) {
                 // Signed in but the server list failed to load: retry the
                 // fetch with the live session instead of a fresh login.
@@ -577,18 +628,9 @@ private fun WindscribePanel(
                         onSelect = { selectedKey = it.key() },
                     )
                 }
-                val others = if (activeSession.ovpnUsername == null) activeCatalog.protocols.filter { !it.isWireGuard } else emptyList()
-                if (others.isNotEmpty()) {
-                    val described = others.joinToString(", ") { protocol ->
-                        if (protocol.ports.isEmpty()) protocol.name
-                        else "${protocol.name} (${protocol.ports.take(6).joinToString(", ")})"
-                    }
-                    Text(
-                        stringResource(Res.string.windscribe_other_protocols, described),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                // Saving installs every protocol per server
+                // (WireGuard, OpenVPN UDP/TCP, IKEv2, Stealth,
+                // WStunnel); the summary after saving lists the counts.
                 TextButton(onClick = { resetAccount() }, enabled = !working) {
                     Text(stringResource(Res.string.windscribe_other_account))
                 }
@@ -641,7 +683,13 @@ private fun WindscribePanel(
 }
 
 @Composable
-private fun ModePicker(mode: WindscribeMode, onSelect: (WindscribeMode) -> Unit) {
+private fun ModePicker(
+    mode: WindscribeMode,
+    onSelect: (WindscribeMode) -> Unit,
+    aetherProfiles: List<dev.cluvex.zedsecure.domain.config.VpnProfile>,
+    selectedAetherId: String,
+    onSelectAether: (String) -> Unit,
+) {
     PickerField(
         label = stringResource(Res.string.windscribe_mode),
         options = listOf(
@@ -652,6 +700,7 @@ private fun ModePicker(mode: WindscribeMode, onSelect: (WindscribeMode) -> Unit)
         onSelect = onSelect,
     )
     if (mode == WindscribeMode.OVER_AETHER) {
+        AetherProfilePicker(aetherProfiles, selectedAetherId, onSelectAether)
         Text(
             stringResource(Res.string.windscribe_mode_aether_hint),
             style = MaterialTheme.typography.bodyMedium,

@@ -380,6 +380,9 @@ fun ServersScreen(
     var showTor by remember { mutableStateOf(false) }
     var showWindscribe by remember { mutableStateOf(false) }
     var showProton by remember { mutableStateOf(false) }
+    // Installed account whose sheet is open; null means add/login.
+    var windscribeTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
+    var protonTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var showDnsTunnel by remember { mutableStateOf(false) }
     var showMasterDns by remember { mutableStateOf(false) }
     var showOpenConnect by remember { mutableStateOf(false) }
@@ -390,6 +393,17 @@ fun ServersScreen(
     var showProxyChain by remember { mutableStateOf(false) }
     var showCrossChain by remember { mutableStateOf(false) }
     var showWarp by remember { mutableStateOf(false) }
+
+    // Open an installed Windscribe/Proton account directly in its own sheet.
+    fun openAccount(account: dev.cluvex.zedsecure.domain.config.Subscription) {
+        if (account.isWindscribe) {
+            windscribeTarget = account
+            showWindscribe = true
+        } else if (account.isProton) {
+            protonTarget = account
+            showProton = true
+        }
+    }
 
     val servers = profiles.filterNot { it.isLocked }
 
@@ -1454,7 +1468,13 @@ fun ServersScreen(
                                     updatedAgo = dev.cluvex.zedsecure.ui.bento.bentoUpdatedAgo(openSubscription.lastUpdated),
                                     updating = updatingSubId == openSubscription.id,
                                     onUpdate = { updateSubscription(openSubscription) },
-                                    onManage = { showSubs = true },
+                                    onAccountAction = {
+                                        if (openSubscription.isWindscribe || openSubscription.isProton) {
+                                            openAccount(openSubscription)
+                                        } else {
+                                            showSubs = true
+                                        }
+                                    },
                                     onOpenUrl = { platform.openUri(it) },
                                     modifier = Modifier.padding(bottom = 8.dp),
                                 )
@@ -1469,7 +1489,13 @@ fun ServersScreen(
                                     updating = updatingSubId == openSubscription.id,
                                     animate = !reduceMotion,
                                     onUpdate = { updateSubscription(openSubscription) },
-                                    onManage = { showSubs = true },
+                                    onAccountAction = {
+                                        if (openSubscription.isWindscribe || openSubscription.isProton) {
+                                            openAccount(openSubscription)
+                                        } else {
+                                            showSubs = true
+                                        }
+                                    },
                                     onOpenUrl = { platform.openUri(it) },
                                     modifier = Modifier.padding(bottom = 12.dp),
                                 )
@@ -1483,7 +1509,13 @@ fun ServersScreen(
                                     updatedAgo = dev.cluvex.zedsecure.ui.bento.bentoUpdatedAgo(openSubscription.lastUpdated),
                                     updating = updatingSubId == openSubscription.id,
                                     onUpdate = { updateSubscription(openSubscription) },
-                                    onManage = { showSubs = true },
+                                    onAccountAction = {
+                                        if (openSubscription.isWindscribe || openSubscription.isProton) {
+                                            openAccount(openSubscription)
+                                        } else {
+                                            showSubs = true
+                                        }
+                                    },
                                     onOpenUrl = { platform.openUri(it) },
                                     modifier = Modifier.padding(bottom = 8.dp),
                                 )
@@ -1692,6 +1724,11 @@ fun ServersScreen(
 
     if (showAddSheet) {
         AddServerSheet(
+            accounts = subscriptions.filter { it.isWindscribe || it.isProton },
+            onAccount = { account ->
+                showAddSheet = false
+                openAccount(account)
+            },
             onDismiss = { showAddSheet = false },
             onPasteLink = {
                 showAddSheet = false
@@ -1728,10 +1765,12 @@ fun ServersScreen(
             },
             onWindscribe = {
                 showAddSheet = false
+                windscribeTarget = null
                 showWindscribe = true
             },
             onProton = {
                 showAddSheet = false
+                protonTarget = null
                 showProton = true
             },
             onDnsTunnel = {
@@ -1918,9 +1957,16 @@ fun ServersScreen(
     if (showProton) {
         ProtonSheet(
             repository = repository,
-            onDismiss = { showProton = false },
+            existingSubId = protonTarget?.id,
+            initialOverAether = protonTarget?.windscribeOverAether ?: false,
+            initialAetherProfileId = protonTarget?.aetherProfileId.orEmpty(),
+            onDismiss = {
+                showProton = false
+                protonTarget = null
+            },
             onAdded = {
                 showProton = false
+                protonTarget = null
                 toastRes(Res.string.proton_added)
                 onServerActivated()
             },
@@ -1930,9 +1976,17 @@ fun ServersScreen(
     if (showWindscribe) {
         WindscribeSheet(
             repository = repository,
-            onDismiss = { showWindscribe = false },
+            initialUsername = windscribeTarget?.windscribeUsername.orEmpty(),
+            initialMode = windscribeTarget?.let { if (it.windscribeOverAether) "aether" else "direct" },
+            existingSubId = windscribeTarget?.id,
+            initialAetherProfileId = windscribeTarget?.aetherProfileId.orEmpty(),
+            onDismiss = {
+                showWindscribe = false
+                windscribeTarget = null
+            },
             onAdded = {
                 showWindscribe = false
+                windscribeTarget = null
                 toastRes(Res.string.windscribe_added)
                 onServerActivated()
             },
@@ -1941,6 +1995,7 @@ fun ServersScreen(
 
     if (showPsiphon) {
         PsiphonSheet(
+            aetherProfiles = profiles.filter { it.isAether },
             onDismiss = { showPsiphon = false },
             onSave = { name, settings ->
                 showPsiphon = false
@@ -1952,10 +2007,11 @@ fun ServersScreen(
 
     if (showTor) {
         TorSheet(
+            aetherProfiles = profiles.filter { it.isAether },
             onDismiss = { showTor = false },
-            onSave = { name, overAether ->
+            onSave = { name, overAether, aetherProfileId ->
                 showTor = false
-                repository.addTor(name, overAether = overAether)
+                repository.addTor(name, overAether = overAether, aetherProfileId = aetherProfileId)
                 toastRes(Res.string.tor_added)
                 onServerActivated()
             },
@@ -2152,6 +2208,7 @@ fun ServersScreen(
                 PsiphonSheet(
                     initial = target.psiphonSettings(),
                     initialName = target.name,
+                    aetherProfiles = profiles.filter { it.isAether },
                     onDismiss = { editTarget = null },
                     onSave = { name, settings ->
                         repository.addPsiphon(settings, name, id = target.id)
@@ -2164,9 +2221,14 @@ fun ServersScreen(
                 TorSheet(
                     initialName = target.name,
                     initialOverAether = target.torSettings()?.overAether ?: false,
+                    aetherProfiles = profiles.filter { it.isAether },
+                    initialAetherProfileId = target.torSettings()?.aetherProfileId.orEmpty(),
                     onDismiss = { editTarget = null },
-                    onSave = { name, overAether ->
-                        repository.addTor(name, overAether = overAether, id = target.id)
+                    onSave = { name, overAether, aetherProfileId ->
+                        repository.addTor(
+                            name, overAether = overAether, id = target.id,
+                            aetherProfileId = aetherProfileId,
+                        )
                         toastRes(Res.string.saved)
                         editTarget = null
                     },
@@ -2770,6 +2832,8 @@ private fun SpeedDialAction(
 
 @Composable
 private fun AddServerSheet(
+    accounts: List<dev.cluvex.zedsecure.domain.config.Subscription>,
+    onAccount: (dev.cluvex.zedsecure.domain.config.Subscription) -> Unit,
     onDismiss: () -> Unit,
     onPasteLink: () -> Unit,
     onImportFile: () -> Unit,
@@ -2796,6 +2860,7 @@ private fun AddServerSheet(
 ) {
     if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
         dev.cluvex.zedsecure.ui.noir.NoirServersAddSheet(
+            accounts, onAccount,
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
             onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
         )
@@ -2803,6 +2868,7 @@ private fun AddServerSheet(
     }
     if (dev.cluvex.zedsecure.ui.glass.Glass.active) {
         GlassAddServerSheet(
+            accounts, onAccount,
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
             onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
         )
@@ -2821,21 +2887,8 @@ private fun AddServerSheet(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
             )
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.tertiaryContainer,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            ) {
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FreeBadge()
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        stringResource(Res.string.add_free_hint),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    )
-                }
-            }
+            OptionGroup(Res.string.add_group_accounts)
+            AccountOptions(accounts, onAccount, onWindscribe, onProton)
 
             OptionGroup(Res.string.add_group_import)
             Option(Res.drawable.ic_content_paste, Res.string.servers_add_clipboard, onPasteLink)
@@ -2852,8 +2905,6 @@ private fun AddServerSheet(
             Option(Res.drawable.ic_public, Res.string.warp_add_title, onWarp, free = true)
             Option(Res.drawable.ic_bolt, Res.string.psiphon_add_title, onPsiphon, free = true)
             Option(Res.drawable.ic_fill_auto_awesome, Res.string.lantern_add_title, onLantern, free = true)
-            Option(Res.drawable.ic_public, Res.string.windscribe_add_title, onWindscribe, free = true)
-            Option(Res.drawable.ic_public, Res.string.proton_add_title, onProton, free = true)
             Option(Res.drawable.ic_lock, Res.string.tor_add_title, onTor, free = true)
             Option(Res.drawable.ic_speed, Res.string.ssh_add_title, onSsh)
             if (LocalPlatform.current.supportsSniSpoof) Option(Res.drawable.ic_bolt, Res.string.snispoof_add_title, onSniSpoof)
@@ -2879,6 +2930,8 @@ private fun AddServerSheet(
 
 @Composable
 private fun GlassAddServerSheet(
+    accounts: List<dev.cluvex.zedsecure.domain.config.Subscription>,
+    onAccount: (dev.cluvex.zedsecure.domain.config.Subscription) -> Unit,
     onDismiss: () -> Unit,
     onPasteLink: () -> Unit,
     onImportFile: () -> Unit,
@@ -2912,7 +2965,36 @@ private fun GlassAddServerSheet(
         sheetState = rememberAppSheetState(),
         onDismiss = onDismiss,
     ) {
-        dev.cluvex.zedsecure.ui.glass.GlassFooter(stringResource(Res.string.add_free_hint), Modifier.padding(bottom = 4.dp))
+        dev.cluvex.zedsecure.ui.glass.GlassSheetGroup(stringResource(Res.string.add_group_accounts)) {
+            val windscribe = accounts.filter { it.isWindscribe }
+            if (windscribe.isEmpty()) {
+                dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
+                    accountProviderTitle(proton = false), ios.blue(false), icons.Globe, onWindscribe,
+                    subtitle = accountSubtitle(null),
+                )
+            } else {
+                windscribe.forEach { account ->
+                    dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
+                        accountProviderTitle(proton = false), ios.blue(false), icons.Globe, { onAccount(account) },
+                        subtitle = accountSubtitle(account),
+                    )
+                }
+            }
+            val proton = accounts.filter { it.isProton }
+            if (proton.isEmpty()) {
+                dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
+                    accountProviderTitle(proton = true), ios.blue(false), icons.Shield, onProton,
+                    subtitle = accountSubtitle(null),
+                )
+            } else {
+                proton.forEach { account ->
+                    dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
+                        accountProviderTitle(proton = true), ios.blue(false), icons.Shield, { onAccount(account) },
+                        subtitle = accountSubtitle(account),
+                    )
+                }
+            }
+        }
         dev.cluvex.zedsecure.ui.glass.GlassSheetGroup(stringResource(Res.string.add_group_import)) {
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.servers_add_clipboard), ios.blue(false), icons.Clipboard, onPasteLink)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.servers_add_file), ios.teal(false), icons.Folder, onImportFile)
@@ -2927,8 +3009,6 @@ private fun GlassAddServerSheet(
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.warp_add_title), ios.orange(false), icons.Cloud, onWarp, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.psiphon_add_title), ios.green(false), icons.Bolt, onPsiphon, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.lantern_add_title), ios.yellow(false), icons.Sparkles, onLantern, badge = free)
-            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.windscribe_add_title), ios.blue(false), icons.Globe, onWindscribe, badge = free)
-            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.proton_add_title), ios.blue(false), icons.Globe, onProton, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.tor_add_title), ios.purple(false), icons.Layers, onTor, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.ssh_add_title), ios.gray(false), icons.Code, onSsh)
             if (platform.supportsSniSpoof) {
@@ -2950,6 +3030,58 @@ private fun GlassAddServerSheet(
         }
         dev.cluvex.zedsecure.ui.glass.GlassSheetGroup(stringResource(Res.string.add_group_subscription)) {
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.subs_add), ios.purple(false), icons.Subscriptions, onSubscription)
+        }
+    }
+}
+
+@Composable
+private fun AccountOptions(
+    accounts: List<dev.cluvex.zedsecure.domain.config.Subscription>,
+    onAccount: (dev.cluvex.zedsecure.domain.config.Subscription) -> Unit,
+    onWindscribe: () -> Unit,
+    onProton: () -> Unit,
+) {
+    val windscribe = accounts.filter { it.isWindscribe }
+    if (windscribe.isEmpty()) {
+        AccountOption(proton = false, account = null, onClick = onWindscribe)
+    } else {
+        windscribe.forEach { account -> AccountOption(proton = false, account = account) { onAccount(account) } }
+    }
+    val proton = accounts.filter { it.isProton }
+    if (proton.isEmpty()) {
+        AccountOption(proton = true, account = null, onClick = onProton)
+    } else {
+        proton.forEach { account -> AccountOption(proton = true, account = account) { onAccount(account) } }
+    }
+}
+
+@Composable
+private fun AccountOption(
+    proton: Boolean,
+    account: dev.cluvex.zedsecure.domain.config.Subscription?,
+    onClick: () -> Unit,
+) {
+    Surface(onClick = onClick, color = Color.Transparent, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painterResource(if (proton) Res.drawable.ic_lock else Res.drawable.ic_public),
+                null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(18.dp))
+            Column(Modifier.weight(1f)) {
+                Text(accountProviderTitle(proton), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text(
+                    accountSubtitle(account),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

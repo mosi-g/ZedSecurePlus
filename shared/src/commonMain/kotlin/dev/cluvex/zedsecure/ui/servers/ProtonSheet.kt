@@ -19,6 +19,7 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +32,8 @@ import dev.cluvex.zedsecure.data.config.ConfigRepository
 import dev.cluvex.zedsecure.domain.config.ProtonApi
 import dev.cluvex.zedsecure.domain.config.ProtonError
 import dev.cluvex.zedsecure.domain.config.ProtonException
+import dev.cluvex.zedsecure.domain.config.ProtonResult
+import dev.cluvex.zedsecure.domain.config.ProtonStoredAuth
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
 import dev.cluvex.zedsecure.domain.config.ProtonVerificationException
@@ -42,21 +45,28 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * Proton VPN, free: sign in once on Proton's official page (the
- * password never reaches the app), then every server the account
- * may use is installed as WireGuard configs inside one subscription,
- * like Windscribe. Changing server never asks for sign-in again;
- * refresh from the subscription signs in again and replaces them.
+ * password never reaches the app) or take a credentialless guest
+ * account, then every server the account may use is installed as
+ * WireGuard configs inside one subscription, like Windscribe. The
+ * guest/account session is persisted sealed, so refresh reuses the
+ * same account and only an expired session signs in (or mints a
+ * fresh guest) again.
  */
 @Composable
 fun ProtonSheet(
     repository: ConfigRepository,
     existingSubId: String? = null,
     initialOverAether: Boolean = false,
+    initialAetherProfileId: String = "",
     onDismiss: () -> Unit,
     onAdded: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     var overAether by remember { mutableStateOf(initialOverAether) }
+    val aetherProfiles = remember { repository.aetherProfiles() }
+    var aetherProfileId by remember {
+        mutableStateOf(initialAetherProfileId.ifBlank { aetherProfiles.firstOrNull()?.id.orEmpty() })
+    }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var signInUrl by remember { mutableStateOf<String?>(null) }
@@ -70,29 +80,47 @@ fun ProtonSheet(
     val errConfig = stringResource(Res.string.proton_err_config)
     val errGuest = stringResource(Res.string.proton_err_guest)
 
-    fun fetch(cookies: String, userAgent: String) {
+    fun install(result: ProtonResult, auth: ProtonStoredAuth?) {
+        repository.installProtonSubscription(
+            entries = result.entries,
+            premium = result.premium,
+            overAether = overAether,
+            existingSubId = existingSubId,
+            // Persisted sealed so the next refresh reuses this account.
+            auth = auth,
+            aetherProfileId = aetherProfileId,
+        )
+        onAdded()
+    }
+
+    fun fetch(cookies: String, userAgent: String, onExpired: (() -> Unit)? = null) {
         if (busy) return
         busy = true
         error = null
         scope.launch {
             try {
                 val result = ProtonApi().fetchServers(cookies, userAgent)
-                repository.installProtonSubscription(
-                    entries = result.entries,
-                    premium = result.premium,
-                    overAether = overAether,
-                    existingSubId = existingSubId,
+                install(
+                    result,
+                    ProtonStoredAuth(guest = false, cookies = cookies, userAgent = userAgent),
                 )
-                onAdded()
             } catch (e: ProtonException) {
-                error = when (e.error) {
-                    ProtonError.NOT_SIGNED_IN -> errNotSignedIn
-                    ProtonError.EXPIRED -> errExpired
-                    ProtonError.NO_SERVERS -> errNoServers
-                    ProtonError.NETWORK -> errNetwork
-                    ProtonError.GUEST_DISABLED -> errGuest
-                    ProtonError.CONFIG -> errConfig +
-                        if (e.detail.isBlank()) "" else " (${e.detail})"
+                if (e.error == ProtonError.EXPIRED || e.error == ProtonError.NOT_SIGNED_IN) {
+                    repository.clearProtonAuth(existingSubId)
+                }
+                if (e.error == ProtonError.EXPIRED && onExpired != null) {
+                    // Saved session died: only now ask for sign-in again.
+                    onExpired()
+                } else {
+                    error = when (e.error) {
+                        ProtonError.NOT_SIGNED_IN -> errNotSignedIn
+                        ProtonError.EXPIRED -> errExpired
+                        ProtonError.NO_SERVERS -> errNoServers
+                        ProtonError.NETWORK -> errNetwork
+                        ProtonError.GUEST_DISABLED -> errGuest
+                        ProtonError.CONFIG -> errConfig +
+                            if (e.detail.isBlank()) "" else " (${e.detail})"
+                    }
                 }
             } catch (e: Exception) {
                 error = errNetwork
@@ -109,13 +137,7 @@ fun ProtonSheet(
         scope.launch {
             try {
                 val result = guestApi.createGuest(verification)
-                repository.installProtonSubscription(
-                    entries = result.entries,
-                    premium = result.premium,
-                    overAether = overAether,
-                    existingSubId = existingSubId,
-                )
-                onAdded()
+                install(result, guestApi.currentGuestAuth)
             } catch (e: ProtonVerificationException) {
                 verify = e
             } catch (e: ProtonException) {
@@ -123,6 +145,7 @@ fun ProtonSheet(
                     ProtonError.GUEST_DISABLED -> errGuest
                     ProtonError.NO_SERVERS -> errNoServers
                     ProtonError.NETWORK -> errNetwork
+                    ProtonError.EXPIRED -> errExpired
                     else -> errConfig + if (e.detail.isBlank()) "" else " (${e.detail})"
                 }
             } catch (e: Exception) {
@@ -130,6 +153,47 @@ fun ProtonSheet(
             } finally {
                 busy = false
             }
+        }
+    }
+
+    /** Refresh the persisted guest account; a fresh guest only on expiry. */
+    fun refreshGuest(auth: ProtonStoredAuth) {
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                val result = ProtonApi().fetchGuest(auth.uid, auth.token)
+                install(result, auth)
+            } catch (e: ProtonException) {
+                busy = false
+                if (e.error == ProtonError.EXPIRED) {
+                    repository.clearProtonAuth(existingSubId)
+                    guest()
+                } else {
+                    error = when (e.error) {
+                        ProtonError.NO_SERVERS -> errNoServers
+                        ProtonError.NETWORK -> errNetwork
+                        ProtonError.GUEST_DISABLED -> errGuest
+                        else -> errConfig + if (e.detail.isBlank()) "" else " (${e.detail})"
+                    }
+                }
+            } catch (e: Exception) {
+                busy = false
+                error = errNetwork
+            }
+        }
+    }
+
+    // Refresh from the subscription: reuse the persisted session
+    // immediately, no sign-in and no new guest unless it expired.
+    LaunchedEffect(Unit) {
+        if (existingSubId == null) return@LaunchedEffect
+        val stored = repository.storedProtonAuth(existingSubId) ?: return@LaunchedEffect
+        if (stored.guest) {
+            refreshGuest(stored)
+        } else {
+            fetch(stored.cookies, stored.userAgent)
         }
     }
 
@@ -171,6 +235,9 @@ fun ProtonSheet(
                     label = { Text(stringResource(Res.string.windscribe_mode_aether)) },
                 )
             }
+            if (overAether) {
+                AetherProfilePicker(aetherProfiles, aetherProfileId) { aetherProfileId = it }
+            }
             if (error != null) {
                 Text(error!!, color = MaterialTheme.colorScheme.error)
             }
@@ -181,12 +248,26 @@ fun ProtonSheet(
                 }
             }
             Button(
-                onClick = { guest() },
+                onClick = {
+                    // Same guest account as last time, not a new one,
+                    // unless Proton says the saved token expired.
+                    val stored = repository.storedProtonAuth(existingSubId)
+                    if (stored != null && stored.guest) refreshGuest(stored) else guest()
+                },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(Res.string.proton_guest)) }
             OutlinedButton(
-                onClick = { signInUrl = ProtonApi.SIGN_IN_URL },
+                onClick = {
+                    val stored = repository.storedProtonAuth(existingSubId)
+                    if (stored != null && !stored.guest) {
+                        fetch(stored.cookies, stored.userAgent) {
+                            signInUrl = ProtonApi.SIGN_IN_URL
+                        }
+                    } else {
+                        signInUrl = ProtonApi.SIGN_IN_URL
+                    }
+                },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(Res.string.proton_sign_in)) }

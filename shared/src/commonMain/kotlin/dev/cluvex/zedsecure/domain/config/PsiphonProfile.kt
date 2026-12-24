@@ -34,6 +34,11 @@ data class PsiphonProfile(
     // over Aether internally; no chain profile is shown). Defaulted so
     // profiles saved before this field existed still load, as direct.
     val overAether: Boolean = false,
+
+    // Which existing Aether profile carries it when [overAether]; blank =
+    // first Aether profile, or an auto-created MASQUE/HTTP3 default when
+    // there is none. Defaulted so older saved profiles still load.
+    val aetherProfileId: String = "",
 )
 
 object PsiphonConfigBuilder {

@@ -262,7 +262,7 @@ fun GlassProviderCard(
     updating: Boolean,
     animate: Boolean,
     onUpdate: () -> Unit,
-    onManage: () -> Unit,
+    onAccountAction: () -> Unit,
     onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -352,7 +352,7 @@ fun GlassProviderCard(
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             links.forEach { (label, url) -> GlassChip(label, selected = false) { onOpenUrl(url) } }
-            GlassChip(stringResource(Res.string.subs_title), selected = false, onClick = onManage)
+            GlassChip(stringResource(if (sub.isWindscribe || sub.isProton) Res.string.account_check else Res.string.subs_title), selected = false, onClick = onAccountAction)
         }
     }
 }

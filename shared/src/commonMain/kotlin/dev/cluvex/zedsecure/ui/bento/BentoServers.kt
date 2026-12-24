@@ -238,7 +238,7 @@ fun BentoProviderCard(
     updatedAgo: String?,
     updating: Boolean,
     onUpdate: () -> Unit,
-    onManage: () -> Unit,
+    onAccountAction: () -> Unit,
     onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -256,7 +256,7 @@ fun BentoProviderCard(
         tone = tone,
         modifier = modifier.fillMaxWidth(),
         shape = if (Bento.prefs.corners == dev.cluvex.zedsecure.domain.model.BentoCorners.Soft) RoundedCornerShape(20.dp) else RoundedCornerShape(28.dp),
-        onClick = onManage,
+        onClick = onAccountAction,
         motif = MaterialShapes.Cookie12Sided,
         motifSize = 150.dp,
         motifRotation = -12f,
@@ -333,7 +333,7 @@ fun BentoProviderCard(
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             links.forEach { (label, url) -> LinkChip(label, tone) { onOpenUrl(url) } }
-            LinkChip(stringResource(Res.string.subs_title), tone, onManage)
+            LinkChip(stringResource(if (sub.isWindscribe || sub.isProton) Res.string.account_check else Res.string.subs_title), tone, onAccountAction)
         }
     }
 }

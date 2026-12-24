@@ -16,6 +16,20 @@ val keystoreProperties = Properties().apply {
 }
 val hasReleaseKeystore = keystorePropertiesFile.exists()
 
+// Fixed debug signing: CI runners each generated a fresh debug key, so every
+// build had a different signature and could not install over the previous one
+// (wiping app data / logins). The debug keystore is kept base64 in the repo
+// (debug.keystore.b64, standard android/androiddebugkey credentials — debug
+// only, never for release) and decoded here so every debug build, local or
+// CI, is signed with the same key and installs over the last.
+val debugKeystoreFile = layout.buildDirectory.file("debug.keystore").get().asFile.apply {
+    parentFile.mkdirs()
+    writeBytes(
+        java.util.Base64.getMimeDecoder()
+            .decode(file("debug.keystore.b64").readText())
+    )
+}
+
 android {
     namespace = "dev.cluvex.zedsecure"
 
@@ -35,6 +49,12 @@ android {
     }
 
     signingConfigs {
+        getByName("debug") {
+            storeFile = debugKeystoreFile
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (hasReleaseKeystore) {
             create("release") {
                 storeFile = rootProject.file(keystoreProperties["storeFile"] as String)

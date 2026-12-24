@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class AetherProfile(
-    val protocol: String = Aether.PROTOCOL_WG,
+    val protocol: String = Aether.PROTOCOL_MASQUE,
     val transport: String = Aether.TRANSPORT_H3,
     val masqueSni: String = "",
     val fragment: Boolean = false,

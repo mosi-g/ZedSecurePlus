@@ -411,7 +411,24 @@ object XrayJsonBuilder {
                     else -> entryDialer(options)
                 }
                 when (val hop = servers[i]) {
-                    is ChainHop.Xray -> add(proxyOutbound(hop.server, options, tag = tagOf(i), dialerProxy = dialer))
+                    is ChainHop.Xray -> {
+                        val built = proxyOutbound(hop.server, options, tag = tagOf(i), dialerProxy = dialer)
+                        // A WireGuard hop chained after another hop must not
+                        // stay an Xray wireguard outbound: that outbound opens
+                        // its own UDP socket to the peer and ignores
+                        // sockopt.dialerProxy, so the handshake leaks out
+                        // direct (and dies on a filtered line) instead of
+                        // riding the previous hop. As a sing-box endpoint its
+                        // UDP dial goes through the core's dialer, which the
+                        // dialerProxy sockopt does steer to the previous hop.
+                        add(
+                            if (hop.server.protocol.isWireguardFamily && insideTunnel(dialer)) {
+                                wireguardSingBoxOutbound(built, carrierPort = null, dialerProxy = dialer) ?: built
+                            } else {
+                                built
+                            },
+                        )
+                    }
                     is ChainHop.SingBox -> add(singBoxOutbound(hop.fragment, hop.carrier, tagOf(i), dialer, options.singBox))
                     is ChainHop.Serverless -> Unit
                 }
@@ -2043,7 +2060,7 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
                         if (tag == "fragment") return@forEach
 
                         if (ob == null || ob !== entry) { add(element); return@forEach }
-                        add(withCarrierDialer(ob))
+                        add(carrierEntry(ob, carrierPort))
                     }
                     add(chainOutOutbound(carrierPort))
                 }
@@ -2077,6 +2094,212 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
             if (!replaced) put("streamSettings", newStream)
         }
     }
+
+    /**
+     * The entry outbound repointed at the carrier on [carrierPort].
+     *
+     * TCP/stream protocols honour sockopt.dialerProxy, so they keep the
+     * plain [withCarrierDialer] treatment. Two shapes do not:
+     *
+     * - An Xray `wireguard` outbound (Proton/Windscribe/manual WG) opens
+     *   its own UDP socket straight to the peer endpoint and ignores
+     *   dialerProxy entirely — the handshake went direct, never through
+     *   Aether, which is why WG-over-Aether (and a hand-built WG cross
+     *   chain) never connected on a filtered line. It is rebuilt as a
+     *   sing-box WireGuard endpoint whose `detour` is a SOCKS5 outbound
+     *   to the carrier, so the handshake rides the carrier's UDP relay
+     *   (SOCKS5 UDP ASSOCIATE) and a hostname endpoint is handed to the
+     *   carrier to resolve instead of being resolved locally/direct.
+     *   AmneziaWG keeps the Xray outbound (sing-box has no AWG obfs).
+     * - A `singbox` outbound's inner dials likewise cannot be steered by
+     *   the outer dialerProxy alone, so the carrier is injected into its
+     *   fragment as a SOCKS detour on the last hop of its detour chain
+     *   (OpenVPN/WG/other sing-box inners over Aether).
+     */
+    private fun carrierEntry(outbound: JsonObject, carrierPort: Int): JsonObject =
+        when ((outbound["protocol"] as? JsonPrimitive)?.content?.lowercase()) {
+            "wireguard" -> wireguardSingBoxOutbound(outbound, carrierPort, dialerProxy = null)
+                ?: withCarrierDialer(outbound)
+            "singbox" -> singBoxWithCarrierDetour(outbound, carrierPort)
+                ?: withCarrierDialer(outbound)
+            else -> withCarrierDialer(outbound)
+        }
+
+    private const val CARRIER_SOCKS_TAG = "chain-out-socks"
+    private const val CARRIER_WG_TAG = "chain-wg"
+
+    private fun carrierSocksOutbound(port: Int) = buildJsonObject {
+        put("type", "socks")
+        put("tag", CARRIER_SOCKS_TAG)
+        put("server", "127.0.0.1")
+        put("server_port", port)
+        put("version", "5")
+    }
+
+    /** Xray wireguard outbound -> singbox outbound wrapping a WG endpoint. Null when not convertible. */
+    private fun wireguardSingBoxOutbound(
+        outbound: JsonObject,
+        carrierPort: Int?,
+        dialerProxy: String?,
+    ): JsonObject? {
+        val settings = outbound["settings"] as? JsonObject ?: return null
+        if ((settings["awg"] as? JsonObject)?.isNotEmpty() == true) return null
+        val secretKey = (settings["secretKey"] as? JsonPrimitive)?.content?.trim().orEmpty()
+        if (secretKey.isEmpty()) return null
+        val peers = (settings["peers"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        if (peers.isEmpty()) return null
+        fun prefixed(value: String): String {
+            val v = value.trim()
+            return if ('/' in v) v else v + if (':' in v) "/128" else "/32"
+        }
+        fun strings(key: String, from: JsonObject): List<String> =
+            (from[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }
+                ?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        val endpoint = buildJsonObject {
+            put("type", "wireguard")
+            put("tag", CARRIER_WG_TAG)
+            val mtu = (settings["mtu"] as? JsonPrimitive)?.content?.toIntOrNull() ?: DEFAULT_WIREGUARD_MTU
+            put("mtu", minOf(mtu, DEFAULT_WIREGUARD_MTU))
+            putJsonArray("address") {
+                strings("address", settings).ifEmpty { listOf("172.16.0.2/32") }
+                    .forEach { add(prefixed(it)) }
+            }
+            put("private_key", secretKey)
+            putJsonArray("peers") {
+                peers.forEach { peer ->
+                    val rawEndpoint = (peer["endpoint"] as? JsonPrimitive)?.content?.trim().orEmpty()
+                    val host: String
+                    val port: Int
+                    if (rawEndpoint.startsWith("[")) {
+                        host = rawEndpoint.substringAfter('[').substringBefore(']')
+                        port = rawEndpoint.substringAfter("]:", "").toIntOrNull() ?: 51820
+                    } else {
+                        host = rawEndpoint.substringBeforeLast(':', rawEndpoint)
+                        port = rawEndpoint.substringAfterLast(':', "").toIntOrNull() ?: 51820
+                    }
+                    addJsonObject {
+                        put("address", host)
+                        put("port", port)
+                        put("public_key", (peer["publicKey"] as? JsonPrimitive)?.content?.trim().orEmpty())
+                        (peer["preSharedKey"] as? JsonPrimitive)?.content?.trim()
+                            ?.takeIf { it.isNotEmpty() }?.let { put("pre_shared_key", it) }
+                        putJsonArray("allowed_ips") {
+                            strings("allowedIPs", peer).ifEmpty { listOf("0.0.0.0/0", "::/0") }
+                                .forEach { add(prefixed(it)) }
+                        }
+                        // A keepalive keeps the carrier's SOCKS UDP mapping
+                        // (and the WG session over it) from expiring idle.
+                        val keepAlive = (peer["keepAlive"] as? JsonPrimitive)?.content?.toIntOrNull()
+                        put("persistent_keepalive_interval", keepAlive?.takeIf { it > 0 } ?: 25)
+                    }
+                }
+            }
+            (settings["reserved"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.content?.toIntOrNull() }
+                ?.takeIf { bytes -> bytes.isNotEmpty() && bytes.any { it != 0 } }
+                ?.let { bytes -> putJsonArray("reserved") { bytes.forEach { add(it) } } }
+            if (carrierPort != null) put("detour", CARRIER_SOCKS_TAG)
+        }
+        val fragment = buildJsonObject {
+            putJsonArray("endpoints") { add(endpoint) }
+            if (carrierPort != null) putJsonArray("outbounds") { add(carrierSocksOutbound(carrierPort)) }
+        }
+        return buildJsonObject {
+            put("tag", (outbound["tag"] as? JsonPrimitive)?.content ?: "proxy")
+            put("protocol", "singbox")
+            putJsonObject("settings") {
+                put("config", fragment)
+                put("use", CARRIER_WG_TAG)
+                put("viaXray", true)
+            }
+            if (dialerProxy != null) {
+                putJsonObject("streamSettings") {
+                    putJsonObject("sockopt") { put("dialerProxy", dialerProxy) }
+                }
+            }
+        }
+    }
+
+    /** Injects a SOCKS detour to the carrier into a singbox outbound's fragment. Null when unparseable. */
+    private fun singBoxWithCarrierDetour(outbound: JsonObject, carrierPort: Int): JsonObject? {
+        val settings = outbound["settings"] as? JsonObject ?: return null
+        val fragment = settings["config"] as? JsonObject ?: return null
+        val use = (settings["use"] as? JsonPrimitive)?.content
+        val endpoints = (fragment["endpoints"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        val outbounds = (fragment["outbounds"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        val all = endpoints + outbounds
+        if (all.isEmpty()) return null
+        fun tagOf(o: JsonObject) = (o["tag"] as? JsonPrimitive)?.content
+        val entry = all.firstOrNull { use != null && tagOf(it) == use } ?: all.first()
+        // Tags that must gain the carrier detour: the last hop of the
+        // entry's detour chain; a selector/urltest group fans out to its
+        // members instead (groups themselves take no detour).
+        val targets = mutableSetOf<String>()
+        fun collect(item: JsonObject, seen: MutableSet<String>) {
+            val tag = tagOf(item) ?: return
+            if (!seen.add(tag)) return
+            val detour = (item["detour"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+            val next = detour?.let { d -> all.firstOrNull { tagOf(it) == d } }
+            when {
+                next != null -> collect(next, seen)
+                (item["type"] as? JsonPrimitive)?.content in SingBoxJson.GROUP_TYPES ->
+                    stringsOf(item, "outbounds").forEach { member ->
+                        all.firstOrNull { tagOf(it) == member }?.let { collect(it, seen) }
+                    }
+                else -> targets += tag
+            }
+        }
+        collect(entry, mutableSetOf())
+        if (targets.isEmpty()) return null
+        fun patched(items: List<JsonObject>): JsonArray = buildJsonArray {
+            items.forEach { item ->
+                if (tagOf(item) in targets) {
+                    add(JsonObject(item + ("detour" to JsonPrimitive(CARRIER_SOCKS_TAG))))
+                } else {
+                    add(item)
+                }
+            }
+        }
+        val newFragment = buildJsonObject {
+            fragment.forEach { (k, v) ->
+                when (k) {
+                    "endpoints" -> put(k, patched(endpoints))
+                    "outbounds" -> putJsonArray(k) {
+                        patched(outbounds.filterNot { tagOf(it) == CARRIER_SOCKS_TAG })
+                            .forEach { add(it) }
+                        add(carrierSocksOutbound(carrierPort))
+                    }
+                    else -> put(k, v)
+                }
+            }
+            if ("outbounds" !in fragment) {
+                putJsonArray("outbounds") { add(carrierSocksOutbound(carrierPort)) }
+            }
+        }
+        // The detour inside the fragment is the steering now; an outer
+        // dialerProxy would chain the carrier twice where honoured.
+        val stream = outbound["streamSettings"] as? JsonObject
+        val sockopt = (stream?.get("sockopt") as? JsonObject)?.filterKeys { it != "dialerProxy" }
+        return buildJsonObject {
+            outbound.forEach { (k, v) ->
+                when (k) {
+                    "settings" -> put(k, JsonObject(settings + ("config" to newFragment)))
+                    "streamSettings" -> {
+                        val kept = (stream ?: JsonObject(emptyMap())).filterKeys { it != "sockopt" }
+                        if (kept.isNotEmpty() || !sockopt.isNullOrEmpty()) {
+                            put(k, JsonObject(kept + listOfNotNull(
+                                sockopt?.takeIf { it.isNotEmpty() }?.let { "sockopt" to JsonObject(it) },
+                            ).toMap()))
+                        }
+                    }
+                    else -> put(k, v)
+                }
+            }
+        }
+    }
+
+    private fun stringsOf(obj: JsonObject, key: String): List<String> =
+        (obj[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content }.orEmpty()
 
     private fun kotlinx.serialization.json.JsonElement.jsonPrimitiveOrNull(): JsonPrimitive? =
         this as? JsonPrimitive

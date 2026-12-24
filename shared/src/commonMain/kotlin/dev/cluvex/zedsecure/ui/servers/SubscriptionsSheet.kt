@@ -112,6 +112,8 @@ fun SubscriptionsPanel(
     val scope = rememberCoroutineScope()
     val noir = dev.cluvex.zedsecure.ui.noir.Noir.active
     val subs by repository.subscriptions.collectAsStateWithLifecycle()
+    val allProfiles by repository.profiles.collectAsStateWithLifecycle()
+    val aetherProfiles = allProfiles.filter { it.isAether }
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var userAgent by remember { mutableStateOf("") }
@@ -375,6 +377,22 @@ fun SubscriptionsPanel(
                                         label = { Text(stringResource(Res.string.windscribe_mode_aether)) },
                                     )
                                 }
+                                if (sub.windscribeOverAether) {
+                                    Column(
+                                        Modifier.fillMaxWidth()
+                                            .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                                    ) {
+                                        AetherProfilePicker(
+                                            aetherProfiles = aetherProfiles,
+                                            selectedId = sub.aetherProfileId,
+                                            onSelect = { picked ->
+                                                repository.setWindscribeOverAether(
+                                                    sub.id, true, aetherProfileId = picked,
+                                                )
+                                            },
+                                        )
+                                    }
+                                }
                             }
                           }
                         }
@@ -390,6 +408,7 @@ fun SubscriptionsPanel(
             initialUsername = target.windscribeUsername,
             initialMode = if (target.windscribeOverAether) "aether" else "direct",
             existingSubId = target.id,
+            initialAetherProfileId = target.aetherProfileId,
             onDismiss = { windscribeTarget = null },
             onAdded = { windscribeTarget = null },
         )
@@ -400,6 +419,7 @@ fun SubscriptionsPanel(
             repository = repository,
             existingSubId = target.id,
             initialOverAether = target.windscribeOverAether,
+            initialAetherProfileId = target.aetherProfileId,
             onDismiss = { protonTarget = null },
             onAdded = { protonTarget = null },
         )

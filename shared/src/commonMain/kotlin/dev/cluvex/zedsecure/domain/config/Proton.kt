@@ -6,6 +6,7 @@ import dev.cluvex.zedsecure.platform.secureRandomBytes
 import dev.cluvex.zedsecure.platform.sha512
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -51,6 +52,34 @@ class ProtonResult(
     val maxTier: Int,
 )
 
+/**
+ * Persisted Proton auth so a refresh reuses the same account instead
+ * of signing in (or minting a new guest) every time. Stored sealed
+ * in app-private storage (see ConfigRepository). Guest accounts keep
+ * their credentialless uid/token; signed-in accounts keep the WebView
+ * session cookie header — never a password. Only an EXPIRED answer
+ * from Proton drops it and asks for sign-in / a fresh guest.
+ */
+@Serializable
+data class ProtonStoredAuth(
+    val guest: Boolean = false,
+    val uid: String = "",
+    val token: String = "",
+    val cookies: String = "",
+    val userAgent: String = "",
+) {
+    val isUsable: Boolean
+        get() = if (guest) uid.isNotBlank() && token.isNotBlank() else cookies.isNotBlank()
+
+    fun toStoredJson(): String = Json.encodeToString(this)
+
+    companion object {
+        fun fromStoredJson(raw: String): ProtonStoredAuth? = runCatching {
+            Json { ignoreUnknownKeys = true }.decodeFromString<ProtonStoredAuth>(raw)
+        }.getOrNull()?.takeIf { it.isUsable }
+    }
+}
+
 object ProtonMeta {
     const val PREFIX = "proton"
 
@@ -94,6 +123,25 @@ class ProtonApi {
         val uid = account.str("UID").ifBlank { guestUid }
         val token = account.str("AccessToken").ifBlank { guestToken }
         if (token.isBlank()) throw ProtonException(ProtonError.CONFIG, "no guest token")
+        return fetchWithAuth(uid, token)
+    }
+
+    /** The guest uid/token this instance holds, for persistence. */
+    val currentGuestAuth: ProtonStoredAuth?
+        get() = if (guestUid.isNotBlank() && guestToken.isNotBlank()) {
+            ProtonStoredAuth(guest = true, uid = guestUid, token = guestToken)
+        } else {
+            null
+        }
+
+    /**
+     * Refresh with a persisted guest account instead of minting a new
+     * credentialless account. Throws [ProtonError.EXPIRED] when Proton
+     * no longer accepts the saved token — only then is a fresh guest
+     * created.
+     */
+    suspend fun fetchGuest(uid: String, token: String): ProtonResult {
+        if (uid.isBlank() || token.isBlank()) throw ProtonException(ProtonError.EXPIRED)
         return fetchWithAuth(uid, token)
     }
 
@@ -147,7 +195,14 @@ class ProtonApi {
         if (response.code !in 200..299 || parsed == null || code != 1000) {
             val message = parsed?.str("Error").orEmpty()
             throw ProtonException(
-                if (code == 10200) ProtonError.GUEST_DISABLED else ProtonError.CONFIG,
+                when {
+                    code == 10200 -> ProtonError.GUEST_DISABLED
+                    // Saved guest token no longer accepted: the caller
+                    // drops it and only then creates a fresh guest.
+                    response.code == 401 || code == 401 || code == 10013 || code == 9106 ->
+                        ProtonError.EXPIRED
+                    else -> ProtonError.CONFIG
+                },
                 message.ifBlank { "HTTP ${response.code} code $code" },
             )
         }

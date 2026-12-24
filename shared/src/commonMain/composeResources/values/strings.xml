@@ -619,7 +619,7 @@
     <string name="windscribe_add_title">Add Windscribe</string>
     <string name="windscribe_added">Windscribe added</string>
     <string name="proton_add_title">Proton VPN</string>
-    <string name="proton_hint">One tap creates a free Proton guest account and installs its free servers as WireGuard configs inside one subscription — no sign-up page, nothing to fill in. Changing server never recreates it; refresh from the subscription makes a fresh guest. Or sign in with your own account.</string>
+    <string name="proton_hint">One tap creates a free Proton guest account and installs its free servers as WireGuard configs inside one subscription — no sign-up page, nothing to fill in. Changing server never recreates it; refresh reuses the saved guest/account session and only signs in again if it expired. Or sign in with your own account.</string>
     <string name="proton_sign_in">Sign in to Proton</string>
     <string name="proton_guest">Create free Proton — one tap</string>
     <string name="proton_err_guest">Proton guest creation is unavailable right now. Try sign-in instead.</string>
@@ -682,7 +682,7 @@
     <string name="windscribe_captcha_answer">Captcha answer</string>
     <string name="windscribe_captcha_refresh">New captcha</string>
     <string name="windscribe_installed">Installed %1$d configs into the Windscribe subscription (%2$s). Pick any of them in the server list; change Direct/Over Aether or refresh servers from the subscriptions list.</string>
-    <string name="windscribe_refresh_hint">Sign in again to fetch and refresh this account\'s servers.</string>
+    <string name="windscribe_refresh_hint">Refresh reuses your saved session; sign in again only if it expired.</string>
     <string name="windscribe_login">Sign in and add</string>
     <string name="windscribe_working">Signing in to Windscribe…</string>
     <string name="windscribe_err_network">Could not reach Windscribe. Check the connection (or try again over a working tunnel) and retry.</string>
@@ -700,6 +700,8 @@
     <string name="tunnel_route_direct">Direct</string>
     <string name="tunnel_route_aether">Over Aether (اثر)</string>
     <string name="tunnel_route_aether_hint">This tunnel runs inside your Aether tunnel (your existing Aether profile is used, or a default one if you have none), so the filtered line only sees Aether.</string>
+    <string name="aether_picker_label">Aether config</string>
+    <string name="aether_picker_auto_hint">No Aether config yet — a default MASQUE (HTTP/3) Aether will be created automatically when you connect.</string>
     <string name="psiphon_cdn_auto_hint">CDN auto is on: built-in Fastly/Akamai edges and the core CDN scan run by themselves, no manual IP/SNI needed.</string>
     <string name="psiphon_cdn_required_hint">Enter at least one valid CDN IP or SNI hostname.</string>
     <string name="psiphon_cdn_ips">CDN IPs (one per line)</string>
@@ -1122,6 +1124,10 @@
     <string name="add_group_vpn">VPN protocols</string>
     <string name="add_group_chains">Chains</string>
     <string name="add_group_subscription">Subscription</string>
+    <string name="add_group_accounts">Accounts</string>
+    <string name="account_windscribe">Windscribe</string>
+    <string name="account_not_added">Not added — tap to sign in</string>
+    <string name="account_check">Check account</string>
 
     <string name="battery_opt_title">Battery optimisation</string>
     <string name="battery_opt_on">Battery optimisation is on for ZedSecure and can drop the tunnel in the background. Tap to open the system list and choose Don’t optimise.</string>

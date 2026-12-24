@@ -42,7 +42,12 @@ import dev.cluvex.zedsecure.domain.config.SubscriptionPreset
 import dev.cluvex.zedsecure.domain.config.Subscription
 import dev.cluvex.zedsecure.domain.config.SubscriptionHeaders
 import dev.cluvex.zedsecure.domain.config.SubscriptionMeta
+import dev.cluvex.zedsecure.domain.config.Ikev2Profile
+import dev.cluvex.zedsecure.domain.config.ProtonStoredAuth
 import dev.cluvex.zedsecure.domain.config.SubscriptionParser
+import dev.cluvex.zedsecure.domain.config.WindscribeSession
+import dev.cluvex.zedsecure.domain.config.toStoredJson
+import dev.cluvex.zedsecure.domain.config.windscribeSessionFromStoredJson
 import dev.cluvex.zedsecure.domain.config.SubscriptionSchedule
 import dev.cluvex.zedsecure.domain.config.VpnProfile
 import dev.cluvex.zedsecure.domain.config.XrayJsonBuilder
@@ -668,19 +673,39 @@ class ConfigRepository(private val store: KeyValueStore) {
         else -> false
     }
 
+    /** Existing Aether profiles, in list order, for the over-Aether picker. */
+    fun aetherProfiles(): List<VpnProfile> = _profiles.value.filter { it.isAether }
+
+    /** The Aether carrier id the user picked for [profile], if any. */
+    private fun chosenAetherId(profile: VpnProfile): String = when (val src = profile.source) {
+        is ProfileSource.Psiphon -> src.settings.aetherProfileId
+        is ProfileSource.Tor -> src.aetherProfileId
+        else -> _subscriptions.value.firstOrNull { it.id == profile.subscriptionId }
+            ?.aetherProfileId.orEmpty()
+    }
+
     /**
-     * The Aether carrier for an over-Aether tunnel: the user's existing
-     * Aether profile when there is one, otherwise a synthetic default
-     * Aether profile that is NOT added to the profiles list.
+     * The Aether carrier for an over-Aether tunnel: the Aether profile
+     * the user picked in the sheet when it still exists, otherwise the
+     * first existing Aether profile, otherwise a synthetic MASQUE over
+     * HTTP/3 default that is NOT added to the profiles list. (The old
+     * synthetic default was plain WireGuard protocol, not MASQUE/H3.)
      */
-    private fun aetherCarrierFor(profile: VpnProfile, syntheticId: String): VpnProfile =
-        _profiles.value.firstOrNull { it.isAether && it.id != profile.id }
+    private fun aetherCarrierFor(profile: VpnProfile, syntheticId: String): VpnProfile {
+        val candidates = _profiles.value.filter { it.isAether && it.id != profile.id }
+        val chosen = chosenAetherId(profile)
+        return candidates.firstOrNull { it.id == chosen }
+            ?: candidates.firstOrNull()
             ?: VpnProfile.fromAether(
-                settings = dev.cluvex.zedsecure.domain.config.AetherProfile().normalized(),
+                settings = dev.cluvex.zedsecure.domain.config.AetherProfile(
+                    protocol = dev.cluvex.zedsecure.domain.config.Aether.PROTOCOL_MASQUE,
+                    transport = dev.cluvex.zedsecure.domain.config.Aether.TRANSPORT_H3,
+                ).normalized(),
                 id = syntheticId,
                 addedAt = profile.addedAt,
                 name = "Aether",
             )
+    }
 
     fun aetherShape(profile: VpnProfile): AetherShape {
         // Psiphon / Tor over-Aether: the switch lives inside the tunnel
@@ -910,7 +935,7 @@ class ConfigRepository(private val store: KeyValueStore) {
         return when (val src = payload.source) {
             is ProfileSource.Psiphon -> { addPsiphon(src.settings, name); 1 }
             is ProfileSource.DnsTunnel -> { addDnsTunnel(src.settings, name); 1 }
-            is ProfileSource.Tor -> { addTor(name, overAether = src.overAether); 1 }
+            is ProfileSource.Tor -> { addTor(name, overAether = src.overAether, aetherProfileId = src.aetherProfileId); 1 }
             is ProfileSource.Lantern -> { addLantern(name, src.serverTag, src.serverLabel); 1 }
             is ProfileSource.Ssh -> { addSsh(src.settings, name); 1 }
             is ProfileSource.MasterDns -> { addMasterDns(src.settings, name); 1 }
@@ -1077,13 +1102,14 @@ class ConfigRepository(private val store: KeyValueStore) {
      * and addedAt, ping/traffic carried over) when the Tor sheet saves a
      * name / direct-vs-over-Aether choice.
      */
-    fun addTor(name: String, overAether: Boolean = false, id: String? = null): VpnProfile {
+    fun addTor(name: String, overAether: Boolean = false, id: String? = null, aetherProfileId: String = ""): VpnProfile {
         val existing = id?.let { profile(it) }
         val profile = VpnProfile.fromTor(
             id = existing?.id ?: newId(),
             addedAt = existing?.addedAt ?: currentTimeMillis(),
             name = name,
             overAether = overAether,
+            aetherProfileId = aetherProfileId,
         ).let { carryOver(existing, it) }
         _profiles.value = if (existing != null) {
             _profiles.value.map { if (it.id == profile.id) profile else it }
@@ -1219,9 +1245,11 @@ class ConfigRepository(private val store: KeyValueStore) {
     /**
      * Install/refresh a Windscribe account as a subscription: one
      * subscription row (like a sub link) holding every config the
-     * account may use. Re-login refresh replaces that subscription's
-     * profiles in place, keeping the active server when it still
-     * exists. No password/session is stored.
+     * account may use. Refresh replaces that subscription's profiles
+     * in place, keeping the active server when it still exists. The
+     * session (never the password) is stored sealed in app-private
+     * storage so the next refresh needs no login; only an expired
+     * session asks for one again.
      */
     fun installWindscribeSubscription(
         username: String,
@@ -1231,6 +1259,8 @@ class ConfigRepository(private val store: KeyValueStore) {
         trafficUsedBytes: Long? = null,
         trafficMaxBytes: Long? = null,
         existingSubId: String? = null,
+        session: WindscribeSession? = null,
+        aetherProfileId: String = "",
     ): Subscription {
         val existing = existingSubId?.let { id -> _subscriptions.value.firstOrNull { it.id == id } }
             ?: _subscriptions.value.firstOrNull { it.isWindscribe && it.windscribeUsername == username }
@@ -1306,6 +1336,7 @@ class ConfigRepository(private val store: KeyValueStore) {
             windscribeUsername = username,
             windscribePremium = premium,
             windscribeOverAether = overAether,
+            aetherProfileId = aetherProfileId.ifBlank { existing?.aetherProfileId.orEmpty() },
             lastUpdated = now,
             serverCount = built.size,
             download = trafficUsedBytes,
@@ -1314,6 +1345,12 @@ class ConfigRepository(private val store: KeyValueStore) {
         _subscriptions.value = if (existing == null) _subscriptions.value + sub
             else _subscriptions.value.map { if (it.id == subId) sub else it }
         persistSubscriptions()
+        if (session != null) {
+            store.putString(
+                windscribeSessionKey(subId),
+                Ikev2Profile.sealSecret(session.toStoredJson()),
+            )
+        }
         val keepActive = previousActive?.let { old ->
             built.firstOrNull { it.id == old.id }
         }
@@ -1327,13 +1364,17 @@ class ConfigRepository(private val store: KeyValueStore) {
     /**
      * Install/refresh a Proton account as a subscription, like
      * Windscribe: one row holding every WireGuard config the account
-     * may use. Refresh (sign in again) replaces them in place.
+     * may use. Refresh replaces them in place, reusing the persisted
+     * guest/account auth (stored sealed, never a password); only an
+     * expired session signs in or mints a fresh guest again.
      */
     fun installProtonSubscription(
         entries: List<dev.cluvex.zedsecure.domain.config.ProtonEntry>,
         premium: Boolean,
         overAether: Boolean,
         existingSubId: String? = null,
+        auth: ProtonStoredAuth? = null,
+        aetherProfileId: String = "",
     ): Subscription {
         val existing = existingSubId?.let { id -> _subscriptions.value.firstOrNull { it.id == id } }
             ?: _subscriptions.value.firstOrNull { it.isProton }
@@ -1373,12 +1414,16 @@ class ConfigRepository(private val store: KeyValueStore) {
             kind = Subscription.KIND_PROTON,
             windscribePremium = premium,
             windscribeOverAether = overAether,
+            aetherProfileId = aetherProfileId.ifBlank { existing?.aetherProfileId.orEmpty() },
             lastUpdated = now,
             serverCount = built.size,
         )
         _subscriptions.value = if (existing == null) _subscriptions.value + sub
             else _subscriptions.value.map { if (it.id == subId) sub else it }
         persistSubscriptions()
+        if (auth != null && auth.isUsable) {
+            store.putString(protonAuthKey(subId), Ikev2Profile.sealSecret(auth.toStoredJson()))
+        }
         val keepActive = previousActive?.let { old -> built.firstOrNull { it.id == old.id } }
         if (keepActive != null) setActive(keepActive.id)
         else if (_activeId.value == null || profile(_activeId.value!!) == null) {
@@ -1387,11 +1432,55 @@ class ConfigRepository(private val store: KeyValueStore) {
         return sub
     }
 
+    // ── persisted account sessions (Windscribe / Proton) ─────────────
+    // Sealed with the same mechanism as profile passwords and kept in
+    // the app-private KeyValueStore, keyed by subscription id, so a
+    // refresh reuses the session and only an expired one logs in again.
+
+    private fun windscribeSessionKey(subId: String) = "windscribe_session_$subId"
+    private fun protonAuthKey(subId: String) = "proton_auth_$subId"
+
+    private fun accountSubId(subId: String?, kind: String): String? =
+        subId ?: _subscriptions.value.firstOrNull { it.kind == kind }?.id
+
+    /** Saved Windscribe session for [subId] (or the Windscribe sub). */
+    fun storedWindscribeSession(subId: String?): WindscribeSession? {
+        val id = accountSubId(subId, Subscription.KIND_WINDSCRIBE) ?: return null
+        val raw = store.getString(windscribeSessionKey(id)) ?: return null
+        return windscribeSessionFromStoredJson(Ikev2Profile.openSecret(raw))
+    }
+
+    /** Drop the saved Windscribe session (expired, or other account). */
+    fun clearWindscribeSession(subId: String?) {
+        val id = accountSubId(subId, Subscription.KIND_WINDSCRIBE) ?: return
+        store.remove(windscribeSessionKey(id))
+    }
+
+    /** Saved Proton guest/account auth for [subId] (or the Proton sub). */
+    fun storedProtonAuth(subId: String?): ProtonStoredAuth? {
+        val id = accountSubId(subId, Subscription.KIND_PROTON) ?: return null
+        val raw = store.getString(protonAuthKey(id)) ?: return null
+        return ProtonStoredAuth.fromStoredJson(Ikev2Profile.openSecret(raw))
+    }
+
+    /** Drop the saved Proton auth (expired session). */
+    fun clearProtonAuth(subId: String?) {
+        val id = accountSubId(subId, Subscription.KIND_PROTON) ?: return
+        store.remove(protonAuthKey(id))
+    }
+
     /** Direct <-> over-Aether for a whole Windscribe subscription. */
 
-    fun setWindscribeOverAether(subscriptionId: String, overAether: Boolean) {
+    fun setWindscribeOverAether(
+        subscriptionId: String,
+        overAether: Boolean,
+        aetherProfileId: String? = null,
+    ) {
         _subscriptions.value = _subscriptions.value.map {
-            if (it.id == subscriptionId) it.copy(windscribeOverAether = overAether) else it
+            if (it.id == subscriptionId) it.copy(
+                windscribeOverAether = overAether,
+                aetherProfileId = aetherProfileId ?: it.aetherProfileId,
+            ) else it
         }
         persistSubscriptions()
         _profiles.value = _profiles.value.map { profile ->
@@ -1902,6 +1991,9 @@ class ConfigRepository(private val store: KeyValueStore) {
     fun removeSubscription(id: String, alsoRemoveServers: Boolean = true) {
         _subscriptions.value = _subscriptions.value.filterNot { it.id == id }
         persistSubscriptions()
+        // The saved account session belongs to the subscription.
+        store.remove(windscribeSessionKey(id))
+        store.remove(protonAuthKey(id))
         if (alsoRemoveServers) removeAll { it.subscriptionId == id }
     }
 

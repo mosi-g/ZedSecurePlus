@@ -72,7 +72,14 @@ data class Ikev2Profile(
 
         fun sealUserKey(plain: String): String = sealSecret(plain)
 
-        private fun sealSecret(plain: String): String {
+        /**
+         * Seal/open a secret for app-private storage (account session
+         * tokens for Windscribe/Proton refresh), the same mechanism
+         * profile passwords use. [openSecret] returns "" for a sealed
+         * value it cannot read, and the input unchanged when it was
+         * never sealed.
+         */
+        fun sealSecret(plain: String): String {
             if (plain.isBlank()) return ""
             if (plain.startsWith(SEALED_PREFIX)) return plain
             return runCatching {
@@ -86,7 +93,7 @@ data class Ikev2Profile(
             }.getOrDefault(plain)
         }
 
-        private fun openSecret(stored: String): String {
+        fun openSecret(stored: String): String {
             if (!stored.startsWith(SEALED_PREFIX)) return stored
             val b64 = stored.removePrefix(SEALED_PREFIX)
             return runCatching { ZsxCrypto.open(Base64.decode(b64), password = null) }.getOrDefault("")

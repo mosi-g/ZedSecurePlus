@@ -660,7 +660,7 @@
     <string name="windscribe_captcha_answer">پاسخ کپچا</string>
     <string name="windscribe_captcha_refresh">کپچای جدید</string>
     <string name="windscribe_installed">%1$d کانفیگ داخل سابسکریپشن Windscribe نصب شد (%2$s). از لیست سرورها هرکدام را انتخاب کن؛ مستقیم/روی اثر و رفرش سرورها از لیست ساب‌ها قابل تغییر است.</string>
-    <string name="windscribe_refresh_hint">برای گرفتن و رفرش سرورهای این حساب دوباره وارد شو.</string>
+    <string name="windscribe_refresh_hint">رفرش با همان نشست ذخیره‌شده انجام می‌شود؛ فقط اگر منقضی شده باشد دوباره وارد شو.</string>
     <string name="windscribe_login">ورود و افزودن</string>
     <string name="windscribe_working">در حال ورود به Windscribe…</string>
     <string name="windscribe_err_network">به Windscribe نرسیدیم. اتصال را بررسی کن (یا روی یک تونل سالم دوباره تلاش کن).</string>
@@ -678,6 +678,8 @@
     <string name="tunnel_route_direct">مستقیم</string>
     <string name="tunnel_route_aether">روی اثر (Aether)</string>
     <string name="tunnel_route_aether_hint">این تونل داخل تونل اثر تو اجرا می‌شود (اگر پروفایل اثر داشته باشی همان استفاده می‌شود، وگرنه یکی پیش‌فرض) تا خط فیلترشده فقط اثر را ببیند.</string>
+    <string name="aether_picker_label">کانفیگ اثر (Aether)</string>
+    <string name="aether_picker_auto_hint">هنوز کانفیگ اثری نداری — هنگام اتصال، یک اثر پیش‌فرض MASQUE (HTTP/3) به‌صورت خودکار ساخته می‌شود.</string>
     <string name="psiphon_cdn_auto_hint">CDN خودکار روشن است: لبه‌های داخلی Fastly و Akamai و اسکن CDN هسته خودشان کار می‌کنند و نیازی به IP یا SNI دستی نیست.</string>
     <string name="psiphon_cdn_required_hint">حداقل یک IP یا نام SNI معتبر برای CDN وارد کنید.</string>
     <string name="psiphon_cdn_ips">IPهای CDN (هر خط یکی)</string>
@@ -1092,6 +1094,10 @@
     <string name="add_group_vpn">پروتکل‌های VPN</string>
     <string name="add_group_chains">زنجیره‌ها</string>
     <string name="add_group_subscription">سابسکریپشن</string>
+    <string name="add_group_accounts">حساب‌ها</string>
+    <string name="account_windscribe">Windscribe</string>
+    <string name="account_not_added">اضافه نشده — برای ورود بزن</string>
+    <string name="account_check">بررسی حساب</string>
 
     <string name="battery_opt_title">بهینه‌سازی باتری</string>
     <string name="battery_opt_on">بهینه‌سازی باتری برای ZedSecure روشن است و می‌تواند تونل را در پس‌زمینه قطع کند. برای باز کردن فهرست سیستم و انتخاب «بهینه نشود» بزنید.</string>

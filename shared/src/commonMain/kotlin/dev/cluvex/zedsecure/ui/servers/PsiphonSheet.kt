@@ -30,6 +30,7 @@ import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
 import dev.cluvex.zedsecure.domain.config.PsiphonConfigBuilder
 import dev.cluvex.zedsecure.domain.config.PsiphonProfile
+import dev.cluvex.zedsecure.domain.config.VpnProfile
 import dev.cluvex.zedsecure.ui.components.PickerField
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 
@@ -37,11 +38,18 @@ import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 fun PsiphonSheet(
     initial: PsiphonProfile? = null,
     initialName: String = "",
+    aetherProfiles: List<VpnProfile> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (name: String, PsiphonProfile) -> Unit,
 ) {
     var name by remember { mutableStateOf(initialName) }
     var overAether by remember { mutableStateOf(initial?.overAether ?: false) }
+    var aetherProfileId by remember {
+        mutableStateOf(
+            initial?.aetherProfileId?.ifBlank { aetherProfiles.firstOrNull()?.id.orEmpty() }
+                ?: aetherProfiles.firstOrNull()?.id.orEmpty(),
+        )
+    }
     var country by remember { mutableStateOf(initial?.country ?: "") }
     // Normalize so legacy/unknown saved modes land on a picker option.
     var mode by remember {
@@ -84,6 +92,9 @@ fun PsiphonSheet(
             OverAetherPicker(
                 overAether = overAether,
                 onSelect = { overAether = it },
+                aetherProfiles = aetherProfiles,
+                selectedAetherId = aetherProfileId,
+                onSelectAether = { aetherProfileId = it },
             )
             PsiphonCountryField(
                 selected = country,
@@ -155,6 +166,7 @@ fun PsiphonSheet(
                             cdnSni = cdnSni.trim(),
                             workers = workers,
                             overAether = overAether,
+                            aetherProfileId = aetherProfileId,
                         ),
                     )
                 },

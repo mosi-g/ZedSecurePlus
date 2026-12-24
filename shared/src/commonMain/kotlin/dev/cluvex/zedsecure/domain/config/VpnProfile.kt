@@ -36,7 +36,12 @@ sealed interface ProfileSource {
     // (`{}`) still decode, as direct.
     @Serializable
     @SerialName("tor")
-    data class Tor(val overAether: Boolean = false) : ProfileSource
+    data class Tor(
+        val overAether: Boolean = false,
+        // Chosen Aether carrier profile id when [overAether]; blank =
+        // first Aether profile / auto-created MASQUE-HTTP3 default.
+        val aetherProfileId: String = "",
+    ) : ProfileSource
 
     // Lantern (radiance) fetches its own server list. A blank [serverTag]
     // means auto-select (the core picks); a tag pins the profile to that
@@ -538,6 +543,7 @@ data class VpnProfile(
             addedAt: Long,
             name: String,
             overAether: Boolean = false,
+            aetherProfileId: String = "",
         ): VpnProfile = VpnProfile(
             id = id,
             name = name.ifBlank { "Tor" },
@@ -545,7 +551,7 @@ data class VpnProfile(
             address = "tor",
             port = 0,
             transportLabel = if (overAether) "Tor · Aether" else "Tor",
-            source = ProfileSource.Tor(overAether = overAether),
+            source = ProfileSource.Tor(overAether = overAether, aetherProfileId = aetherProfileId),
             addedAt = addedAt,
         )
 
