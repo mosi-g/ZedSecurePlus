@@ -116,11 +116,19 @@ object PsiphonConfigBuilder {
 
             when (mode(profile.mode)) {
                 MODE_CDN_AUTO -> {
-                    // Auto protocol selection, but every fronted-meek dial
-                    // is forced through the built-in CDN edges/scan. Any
-                    // manual IP/SNI left on the profile is ignored.
+                    // CDN protocols only, fronted through the built-in
+                    // edges/scan; any manual IP/SNI left on the profile is
+                    // ignored. Limiting to the CDN family (as Shir o
+                    // Khorshid's cdn_fronting mode does) keeps establishment
+                    // fast: racing every direct/unfronted protocol too made
+                    // the core burn dial timeouts on blocked paths before
+                    // the CDN tunnels won. Tactics off for the same reason
+                    // (no tactics round-trip delaying establishment), and
+                    // aggressive establishment races servers in parallel.
                     putCdnFronting(profile, includeUserFields = false)
-                    putJsonArray("LimitTunnelProtocols") { NON_INPROXY_PROTOCOLS.forEach { add(it) } }
+                    putJsonArray("LimitTunnelProtocols") { CDN_PROTOCOLS.forEach { add(it) } }
+                    put("DisableTactics", true)
+                    put("AggressiveEstablishment", true)
                 }
                 MODE_CDN -> {
                     // CDN protocols only, fronted via the user's own
@@ -128,6 +136,7 @@ object PsiphonConfigBuilder {
                     putCdnFronting(profile, includeUserFields = true)
                     putJsonArray("LimitTunnelProtocols") { CDN_PROTOCOLS.forEach { add(it) } }
                     put("DisableTactics", true)
+                    put("AggressiveEstablishment", true)
                 }
                 MODE_DIRECT -> {
                     putJsonArray("LimitTunnelProtocols") { NON_INPROXY_PROTOCOLS.forEach { add(it) } }
@@ -155,7 +164,7 @@ object PsiphonConfigBuilder {
 
     fun protocolsLostToUpstreamProxy(profile: PsiphonProfile): List<String> =
         when (mode(profile.mode)) {
-            MODE_CDN -> CDN_PROTOCOLS
+            MODE_CDN, MODE_CDN_AUTO -> CDN_PROTOCOLS
             else -> NON_INPROXY_PROTOCOLS
         }.filter { it.contains("QUIC") }
 

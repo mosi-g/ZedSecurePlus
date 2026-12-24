@@ -434,13 +434,16 @@ internal fun DrawScope.drawNoirFlag(
     accent: Color,
     flash: Boolean,
     topInset: Float,
+    light: Boolean = false,
 ) {
     val dt = s.step(t)
     val cols = grids?.cols ?: 24
     val rows = grids?.rows ?: 15
     val n = cols * rows
-    val cur = s.cur?.takeIf { it.size == n * 3 } ?: FloatArray(n * 3) { 0.13f }.also { s.cur = it }
-    val scr = s.scramble?.takeIf { it.size == n * 3 } ?: FloatArray(n * 3) { 0.13f }.also { s.scramble = it }
+    // Idle dots sit just off the panel ground in both themes.
+    val idleBase = if (light) 0.82f else 0.13f
+    val cur = s.cur?.takeIf { it.size == n * 3 } ?: FloatArray(n * 3) { idleBase }.also { s.cur = it }
+    val scr = s.scramble?.takeIf { it.size == n * 3 } ?: FloatArray(n * 3) { idleBase }.also { s.scramble = it }
     val flag = if (on) grids?.of(exitCode) else null
     val code = exitCode?.uppercase()
     if (on && code != s.revealCode) {
@@ -454,9 +457,10 @@ internal fun DrawScope.drawNoirFlag(
         for (i in 0 until n) {
             val v = s.rnd()
             val lime = v > 0.86f
-            scr[i * 3] = if (lime) accent.red else 0.1f + v * 0.35f
-            scr[i * 3 + 1] = if (lime) accent.green else 0.1f + v * 0.35f
-            scr[i * 3 + 2] = if (lime) accent.blue else 0.1f + v * 0.33f
+            val grey = if (light) 0.88f - v * 0.38f else 0.1f + v * 0.35f
+            scr[i * 3] = if (lime) accent.red else grey
+            scr[i * 3 + 1] = if (lime) accent.green else grey
+            scr[i * 3 + 2] = if (lime) accent.blue else if (light) grey else 0.1f + v * 0.33f
         }
     }
     val w = size.width
@@ -502,9 +506,20 @@ internal fun DrawScope.drawNoirFlag(
                 tb = scr[idx * 3 + 2]
             } else {
                 val rip = if (live) max(0f, cos(dist * 0.55f - tf * 1.4f)) * 0.1f else 0f
-                tr = 0.13f + rip
+                tr = if (light) idleBase - rip else idleBase + rip
                 tg = tr
                 tb = tr
+            }
+            if (light) {
+                // Keep near-white flag fields (e.g. Japan) visible on the
+                // light panel: pull very bright dots down to a soft grey.
+                val lum = 0.2126f * tr + 0.7152f * tg + 0.0722f * tb
+                if (lum > 0.8f) {
+                    val scale = 0.8f / lum
+                    tr *= scale
+                    tg *= scale
+                    tb *= scale
+                }
             }
             cur[idx * 3] += (tr - cur[idx * 3]) * k
             cur[idx * 3 + 1] += (tg - cur[idx * 3 + 1]) * k

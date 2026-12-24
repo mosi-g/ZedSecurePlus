@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -226,7 +227,15 @@ internal fun NoirTunnelHero(
     val second = colors.getOrElse(1) { lerp(first, c.chalk, 0.35f) }
     val third = colors.getOrElse(2) { lerp(first, Color.White, 0.55f) }
     val ink = c.text
-    val ground = if (art) lerp(c.ground, Color.Black, 0.45f) else c.raised
+    // Hero panel follows the theme: deepened toward black in dark mode,
+    // lifted toward white in light mode (darkening a light ground turned
+    // the flag square muddy grey).
+    val light = c.ground.luminance() > 0.5f
+    val ground = when {
+        !art -> c.raised
+        light -> lerp(c.ground, Color.White, 0.55f)
+        else -> lerp(c.ground, Color.Black, 0.45f)
+    }
 
     Box(
         modifier
@@ -258,7 +267,7 @@ internal fun NoirTunnelHero(
             }
             .clip(shape)
             .background(ground)
-            .then(if (art) Modifier else Modifier.border(1.dp, c.line, shape))
+            .then(if (art && !light) Modifier else Modifier.border(1.dp, c.line, shape))
             .clickable(
                 interactionSource = interaction,
                 indication = noirHighlight(),
@@ -284,7 +293,7 @@ internal fun NoirTunnelHero(
                         if (hero == NoirHero.Globe) {
                             drawNoirGlobe(globe, sceneState, t, live, on, connecting, exitCode, originCode, accent, ink, stars)
                         } else {
-                            drawNoirFlag(flags, sceneState, t, live, on, connecting, exitCode, accent, flash, topInset)
+                            drawNoirFlag(flags, sceneState, t, live, on, connecting, exitCode, accent, flash, topInset, light)
                         }
                     },
             )
