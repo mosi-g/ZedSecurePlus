@@ -29,6 +29,11 @@ data class PsiphonProfile(
     // Simultaneous tunnel-establishment workers (Psiphon's TunnelPoolSize).
     // Defaulted so profiles saved before this field existed still load.
     val workers: Int = PsiphonConfigBuilder.DEFAULT_WORKERS,
+
+    // Run Psiphon itself inside the Aether tunnel (the planners chain it
+    // over Aether internally; no chain profile is shown). Defaulted so
+    // profiles saved before this field existed still load, as direct.
+    val overAether: Boolean = false,
 )
 
 object PsiphonConfigBuilder {

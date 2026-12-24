@@ -363,7 +363,7 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_SNISPOOF -> startSniSpoof(configJson, socksPort, descriptor, tunMtu)
             VpnManager.KIND_CROSS_CHAIN -> startCrossChain(configJson, descriptor, tunMtu, settings)
             VpnManager.KIND_AETHER -> startAether(configJson, descriptor, tunMtu)
-            VpnManager.KIND_LANTERN -> startLantern(descriptor, tunMtu)
+            VpnManager.KIND_LANTERN -> startLantern(descriptor, tunMtu, lanternTagOf(configJson))
             else -> startXray(configJson, socksPort, descriptor, tunMtu)
         }
     }
@@ -722,7 +722,7 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_TOR -> startTor(settings, null, mtu)
             VpnManager.KIND_SSH -> startSsh(configJson, null, mtu, settings)
             VpnManager.KIND_AETHER -> startAether(configJson, null, mtu)
-            VpnManager.KIND_LANTERN -> startLantern(null, mtu)
+            VpnManager.KIND_LANTERN -> startLantern(null, mtu, lanternTagOf(configJson))
         }
     }
 
@@ -918,13 +918,20 @@ class ZedVpnService : VpnService() {
         }
     }
 
-    private fun startLantern(descriptor: ParcelFileDescriptor?, tunMtu: Int) {
+    /** The pinned radiance server tag from the engine config; blank = auto-select. */
+    private fun lanternTagOf(configJson: String): String = runCatching {
+        kotlinx.serialization.json.Json.decodeFromString(
+            dev.cluvex.zedsecure.domain.config.ProfileSource.Lantern.serializer(), configJson,
+        ).serverTag
+    }.getOrDefault("")
+
+    private fun startLantern(descriptor: ParcelFileDescriptor?, tunMtu: Int, serverTag: String) {
         val controller = LanternController(this)
         lantern = controller
         val port = LocalPortPicker.pick(LocalPorts.LANTERN)
         val httpPort = LocalPortPicker.pick(LocalPorts.LANTERN_HTTP, setOf(port))
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            if (!controller.start(port, httpPort) || !controller.awaitReady()) {
+            if (!controller.start(port, httpPort, serverTag) || !controller.awaitReady()) {
                 if (lantern !== controller) return@launch
                 VpnManager.onError(controller.failureMessage())
                 stopEverything(); return@launch
@@ -935,13 +942,13 @@ class ZedVpnService : VpnService() {
     }
 
     /** Lantern as a cross-chain carrier: ready means its SOCKS port carries traffic. */
-    private fun startLanternEngine(outer: Boolean, onReady: (Int) -> Unit) {
+    private fun startLanternEngine(outer: Boolean, serverTag: String, onReady: (Int) -> Unit) {
         val controller = LanternController(this)
         if (outer) outerLantern = controller else lantern = controller
         val port = LocalPortPicker.pick(LocalPorts.LANTERN)
         val httpPort = LocalPortPicker.pick(LocalPorts.LANTERN_HTTP, setOf(port))
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val ok = controller.start(port, httpPort) && controller.awaitReady()
+            val ok = controller.start(port, httpPort, serverTag) && controller.awaitReady()
             if ((if (outer) outerLantern else lantern) !== controller) return@launch
             if (ok) {
                 onReady(port)
@@ -2138,7 +2145,7 @@ class ZedVpnService : VpnService() {
                 }
             }
             VpnManager.KIND_AETHER -> startAetherEngine(config, upstreamPort = null, tcpOnlyUpstream = false, outer = true, onReady = onReady)
-            VpnManager.KIND_LANTERN -> startLanternEngine(outer = true, onReady = onReady)
+            VpnManager.KIND_LANTERN -> startLanternEngine(outer = true, serverTag = lanternTagOf(config), onReady = onReady)
             VpnManager.KIND_DNS_TUNNEL -> {
                 val p = runCatching {
                     kotlinx.serialization.json.Json.decodeFromString(

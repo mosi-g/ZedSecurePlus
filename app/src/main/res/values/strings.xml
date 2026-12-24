@@ -701,4 +701,5 @@
     <string name="lantern_stopped">The Lantern core stopped running</string>
     <string name="lantern_timeout">Lantern found no working server in time. Check the connection and try again.</string>
     <string name="lantern_failed_reason">Lantern: %1$s</string>
+    <string name="lantern_selected_failed">The selected Lantern server did not connect (%1$s). Pick Auto or another server in the profile\'s edit sheet.</string>
 </resources>

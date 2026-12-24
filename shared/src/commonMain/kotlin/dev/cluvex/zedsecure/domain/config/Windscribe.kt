@@ -46,7 +46,7 @@ import kotlinx.serialization.json.contentOrNull
  */
 enum class WindscribeError {
     NETWORK, AUTH, TWO_FA, CAPTCHA, CAPTCHA_PICTURE, ACCOUNT_UNAVAILABLE,
-    RATE_LIMITED, KEY_LIMIT, NO_SERVERS, COUNTRY_UNAVAILABLE, CONFIG,
+    RATE_LIMITED, KEY_LIMIT, NO_SERVERS, COUNTRY_UNAVAILABLE, CONFIG, GOOGLE_SSO,
 }
 
 class WindscribeException(val error: WindscribeError, val apiCode: Int = 0) :
@@ -72,6 +72,15 @@ class WindscribeSession(
     val username: String,
     val premium: Boolean,
     val allowedLocationIds: Set<String>,
+    // Account details, present only when the Session reply carried them;
+    // the sheet displays exactly what is non-null and invents nothing.
+    val email: String? = null,
+    val trafficUsedBytes: Long? = null,
+    val trafficMaxBytes: Long? = null,
+    val plan: String? = null,
+    val expiry: String? = null,
+    /** True when a Google SSO sign-in just created the account. */
+    val isNewUser: Boolean = false,
 ) {
     override fun toString(): String = "WindscribeSession($username, premium=$premium)"
 }
@@ -80,7 +89,78 @@ class WindscribeProvisioned(
     val serverConfig: ServerConfig,
     val countryCode: String,
     val city: String,
+    val server: WindscribeServer? = null,
+    val wgPort: Int = 443,
 )
+
+/** One PortMap entry: a protocol Windscribe offers and its ports. */
+data class WindscribePortProtocol(
+    val name: String,
+    val ports: List<Int>,
+    val isWireGuard: Boolean,
+)
+
+/**
+ * Everything the server picker needs after login: every server this
+ * account may use (nearest/least-loaded first), the WireGuard port from
+ * PortMap, and the other protocols PortMap advertised. Only WireGuard
+ * is selectable — it is the only Windscribe protocol this engine can
+ * run — the rest is shown so the limit is honest, not hidden.
+ */
+class WindscribeCatalog(
+    val servers: List<WindscribeServer>,
+    val wgPort: Int,
+    val protocols: List<WindscribePortProtocol>,
+)
+
+/**
+ * What a saved Windscribe profile remembers about its account/server,
+ * stored in [VpnProfile.note] as
+ * `windscribe|<user>|<premium|free>|<city>|<hostname>|<direct|aether>`.
+ * No password or session hash is ever stored. The trailing mode is the
+ * whole over-Aether feature: the profile stays a single WireGuard link
+ * in the list, and ConfigRepository.aetherShape() wraps it in Aether
+ * internally at start time when the mode is `aether` — no visible
+ * cross-chain, inner or outer profile is created.
+ */
+data class WindscribeMeta(
+    val username: String,
+    val premium: Boolean,
+    val city: String,
+    val hostname: String,
+    val overAether: Boolean,
+) {
+    fun encode(): String = listOf(
+        PREFIX,
+        clean(username),
+        if (premium) "premium" else "free",
+        clean(city),
+        clean(hostname),
+        if (overAether) MODE_AETHER else MODE_DIRECT,
+    ).joinToString("|")
+
+    companion object {
+        const val PREFIX = "windscribe"
+        const val MODE_DIRECT = "direct"
+        const val MODE_AETHER = "aether"
+
+        private fun clean(field: String): String =
+            field.replace('|', '/').replace('\n', ' ').replace('\r', ' ').trim()
+
+        /** Null for any note that is not a Windscribe meta string. */
+        fun parse(note: String?): WindscribeMeta? {
+            val parts = note?.trim()?.split('|') ?: return null
+            if (parts.size < 6 || parts[0] != PREFIX) return null
+            return WindscribeMeta(
+                username = parts[1],
+                premium = parts[2] in setOf("premium", "1", "true"),
+                city = parts[3],
+                hostname = parts[4],
+                overAether = parts[5] in setOf(MODE_AETHER, "over_aether", "over-aether", "1", "true"),
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalEncodingApi::class)
 class WindscribeApi {
@@ -130,34 +210,107 @@ class WindscribeApi {
         )
         val authHash = data.str("session_auth_hash").takeIf { it.isNotBlank() }
             ?: throw WindscribeException(WindscribeError.CONFIG)
+        return parseSession(data, authHash, fallbackUsername = username.trim())
+    }
+
+    /**
+     * Google SSO, exactly as the official Android app does it after the
+     * Google account picker: POST Sso/google with the Google ID token
+     * (wsnet serverapi_requests_factory::sso), which creates the account
+     * on first use, then GET Session for the account details.
+     *
+     * Honest limit: obtaining that ID token needs Windscribe's own
+     * Google client — the official app requests it for its private
+     * WEB_CLIENT_ID (injected at their build time, absent from the
+     * open-source tree) from an app package + signing certificate
+     * registered in Windscribe's Google project, and sends a Play
+     * Integrity attestation token alongside. ZedSecure is not that app,
+     * so Google will not issue it a Windscribe-audience ID token and
+     * the native account picker cannot be reproduced here; the sheet
+     * therefore opens Windscribe's official web sign-up instead. This
+     * exchange is implemented and ready for any ID token that is
+     * legitimately obtained, and fails typed rather than faking a login.
+     */
+    suspend fun loginWithGoogleIdToken(idToken: String): WindscribeSession {
+        if (idToken.isBlank()) throw WindscribeException(WindscribeError.GOOGLE_SSO)
+        val data = try {
+            call(
+                "POST", "Sso/google",
+                listOf("token" to idToken, "installer" to "none"),
+                bearer = null,
+            )
+        } catch (e: WindscribeException) {
+            if (e.error == WindscribeError.NETWORK) throw e
+            throw WindscribeException(WindscribeError.GOOGLE_SSO, e.apiCode)
+        }
+        val authHash = data.str("session_auth_hash").takeIf { it.isNotBlank() }
+            ?: throw WindscribeException(WindscribeError.GOOGLE_SSO)
+        val isNewUser = (data["is_new_user"] as? JsonPrimitive)?.content
+            ?.let { it == "true" || it == "1" } ?: false
+        val account = call("GET", "Session", emptyList(), authHash)
+        return parseSession(account, authHash, fallbackUsername = "", isNewUser = isNewUser)
+    }
+
+    private fun parseSession(
+        data: JsonObject,
+        authHash: String,
+        fallbackUsername: String,
+        isNewUser: Boolean = false,
+    ): WindscribeSession {
         val alc = (data["alc"] as? JsonArray)
             ?.mapNotNull { (it as? JsonPrimitive)?.content?.takeIf { s -> s.isNotBlank() } }
             ?.toSet().orEmpty()
         return WindscribeSession(
             authHash = authHash,
-            username = data.str("username").ifBlank { username.trim() },
+            username = data.str("username").ifBlank { fallbackUsername },
             premium = data.int("is_premium") == 1,
             allowedLocationIds = alc,
+            // Optional account fields: several spellings exist across
+            // Windscribe's clients, so accept any of them and keep null
+            // (hidden in the UI) when the reply did not carry the field.
+            // traffic_used/traffic_max are byte counts as strings in the
+            // official UserSessionResponse; -1 (unlimited) stays hidden.
+            email = data.str("email").takeIf { it.isNotBlank() },
+            trafficUsedBytes = data.longOrNull("traffic_used"),
+            trafficMaxBytes = data.longOrNull("traffic_max"),
+            plan = listOf("plan", "plan_name", "billing_plan")
+                .firstNotNullOfOrNull { key ->
+                    data.str(key).takeIf { it.isNotBlank() && it.toLongOrNull() == null }
+                },
+            expiry = listOf("premium_expiry_date", "expiry_date", "expiry", "expire_date")
+                .firstNotNullOfOrNull { key -> data.str(key).takeIf { it.isNotBlank() } },
+            isNewUser = isNewUser,
         )
     }
 
     /**
-     * Full provisioning: server list -> nearest usable node (or the asked
-     * country) -> register a fresh WireGuard key -> a ready ServerConfig
-     * on the existing WireGuard engine.
+     * Every server this account may use plus the PortMap protocols, for
+     * the picker. Servers come back nearest/least-loaded first, so the
+     * first entry is the sensible preselection.
+     */
+    suspend fun fetchCatalog(session: WindscribeSession): WindscribeCatalog {
+        val servers = fetchServers(session)
+        if (servers.isEmpty()) throw WindscribeException(WindscribeError.NO_SERVERS)
+        val protocols = fetchPortMap(session)
+        return WindscribeCatalog(
+            servers = servers.sortedWith(SERVER_ORDER),
+            wgPort = wgPortOf(protocols),
+            protocols = protocols,
+        )
+    }
+
+    /**
+     * Provisioning for the server the user picked: register a fresh
+     * WireGuard key -> a ready ServerConfig on the existing WireGuard
+     * engine, dialing [server] on [wgPort] (from [fetchCatalog]).
      */
     suspend fun provision(
         session: WindscribeSession,
-        countryCode: String,
+        server: WindscribeServer,
+        wgPort: Int,
         profileName: String,
     ): WindscribeProvisioned {
-        val servers = fetchServers(session)
-        if (servers.isEmpty()) throw WindscribeException(WindscribeError.NO_SERVERS)
-        val wanted = countryCode.trim().uppercase()
-        val pool = if (wanted.isEmpty()) servers else servers.filter { it.countryCode == wanted }
-        if (pool.isEmpty()) throw WindscribeException(WindscribeError.COUNTRY_UNAVAILABLE)
-        val server = pool.sortedWith(SERVER_ORDER).first()
-        val port = fetchWgPort(session)
+        val port = wgPort.takeIf { it in 1..65535 } ?: WG_PORT
 
         val keys = WireGuardKeys.generate()
         val init = call(
@@ -196,7 +349,26 @@ class WindscribeApi {
             ),
             countryCode = server.countryCode,
             city = server.city,
+            server = server,
+            wgPort = port,
         )
+    }
+
+    /**
+     * Country-code provisioning kept for callers without a picker:
+     * nearest usable node (or the asked country), then as above.
+     */
+    suspend fun provision(
+        session: WindscribeSession,
+        countryCode: String,
+        profileName: String,
+    ): WindscribeProvisioned {
+        val catalog = fetchCatalog(session)
+        val wanted = countryCode.trim().uppercase()
+        val pool = if (wanted.isEmpty()) catalog.servers
+            else catalog.servers.filter { it.countryCode == wanted }
+        if (pool.isEmpty()) throw WindscribeException(WindscribeError.COUNTRY_UNAVAILABLE)
+        return provision(session, pool.first(), catalog.wgPort, profileName)
     }
 
     private suspend fun fetchServers(session: WindscribeSession): List<WindscribeServer> {
@@ -205,24 +377,24 @@ class WindscribeApi {
         return parseServers(locations, inventory, session.premium, session.allowedLocationIds)
     }
 
-    private suspend fun fetchWgPort(session: WindscribeSession): Int {
+    private suspend fun fetchPortMap(session: WindscribeSession): List<WindscribePortProtocol> {
         // The Android client dials WireGuard on 443; PortMap is asked so a
-        // changed port map is honoured, but its failure must not sink the
-        // login when 443 is the documented default.
+        // changed port map is honoured and the other offered protocols can
+        // be shown, but its failure must not sink the login when 443 is
+        // the documented default.
         val data = runCatching {
             call("GET", "PortMap", listOf("version" to "6"), session.authHash)
-        }.getOrNull() ?: return WG_PORT
-        val entries = data["portmap"] as? JsonArray ?: return WG_PORT
-        for (entry in entries) {
-            val obj = entry as? JsonObject ?: continue
-            val name = obj.str("protocol").ifBlank { obj.str("heading") }
-            if (!name.equals("wg", true) && !name.equals("wireguard", true)) continue
-            val ports = (obj["ports"] as? JsonArray)
-                ?.mapNotNull { (it as? JsonPrimitive)?.content?.toIntOrNull() }
-                ?.filter { it in 1..65535 }.orEmpty()
-            if (ports.isNotEmpty()) return if (WG_PORT in ports) WG_PORT else ports.first()
+        }.getOrNull() ?: return emptyList()
+        return parsePortMap(data)
+    }
+
+    private fun wgPortOf(protocols: List<WindscribePortProtocol>): Int {
+        val ports = protocols.firstOrNull { it.isWireGuard }?.ports.orEmpty()
+        return when {
+            ports.isEmpty() -> WG_PORT
+            WG_PORT in ports -> WG_PORT
+            else -> ports.first()
         }
-        return WG_PORT
     }
 
     // ── transport ────────────────────────────────────────────────────────
@@ -372,6 +544,28 @@ class WindscribeApi {
             return out
         }
 
+        /** PortMap reply -> every advertised protocol with its ports. */
+        internal fun parsePortMap(data: JsonObject): List<WindscribePortProtocol> {
+            val entries = data["portmap"] as? JsonArray ?: return emptyList()
+            val out = mutableListOf<WindscribePortProtocol>()
+            for (entry in entries) {
+                val obj = entry as? JsonObject ?: continue
+                val rawName = obj.str("protocol").ifBlank { obj.str("heading") }
+                if (rawName.isBlank()) continue
+                val ports = (obj["ports"] as? JsonArray)
+                    ?.mapNotNull { (it as? JsonPrimitive)?.content?.toIntOrNull() }
+                    ?.filter { it in 1..65535 }
+                    ?.distinct().orEmpty()
+                val isWg = rawName.equals("wg", true) || rawName.equals("wireguard", true)
+                out += WindscribePortProtocol(
+                    name = if (isWg) "WireGuard" else rawName,
+                    ports = ports,
+                    isWireGuard = isWg,
+                )
+            }
+            return out
+        }
+
         /** Official WireguardUtil: SHA256(public key), first 32 bits masked into the CIDR. */
         internal fun clientAddressV4(publicKeyBase64: String, cidr: String): String {
             val parts = cidr.split('/')
@@ -496,6 +690,9 @@ private fun JsonObject.str(key: String): String =
 
 private fun JsonObject.int(key: String): Int =
     (this[key] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+
+private fun JsonObject.longOrNull(key: String): Long? =
+    (this[key] as? JsonPrimitive)?.content?.toLongOrNull()?.takeIf { it >= 0 }
 
 private fun JsonObject.objList(key: String): List<JsonObject> =
     (this[key] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()

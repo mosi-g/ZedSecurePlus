@@ -292,6 +292,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The Lantern edit sheet (shared UI) reads the core's fetched
+        // server list from here; shared code has no filesDir of its own.
+        dev.cluvex.zedsecure.platform.LanternServersFile.register(
+            java.io.File(filesDir, "lantern/servers.json").absolutePath,
+        )
         dev.cluvex.zedsecure.core.Ikev2CertBridgeAndroid.install(this)
         dev.cluvex.zedsecure.core.CertImportAndroid.installer = ::installCredential
         dev.cluvex.zedsecure.core.CertImportAndroid.install()

@@ -32,6 +32,7 @@ The Kotlin side treats the binary like any other core:
 | `-socks 127.0.0.1:10920` | mixed SOCKS5/HTTP inbound (`RADIANCE_SOCKS_ADDRESS`); the port is picked free near `LocalPorts.LANTERN` |
 | `-http`, `-sysdns`, `-localdns` | accepted for the upstream flag set; the `novpn` box owns HTTP and DNS |
 | `-configdir <filesDir>/lantern` | radiance data, logs and settings (`RADIANCE_DATA_PATH`, `RADIANCE_LOG_PATH`) |
+| `-server <tag>` | pin `ConnectVPN` to that one radiance server (a `tag` from `servers.json`, chosen in the profile's edit sheet); absent = `AutoSelectTag`. A pinned failure exits with an error naming the tag — no silent fallback to auto |
 | `-control` | stdin is held open; EOF stops the process |
 
 Stdout carries `[lantern] listening`, `[lantern] proxy ok`, `[lantern] error …` and
@@ -41,7 +42,8 @@ SOCKS port (90 s budget: first run fetches config and the server list) before th
 is bridged onto it.
 
 `cmd/zedlantern/main.go` drives the backend in-process (`NewLocalBackend` → `Start` →
-`ConnectVPN` with `AutoSelectTag`) rather than through `cmd/lantern`, which only builds
+`ConnectVPN` with `AutoSelectTag`, or the `-server` tag when the profile pins one)
+rather than through `cmd/lantern`, which only builds
 for desktop and does not expose a connect path on mobile. It seeds `device_id` in
 `settings.json` because radiance's account API rejects requests without one and will
 not generate one on Android.

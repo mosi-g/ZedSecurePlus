@@ -194,7 +194,12 @@ data class DeepLinkPreview(
             is ProfileSource.Psiphon -> "Psiphon"
             is ProfileSource.DnsTunnel -> if (source.settings.isVaydns) "VayDNS" else "DNSTT"
             is ProfileSource.Tor -> "Tor"
-            is ProfileSource.Lantern -> "Lantern"
+            is ProfileSource.Lantern ->
+                if (source.serverTag.isBlank() || source.serverLabel.isBlank()) {
+                    "Lantern"
+                } else {
+                    "Lantern · ${source.serverLabel}"
+                }
             is ProfileSource.Ssh -> "SSH"
             is ProfileSource.MasterDns -> "MasterDNS"
             is ProfileSource.OpenConnect -> "OpenConnect"

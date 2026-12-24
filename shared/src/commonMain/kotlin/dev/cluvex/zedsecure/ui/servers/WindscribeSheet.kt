@@ -2,64 +2,115 @@
 
 package dev.cluvex.zedsecure.ui.servers
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.cluvex.zedsecure.data.config.ConfigRepository
+import dev.cluvex.zedsecure.data.net.PingService
 import dev.cluvex.zedsecure.domain.config.WindscribeApi
+import dev.cluvex.zedsecure.domain.config.WindscribeCatalog
 import dev.cluvex.zedsecure.domain.config.WindscribeError
 import dev.cluvex.zedsecure.domain.config.WindscribeException
 import dev.cluvex.zedsecure.domain.config.WindscribeLogin
+import dev.cluvex.zedsecure.domain.config.WindscribeMeta
+import dev.cluvex.zedsecure.domain.config.WindscribeServer
+import dev.cluvex.zedsecure.domain.config.WindscribeSession
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
 import dev.cluvex.zedsecure.ui.components.PickerField
+import dev.cluvex.zedsecure.ui.platform.LocalPlatform
+import dev.cluvex.zedsecure.ui.platform.OfficialWebDialog
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 private enum class WindscribeMode { DIRECT, OVER_AETHER }
 
+private enum class WindscribeBusy { NONE, LOGIN, SERVERS, SAVE }
+
+private fun WindscribeServer.key(): String = "$hostname|$ip3"
+
+private fun modeOf(initialMode: String?, initialMeta: WindscribeMeta?): WindscribeMode = when {
+    initialMode != null -> if (initialMode.lowercase() in
+        setOf(WindscribeMeta.MODE_AETHER, "over_aether", "over-aether", "overaether")
+    ) WindscribeMode.OVER_AETHER else WindscribeMode.DIRECT
+    initialMeta?.overAether == true -> WindscribeMode.OVER_AETHER
+    else -> WindscribeMode.DIRECT
+}
+
 /**
- * Windscribe account sheet: username/password (+ optional 2FA), direct or
- * over-Aether, optional country. On save it logs in to Windscribe,
- * solves the ASCII captcha in-sheet when one is demanded, registers a
- * WireGuard key and stores the result through
- * [ConfigRepository.addWindscribe]. The password lives only in this
- * sheet's state for the duration of the login.
+ * Windscribe account sheet, Mlm-style: sign in (ASCII captcha and 2FA
+ * handled in-sheet), see the account details the Session reply carried,
+ * browse/search every server the account may use, TCP-test them, pick
+ * one, and save it as a single WireGuard profile through
+ * [ConfigRepository.addWindscribe]. Over-Aether is only a flag in the
+ * saved profile's meta — no chain profiles are shown. The password
+ * lives only in this sheet's state until the session is established.
+ *
+ * Edit wiring: pass [initialMeta] (WindscribeMeta.parse(profile.note)),
+ * [replaceId] = the existing profile id, and optionally
+ * [initialUsername] / [initialMode] ("direct" | "aether") /
+ * [initialSummary] to override the prefill/summary derived from the
+ * meta. [onAdded] fires after the profile is saved either way.
  */
 @Composable
 fun WindscribeSheet(
     repository: ConfigRepository,
+    initialUsername: String = "",
+    initialMode: String? = null,
+    initialSummary: String? = null,
+    initialMeta: WindscribeMeta? = null,
+    replaceId: String? = null,
     onDismiss: () -> Unit,
     onAdded: () -> Unit,
 ) {
@@ -70,6 +121,11 @@ fun WindscribeSheet(
         ) {
             WindscribePanel(
                 repository = repository,
+                initialUsername = initialUsername,
+                initialMode = initialMode,
+                initialSummary = initialSummary,
+                initialMeta = initialMeta,
+                replaceId = replaceId,
                 onAdded = onAdded,
                 showTitle = false,
                 modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp),
@@ -83,6 +139,11 @@ fun WindscribeSheet(
     ) {
         WindscribePanel(
             repository = repository,
+            initialUsername = initialUsername,
+            initialMode = initialMode,
+            initialSummary = initialSummary,
+            initialMeta = initialMeta,
+            replaceId = replaceId,
             onAdded = onAdded,
             showTitle = true,
             modifier = Modifier
@@ -97,27 +158,44 @@ fun WindscribeSheet(
 @Composable
 private fun WindscribePanel(
     repository: ConfigRepository,
+    initialUsername: String,
+    initialMode: String?,
+    initialSummary: String?,
+    initialMeta: WindscribeMeta?,
+    replaceId: String?,
     onAdded: () -> Unit,
     showTitle: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
     val api = remember { WindscribeApi() }
-    var username by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf(initialUsername.ifBlank { initialMeta?.username.orEmpty() }) }
     var password by remember { mutableStateOf("") }
     var twoFa by remember { mutableStateOf("") }
-    var country by remember { mutableStateOf("") }
-    var mode by remember { mutableStateOf(WindscribeMode.DIRECT) }
-    var busy by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf(modeOf(initialMode, initialMeta)) }
+    var busy by remember { mutableStateOf(WindscribeBusy.NONE) }
     var error by remember { mutableStateOf<String?>(null) }
     var captchaToken by remember { mutableStateOf<String?>(null) }
     var captchaArt by remember { mutableStateOf<String?>(null) }
     var captchaAnswer by remember { mutableStateOf("") }
+    var session by remember { mutableStateOf<WindscribeSession?>(null) }
+    var catalog by remember { mutableStateOf<WindscribeCatalog?>(null) }
+    var selectedKey by remember { mutableStateOf<String?>(null) }
+    var search by remember { mutableStateOf("") }
+    var sortFastest by remember { mutableStateOf(false) }
+    val pings = remember { mutableStateMapOf<String, Long>() }
+    var testing by remember { mutableStateOf(false) }
+    var testDone by remember { mutableStateOf(0) }
+    var testTotal by remember { mutableStateOf(0) }
+    var testJob by remember { mutableStateOf<Job?>(null) }
+    var showGoogleWeb by remember { mutableStateOf(false) }
+    var googleReached by remember { mutableStateOf(false) }
+    val platform = LocalPlatform.current
 
-    val countryValid = country.isBlank() ||
-        (country.trim().length == 2 && country.trim().all { it.isLetter() })
-    val canSubmit = !busy && username.isNotBlank() && password.isNotEmpty() && countryValid &&
+    val working = busy != WindscribeBusy.NONE
+    val canLogin = !working && session == null && username.isNotBlank() && password.isNotEmpty() &&
         (captchaToken == null || captchaAnswer.isNotBlank())
+    val selected = catalog?.servers?.firstOrNull { it.key() == selectedKey }
 
     fun fail(e: Throwable) {
         error = null
@@ -134,28 +212,48 @@ private fun WindscribePanel(
                     WindscribeError.KEY_LIMIT -> Res.string.windscribe_err_key_limit
                     WindscribeError.NO_SERVERS -> Res.string.windscribe_err_no_servers
                     WindscribeError.COUNTRY_UNAVAILABLE -> Res.string.windscribe_err_country
+                    WindscribeError.GOOGLE_SSO -> Res.string.windscribe_err_google
                     else -> Res.string.windscribe_err_config
                 },
             )
         }
     }
 
-    fun submit() {
-        if (!canSubmit) return
-        busy = true
+    suspend fun loadCatalog(active: WindscribeSession) {
+        busy = WindscribeBusy.SERVERS
+        try {
+            val loaded = api.fetchCatalog(active)
+            catalog = loaded
+            // Preselect the previously saved server on Edit, else the
+            // nearest/least-loaded entry the catalog is sorted by.
+            selectedKey = loaded.servers.firstOrNull { it.hostname == initialMeta?.hostname }?.key()
+                ?: loaded.servers.firstOrNull()?.key()
+            error = null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            fail(e)
+        } finally {
+            busy = WindscribeBusy.NONE
+        }
+    }
+
+    fun login() {
+        if (!canLogin) return
+        busy = WindscribeBusy.LOGIN
         error = null
         scope.launch {
             try {
-                val session = when (val token = captchaToken) {
-                    null -> when (val login = api.beginLogin(username, password, twoFa)) {
+                val established = when (val token = captchaToken) {
+                    null -> when (val result = api.beginLogin(username, password, twoFa)) {
                         is WindscribeLogin.Captcha -> {
-                            captchaToken = login.token
-                            captchaArt = login.asciiArt
+                            captchaToken = result.token
+                            captchaArt = result.asciiArt
                             captchaAnswer = ""
-                            busy = false
+                            busy = WindscribeBusy.NONE
                             return@launch
                         }
-                        is WindscribeLogin.Done -> login.session
+                        is WindscribeLogin.Done -> result.session
                     }
                     else -> try {
                         api.finishLogin(username, password, twoFa, token, captchaAnswer)
@@ -164,40 +262,121 @@ private fun WindscribePanel(
                         // Wrong/expired answer: fetch a fresh challenge in
                         // place, like the official app, instead of making
                         // the user start over from the password.
-                        when (val login = api.beginLogin(username, password, twoFa)) {
+                        when (val result = api.beginLogin(username, password, twoFa)) {
                             is WindscribeLogin.Captcha -> {
-                                captchaToken = login.token
-                                captchaArt = login.asciiArt
+                                captchaToken = result.token
+                                captchaArt = result.asciiArt
                                 captchaAnswer = ""
-                                busy = false
+                                busy = WindscribeBusy.NONE
                                 fail(e)
                                 return@launch
                             }
-                            is WindscribeLogin.Done -> login.session
+                            is WindscribeLogin.Done -> result.session
                         }
                     }
                 }
+                session = established
+                password = ""
+                twoFa = ""
+                captchaToken = null
+                captchaArt = null
+                captchaAnswer = ""
+                loadCatalog(established)
+            } catch (e: CancellationException) {
+                busy = WindscribeBusy.NONE
+                throw e
+            } catch (e: Exception) {
+                busy = WindscribeBusy.NONE
+                fail(e)
+            }
+        }
+    }
+
+    fun resetAccount() {
+        testJob?.cancel()
+        session = null
+        catalog = null
+        selectedKey = null
+        pings.clear()
+        sortFastest = false
+        search = ""
+        password = ""
+        twoFa = ""
+        error = null
+    }
+
+    fun testAll(targets: List<WindscribeServer>) {
+        if (targets.isEmpty() || testing) return
+        testJob?.cancel()
+        testing = true
+        testDone = 0
+        testTotal = targets.size
+        testJob = scope.launch {
+            try {
+                val permits = Semaphore(16)
+                targets.map { server ->
+                    async {
+                        // Honest label in the UI: a TCP connect to the
+                        // host on 443. WireGuard is UDP, so this proves
+                        // reachability/latency only, not the tunnel.
+                        val ms = permits.withPermit { PingService.tcpPing(server.hostname, 443) }
+                        pings[server.key()] = ms
+                        testDone++
+                    }
+                }.awaitAll()
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                testing = false
+            }
+        }
+    }
+
+    fun save() {
+        val active = session ?: return
+        val server = selected ?: return
+        val loaded = catalog ?: return
+        if (working) return
+        busy = WindscribeBusy.SAVE
+        error = null
+        scope.launch {
+            try {
+                val city = server.city.ifBlank { server.countryCode }
                 val provisioned = api.provision(
-                    session = session,
-                    countryCode = country,
-                    profileName = "Windscribe",
+                    session = active,
+                    server = server,
+                    wgPort = loaded.wgPort,
+                    profileName = "Windscribe · $city",
                 )
                 repository.addWindscribe(
                     server = provisioned.serverConfig,
                     countryCode = provisioned.countryCode,
                     overAether = mode == WindscribeMode.OVER_AETHER,
+                    meta = WindscribeMeta(
+                        username = active.username,
+                        premium = active.premium,
+                        city = server.city,
+                        hostname = server.hostname,
+                        overAether = mode == WindscribeMode.OVER_AETHER,
+                    ),
+                    replaceId = replaceId,
                 )
-                password = ""
-                busy = false
+                busy = WindscribeBusy.NONE
                 onAdded()
             } catch (e: CancellationException) {
-                busy = false
+                busy = WindscribeBusy.NONE
                 throw e
             } catch (e: Exception) {
-                busy = false
+                busy = WindscribeBusy.NONE
                 fail(e)
             }
         }
+    }
+
+    val summary = initialSummary ?: initialMeta?.let { meta ->
+        listOf(meta.username, meta.city, meta.hostname)
+            .filter { it.isNotBlank() }.joinToString(" · ")
+            .takeIf { it.isNotBlank() }
     }
 
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -213,96 +392,199 @@ private fun WindscribePanel(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        OutlinedTextField(
-            value = username,
-            onValueChange = { username = it },
-            label = { Text(stringResource(Res.string.windscribe_username)) },
-            singleLine = true,
-            enabled = !busy,
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.None,
-                autoCorrectEnabled = false,
-            ),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = password,
-            onValueChange = { password = it },
-            label = { Text(stringResource(Res.string.windscribe_password)) },
-            singleLine = true,
-            enabled = !busy,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Password,
-                autoCorrectEnabled = false,
-            ),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = twoFa,
-            onValueChange = { twoFa = it },
-            label = { Text(stringResource(Res.string.windscribe_2fa)) },
-            singleLine = true,
-            enabled = !busy,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Number,
-                autoCorrectEnabled = false,
-            ),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        PickerField(
-            label = stringResource(Res.string.windscribe_mode),
-            options = listOf(
-                WindscribeMode.DIRECT to stringResource(Res.string.windscribe_mode_direct),
-                WindscribeMode.OVER_AETHER to stringResource(Res.string.windscribe_mode_aether),
-            ),
-            selected = mode,
-            onSelect = { mode = it },
-        )
-        if (mode == WindscribeMode.OVER_AETHER) {
+        if (session == null && summary != null) {
             Text(
-                stringResource(Res.string.windscribe_mode_aether_hint),
+                stringResource(Res.string.windscribe_last, summary),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        OutlinedTextField(
-            value = country,
-            onValueChange = { country = it.uppercase().take(2) },
-            label = { Text(stringResource(Res.string.windscribe_country)) },
-            singleLine = true,
-            enabled = !busy,
-            isError = !countryValid,
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.Characters,
-                autoCorrectEnabled = false,
-            ),
-            modifier = Modifier.fillMaxWidth(),
-        )
 
-        val art = captchaArt
-        if (art != null) {
+        val activeSession = session
+        val activeCatalog = catalog
+        if (activeSession == null) {
+            OutlinedButton(
+                onClick = { showGoogleWeb = true },
+                enabled = !working,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+            ) {
+                Text(
+                    stringResource(Res.string.windscribe_google),
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
             Text(
-                stringResource(Res.string.windscribe_captcha_hint),
-                style = MaterialTheme.typography.bodyMedium,
+                stringResource(Res.string.windscribe_google_hint),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(
-                art,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                lineHeight = 11.sp,
+            if (googleReached) {
+                Text(
+                    stringResource(Res.string.windscribe_google_reached),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            OutlinedTextField(
+                value = username,
+                onValueChange = { username = it },
+                label = { Text(stringResource(Res.string.windscribe_username)) },
+                singleLine = true,
+                enabled = !working,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    autoCorrectEnabled = false,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
-                value = captchaAnswer,
-                onValueChange = { captchaAnswer = it },
-                label = { Text(stringResource(Res.string.windscribe_captcha_answer)) },
+                value = password,
+                onValueChange = { password = it },
+                label = { Text(stringResource(Res.string.windscribe_password)) },
                 singleLine = true,
-                enabled = !busy,
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                enabled = !working,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    autoCorrectEnabled = false,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
+            OutlinedTextField(
+                value = twoFa,
+                onValueChange = { twoFa = it },
+                label = { Text(stringResource(Res.string.windscribe_2fa)) },
+                singleLine = true,
+                enabled = !working,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    autoCorrectEnabled = false,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            ModePicker(mode = mode, onSelect = { mode = it })
+
+            val art = captchaArt
+            if (art != null) {
+                Text(
+                    stringResource(Res.string.windscribe_captcha_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                CaptchaDotMatrix(art)
+                OutlinedTextField(
+                    value = captchaAnswer,
+                    onValueChange = { captchaAnswer = it },
+                    label = { Text(stringResource(Res.string.windscribe_captcha_answer)) },
+                    singleLine = true,
+                    enabled = !working,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else {
+            AccountPanel(activeSession)
+            ModePicker(mode = mode, onSelect = { mode = it })
+            if (activeCatalog == null) {
+                // Signed in but the server list failed to load: retry the
+                // fetch with the live session instead of a fresh login.
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { scope.launch { loadCatalog(activeSession) } },
+                        enabled = !working,
+                    ) { Text(stringResource(Res.string.windscribe_retry_servers)) }
+                    TextButton(onClick = { resetAccount() }, enabled = !working) {
+                        Text(stringResource(Res.string.windscribe_other_account))
+                    }
+                }
+            } else {
+                val query = search.trim()
+                val filtered = if (query.isEmpty()) activeCatalog.servers else activeCatalog.servers.filter {
+                    it.countryCode.contains(query, ignoreCase = true) || it.city.contains(query, ignoreCase = true) ||
+                        it.nick.contains(query, ignoreCase = true) ||
+                        it.hostname.contains(query, ignoreCase = true)
+                }
+                Text(
+                    stringResource(Res.string.windscribe_servers, filtered.size),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    label = { Text(stringResource(Res.string.windscribe_search)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedButton(onClick = { testAll(filtered) }, enabled = !testing && filtered.isNotEmpty()) {
+                        Text(stringResource(Res.string.windscribe_test_all))
+                    }
+                    FilterChip(
+                        selected = !sortFastest,
+                        onClick = { sortFastest = false },
+                        label = { Text(stringResource(Res.string.windscribe_sort_default)) },
+                    )
+                    FilterChip(
+                        selected = sortFastest,
+                        onClick = { sortFastest = true },
+                        enabled = pings.isNotEmpty(),
+                        label = { Text(stringResource(Res.string.windscribe_sort_fastest)) },
+                    )
+                }
+                if (testing) {
+                    Text(
+                        stringResource(Res.string.windscribe_testing, testDone, testTotal),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    LinearProgressIndicator(
+                        progress = { if (testTotal == 0) 0f else testDone.toFloat() / testTotal },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Text(
+                    stringResource(Res.string.windscribe_test_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (filtered.isEmpty()) {
+                    Text(
+                        stringResource(Res.string.windscribe_no_match),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    ServerList(
+                        servers = filtered,
+                        wgPort = activeCatalog.wgPort,
+                        selectedKey = selectedKey,
+                        pings = pings,
+                        sortFastest = sortFastest,
+                        onSelect = { selectedKey = it.key() },
+                    )
+                }
+                val others = activeCatalog.protocols.filter { !it.isWireGuard }
+                if (others.isNotEmpty()) {
+                    val described = others.joinToString(", ") { protocol ->
+                        if (protocol.ports.isEmpty()) protocol.name
+                        else "${protocol.name} (${protocol.ports.take(6).joinToString(", ")})"
+                    }
+                    Text(
+                        stringResource(Res.string.windscribe_other_protocols, described),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = { resetAccount() }, enabled = !working) {
+                    Text(stringResource(Res.string.windscribe_other_account))
+                }
+            }
         }
 
         error?.let {
@@ -313,37 +595,362 @@ private fun WindscribePanel(
             )
         }
 
-        if (busy) {
+        if (working) {
             Text(
-                stringResource(Res.string.windscribe_working),
+                stringResource(
+                    when (busy) {
+                        WindscribeBusy.SERVERS -> Res.string.windscribe_loading_servers
+                        WindscribeBusy.SAVE -> Res.string.windscribe_saving
+                        else -> Res.string.windscribe_working
+                    },
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        val noir = dev.cluvex.zedsecure.ui.noir.Noir.active
-        if (noir) {
-            dev.cluvex.zedsecure.ui.noir.NoirButton(
-                text = stringResource(Res.string.windscribe_login),
-                onClick = { submit() },
-                kind = dev.cluvex.zedsecure.ui.noir.NoirButtonKind.Accent,
-                enabled = canSubmit,
-                height = 52.dp,
-                modifier = Modifier.fillMaxWidth(),
+        if (activeSession == null) {
+            PrimaryButton(
+                text = stringResource(Res.string.windscribe_sign_in),
+                enabled = canLogin,
+                busy = working,
+                onClick = { login() },
             )
+        } else if (activeCatalog != null) {
+            PrimaryButton(
+                text = stringResource(Res.string.windscribe_save),
+                enabled = !working && selected != null,
+                busy = working,
+                onClick = { save() },
+            )
+        }
+    }
+
+    if (showGoogleWeb) {
+        OfficialWebDialog(
+            url = WINSCRIBE_SIGNUP_URL,
+            title = stringResource(Res.string.windscribe_google_title),
+            body = stringResource(Res.string.windscribe_google_hint),
+            openInBrowserLabel = stringResource(Res.string.windscribe_google_open_browser),
+            closeLabel = stringResource(Res.string.action_close),
+            onOpenInBrowser = { platform.openUri(WINSCRIBE_SIGNUP_URL) },
+            onAccountPageReached = { googleReached = true },
+            onDismiss = { showGoogleWeb = false },
+        )
+    }
+}
+
+private const val WINSCRIBE_SIGNUP_URL = "https://windscribe.com/signup"
+
+@Composable
+private fun ModePicker(mode: WindscribeMode, onSelect: (WindscribeMode) -> Unit) {
+    PickerField(
+        label = stringResource(Res.string.windscribe_mode),
+        options = listOf(
+            WindscribeMode.DIRECT to stringResource(Res.string.windscribe_mode_direct),
+            WindscribeMode.OVER_AETHER to stringResource(Res.string.windscribe_mode_aether),
+        ),
+        selected = mode,
+        onSelect = onSelect,
+    )
+    if (mode == WindscribeMode.OVER_AETHER) {
+        Text(
+            stringResource(Res.string.windscribe_mode_aether_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun AccountPanel(session: WindscribeSession) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            stringResource(Res.string.windscribe_account),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                session.username,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                stringResource(
+                    if (session.premium) Res.string.windscribe_premium else Res.string.windscribe_free,
+                ),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+        if (session.isNewUser) {
+            Text(
+                stringResource(Res.string.windscribe_google_new),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        session.email?.let {
+            Text(stringResource(Res.string.windscribe_email, it), style = MaterialTheme.typography.bodyMedium)
+        }
+        val used = session.trafficUsedBytes
+        val max = session.trafficMaxBytes
+        when {
+            used != null && max != null -> Text(
+                stringResource(Res.string.windscribe_traffic, formatBytes(used), formatBytes(max)),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            used != null -> Text(
+                stringResource(Res.string.windscribe_traffic_used, formatBytes(used)),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            max != null -> Text(
+                stringResource(Res.string.windscribe_traffic_max, formatBytes(max)),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        session.plan?.let {
+            Text(stringResource(Res.string.windscribe_plan, it), style = MaterialTheme.typography.bodyMedium)
+        }
+        session.expiry?.let {
+            Text(stringResource(Res.string.windscribe_expiry, it), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
+private fun ServerList(
+    servers: List<WindscribeServer>,
+    wgPort: Int,
+    selectedKey: String?,
+    pings: Map<String, Long>,
+    sortFastest: Boolean,
+    onSelect: (WindscribeServer) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (sortFastest) {
+            val ordered = servers.sortedBy { server ->
+                when (val ms = pings[server.key()]) {
+                    null -> 1_000_000L
+                    -1L -> 2_000_000L
+                    else -> ms
+                }
+            }
+            items(ordered, key = { it.key() }) { server ->
+                ServerRow(server, wgPort, server.key() == selectedKey, pings[server.key()]) { onSelect(server) }
+            }
         } else {
-            Button(
-                enabled = canSubmit,
-                onClick = { submit() },
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-            ) {
-                if (busy) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.height(20.dp),
-                        strokeWidth = 2.dp,
+            val grouped = servers
+                .sortedWith(compareBy({ it.countryCode }, { it.city }, { it.load ?: 100 }, { it.hostname }))
+                .groupBy { it.countryCode }
+            grouped.forEach { (country, group) ->
+                item(key = "header-$country") {
+                    Text(
+                        country,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
                     )
-                } else {
-                    Text(stringResource(Res.string.windscribe_login), fontWeight = FontWeight.SemiBold)
+                }
+                items(group, key = { it.key() }) { server ->
+                    ServerRow(server, wgPort, server.key() == selectedKey, pings[server.key()]) { onSelect(server) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServerRow(
+    server: WindscribeServer,
+    wgPort: Int,
+    selected: Boolean,
+    pingMs: Long?,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                if (selected) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surfaceVariant,
+            )
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outlineVariant,
+                shape = shape,
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val title = listOf(server.countryCode, server.city, server.nick)
+                .filter { it.isNotBlank() }.distinct().joinToString(" · ")
+            Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+            val load = server.load?.let { " · " + stringResource(Res.string.windscribe_load, it) }.orEmpty()
+            Text(
+                "${server.hostname} · WireGuard :$wgPort$load",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            when {
+                pingMs == null -> Unit
+                pingMs < 0 -> Text(
+                    stringResource(Res.string.windscribe_ping_fail),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                else -> Text(
+                    stringResource(Res.string.windscribe_ping_ms, pingMs.toInt()),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            if (selected) {
+                Text(
+                    stringResource(Res.string.windscribe_selected),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrimaryButton(text: String, enabled: Boolean, busy: Boolean, onClick: () -> Unit) {
+    if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
+        dev.cluvex.zedsecure.ui.noir.NoirButton(
+            text = text,
+            onClick = onClick,
+            kind = dev.cluvex.zedsecure.ui.noir.NoirButtonKind.Accent,
+            enabled = enabled,
+            height = 52.dp,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    } else {
+        Button(
+            enabled = enabled,
+            onClick = onClick,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth().height(54.dp),
+        ) {
+            if (busy) {
+                CircularProgressIndicator(
+                    modifier = Modifier.height(20.dp),
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                Text(text, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+/** Human traffic size without locale formatting: 1.5 GB, 300 MB, … */
+private fun formatBytes(bytes: Long): String {
+    val units = listOf("B", "KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var unit = 0
+    while (value >= 1024 && unit < units.lastIndex) {
+        value /= 1024
+        unit++
+    }
+    val tenths = (value * 10 + 0.5).toLong()
+    val whole = tenths / 10
+    val fraction = tenths % 10
+    return if (fraction == 0L || unit == 0) "$whole ${units[unit]}"
+        else "$whole.$fraction ${units[unit]}"
+}
+
+
+/**
+ * The ASCII captcha as a dot matrix instead of monospace text: every
+ * art cell is subdivided into a denser grid of smaller dots, bilinearly
+ * interpolated from the cell occupancy so digit edges come out smooth
+ * and readable rather than blocky. The most common character is the
+ * background (usually space, sometimes a dot), everything else is ink.
+ */
+@Composable
+private fun CaptchaDotMatrix(art: String) {
+    val lines = remember(art) { art.trim('\n', '\r').lines() }
+    val rows = lines.size
+    val cols = lines.maxOfOrNull { it.length } ?: 0
+    if (rows == 0 || cols == 0) return
+    val occupancy = remember(art) {
+        val background = lines.joinToString("").groupingBy { it }.eachCount()
+            .maxByOrNull { it.value }?.key ?: ' '
+        FloatArray(rows * cols) { index ->
+            val line = lines[index / cols]
+            val col = index % cols
+            if (col < line.length && line[col] != background) 1f else 0f
+        }
+    }
+    val dotColor = MaterialTheme.colorScheme.onSurface
+    val shape = RoundedCornerShape(14.dp)
+    Canvas(
+        Modifier
+            .fillMaxWidth()
+            // Monospace cells are taller than wide; keep that proportion
+            // so the digits are not stretched.
+            .aspectRatio((cols * 0.62f) / rows)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(10.dp),
+    ) {
+        val subdivide = 3
+        val subCols = cols * subdivide
+        val subRows = rows * subdivide
+        val stepX = size.width / subCols
+        val stepY = size.height / subRows
+        // Smaller dots on the denser grid: radius well under half the
+        // spacing, so neighbouring dots stay separate points.
+        val radius = minOf(stepX, stepY) * 0.34f
+        fun sample(col: Float, row: Float): Float {
+            val x0 = col.toInt().coerceIn(0, cols - 1)
+            val y0 = row.toInt().coerceIn(0, rows - 1)
+            val x1 = (x0 + 1).coerceAtMost(cols - 1)
+            val y1 = (y0 + 1).coerceAtMost(rows - 1)
+            val fx = (col - x0).coerceIn(0f, 1f)
+            val fy = (row - y0).coerceIn(0f, 1f)
+            val top = occupancy[y0 * cols + x0] * (1 - fx) + occupancy[y0 * cols + x1] * fx
+            val bottom = occupancy[y1 * cols + x0] * (1 - fx) + occupancy[y1 * cols + x1] * fx
+            return top * (1 - fy) + bottom * fy
+        }
+        for (subRow in 0 until subRows) {
+            val gridRow = (subRow + 0.5f) / subdivide - 0.5f
+            for (subCol in 0 until subCols) {
+                val gridCol = (subCol + 0.5f) / subdivide - 0.5f
+                if (sample(gridCol, gridRow) > 0.38f) {
+                    drawCircle(
+                        color = dotColor,
+                        radius = radius,
+                        center = Offset((subCol + 0.5f) * stepX, (subRow + 0.5f) * stepY),
+                    )
                 }
             }
         }

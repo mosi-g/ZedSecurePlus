@@ -66,7 +66,11 @@ class StartPlanner(context: Context) {
         }
         val profile = (shape as? ConfigRepository.AetherShape.Replaced)?.profile ?: opened
         val aetherChain = shape as? ConfigRepository.AetherShape.Chained
-        if (profile.isAether && !AetherController.isSupported(appContext)) {
+        // The Aether engine may be the profile itself or only the carrier
+        // of an over-Aether Psiphon/Tor/Windscribe chain.
+        if ((profile.isAether || aetherChain?.outer?.isAether == true) &&
+            !AetherController.isSupported(appContext)
+        ) {
             return Plan.Failure(appContext.getString(R.string.aether_missing))
         }
         if (profile.isLantern && !LanternController.isSupported(appContext)) {
@@ -173,7 +177,13 @@ class StartPlanner(context: Context) {
             }.toString()
         }
         if (profile.isTor) return "tor"
-        if (profile.isLantern) return "lantern"
+        // The selection travels as the engine config: blank tag = auto,
+        // a tag pins the core to that one radiance server (-server).
+        profile.lanternSettings()?.let {
+            return kotlinx.serialization.json.Json.encodeToString(
+                ProfileSource.Lantern.serializer(), it,
+            )
+        }
         profile.aetherSettings()?.let {
             return kotlinx.serialization.json.Json.encodeToString(
                 dev.cluvex.zedsecure.domain.config.AetherProfile.serializer(), it,

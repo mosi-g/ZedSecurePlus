@@ -41,6 +41,7 @@ fun PsiphonSheet(
     onSave: (name: String, PsiphonProfile) -> Unit,
 ) {
     var name by remember { mutableStateOf(initialName) }
+    var overAether by remember { mutableStateOf(initial?.overAether ?: false) }
     var country by remember { mutableStateOf(initial?.country ?: "") }
     // Normalize so legacy/unknown saved modes land on a picker option.
     var mode by remember {
@@ -79,6 +80,10 @@ fun PsiphonSheet(
                 label = { Text(stringResource(Res.string.manual_remark)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
+            )
+            OverAetherPicker(
+                overAether = overAether,
+                onSelect = { overAether = it },
             )
             PsiphonCountryField(
                 selected = country,
@@ -149,6 +154,7 @@ fun PsiphonSheet(
                             cdnIps = cdnIps.trim(),
                             cdnSni = cdnSni.trim(),
                             workers = workers,
+                            overAether = overAether,
                         ),
                     )
                 },

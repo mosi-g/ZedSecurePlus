@@ -176,8 +176,10 @@ class AppAiBridge(
 
                 "lantern" -> {
                     repository.addLantern(label)
-                    "created the Lantern server \"$label\". Lantern picks its own servers; " +
-                        "the first connection can take a while."
+                    "created the Lantern server \"$label\" on Auto. Lantern picks its own " +
+                        "servers; the first connection can take a while. After it has " +
+                        "connected once, its edit sheet can test the fetched servers and " +
+                        "pin one."
                 }
 
                 "ssh" -> {

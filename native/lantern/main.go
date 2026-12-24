@@ -89,6 +89,10 @@ func main() {
 	args := os.Args[1:]
 	socks := flagValue(args, "-socks")
 	configDir := flagValue(args, "-configdir")
+	// -server <tag> pins the connect to that one radiance server (the
+	// tag from servers.json, chosen in the profile's edit sheet);
+	// absent or empty means radiance auto-selects.
+	serverTag := flagValue(args, "-server")
 	control := hasFlag(args, "-control")
 	if configDir == "" {
 		configDir = "."
@@ -145,7 +149,18 @@ func main() {
 
 	be.Start()
 
-	if err := be.ConnectVPN(ctx, vpn.AutoSelectTag); err != nil {
+	tag := vpn.AutoSelectTag
+	if serverTag != "" {
+		tag = serverTag
+		// Say which server was pinned, so a failure below is honestly
+		// attributable to the selection — there is no silent fallback
+		// to auto-select when a pinned server does not connect.
+		emit("selected server " + serverTag)
+	}
+	if err := be.ConnectVPN(ctx, tag); err != nil {
+		if serverTag != "" {
+			failed(fmt.Errorf("selected server %s: %w", serverTag, err))
+		}
 		failed(err)
 	}
 	defer be.DisconnectVPN()

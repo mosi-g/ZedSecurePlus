@@ -657,10 +657,65 @@ class ConfigRepository(private val store: KeyValueStore) {
         data class Chained(val inner: VpnProfile, val outer: VpnProfile) : AetherShape
     }
 
+    /**
+     * Whether this tunnel carries its own over-Aether switch (Psiphon /
+     * Tor today). Windscribe's note-meta mode is checked separately in
+     * [aetherShape]; a future tunnel kind adds its branch here.
+     */
+    private fun runsOverAether(profile: VpnProfile): Boolean = when (val src = profile.source) {
+        is ProfileSource.Psiphon -> src.settings.overAether
+        is ProfileSource.Tor -> src.overAether
+        else -> false
+    }
+
+    /**
+     * The Aether carrier for an over-Aether tunnel: the user's existing
+     * Aether profile when there is one, otherwise a synthetic default
+     * Aether profile that is NOT added to the profiles list.
+     */
+    private fun aetherCarrierFor(profile: VpnProfile, syntheticId: String): VpnProfile =
+        _profiles.value.firstOrNull { it.isAether && it.id != profile.id }
+            ?: VpnProfile.fromAether(
+                settings = dev.cluvex.zedsecure.domain.config.AetherProfile().normalized(),
+                id = syntheticId,
+                addedAt = profile.addedAt,
+                name = "Aether",
+            )
+
     fun aetherShape(profile: VpnProfile): AetherShape {
-        // Aether always runs alone. Psiphon / Tor / another profile around it
-        // is a chain or cross-engine profile, which the planners already
-        // handle for every tunnel kind, Aether included.
+        // Psiphon / Tor over-Aether: the switch lives inside the tunnel
+        // profile itself, so it is wrapped here, internally, and the list
+        // never shows a chain config. Both inners canDialThroughProxy
+        // (Psiphon takes an upstream SOCKS, Tor an upstream proxy) and
+        // Aether canCarryChain, so the planners' cross-chain wrapper runs
+        // them exactly like a hand-built cross-chain.
+        if (runsOverAether(profile)) {
+            val outer = aetherCarrierFor(profile, syntheticId = "over-aether-carrier")
+            if (!outer.canCarryChain) {
+                throw CrossChainUnsupportedException(CrossChainUnsupportedException.CARRIER, outer.name)
+            }
+            if (!profile.canDialThroughProxy) {
+                throw CrossChainUnsupportedException(CrossChainUnsupportedException.DIALER, profile.name)
+            }
+            udpMismatch(profile, outer)?.let { throw it }
+            return AetherShape.Chained(inner = profile, outer = outer)
+        }
+        // Windscribe over-Aether: the profile is a single WireGuard link
+        // whose note meta carries mode=aether (see WindscribeMeta). It is
+        // wrapped here, internally, so the list never shows a cross-chain
+        // plus inner/outer profiles. The carrier is the user's existing
+        // Aether profile when there is one, otherwise a synthetic default
+        // Aether profile that is NOT added to the list. Aether's SOCKS
+        // relays UDP (carrierRelaysUdp), so the WireGuard inner dials
+        // through it exactly as the old visible cross-chain did.
+        val windscribe = dev.cluvex.zedsecure.domain.config.WindscribeMeta.parse(profile.note)
+        if (windscribe != null && windscribe.overAether && !profile.isAether && !profile.isCrossChain) {
+            val outer = aetherCarrierFor(profile, syntheticId = "windscribe-aether-carrier")
+            return AetherShape.Chained(inner = profile, outer = outer)
+        }
+        // Aether itself always runs alone. Psiphon / Tor / another profile
+        // around it is a chain or cross-engine profile, which the planners
+        // already handle for every tunnel kind, Aether included.
         return AetherShape.Alone
     }
 
@@ -852,8 +907,8 @@ class ConfigRepository(private val store: KeyValueStore) {
         return when (val src = payload.source) {
             is ProfileSource.Psiphon -> { addPsiphon(src.settings, name); 1 }
             is ProfileSource.DnsTunnel -> { addDnsTunnel(src.settings, name); 1 }
-            is ProfileSource.Tor -> { addTor(name); 1 }
-            is ProfileSource.Lantern -> { addLantern(name); 1 }
+            is ProfileSource.Tor -> { addTor(name, overAether = src.overAether); 1 }
+            is ProfileSource.Lantern -> { addLantern(name, src.serverTag, src.serverLabel); 1 }
             is ProfileSource.Ssh -> { addSsh(src.settings, name); 1 }
             is ProfileSource.MasterDns -> { addMasterDns(src.settings, name); 1 }
             is ProfileSource.OpenConnect -> { addOpenConnect(src.settings, name); 1 }
@@ -1014,79 +1069,125 @@ class ConfigRepository(private val store: KeyValueStore) {
         return profile
     }
 
-    fun addTor(name: String): VpnProfile {
+    /**
+     * Adds a Tor profile, or edits the one with [id] in place (same id
+     * and addedAt, ping/traffic carried over) when the Tor sheet saves a
+     * name / direct-vs-over-Aether choice.
+     */
+    fun addTor(name: String, overAether: Boolean = false, id: String? = null): VpnProfile {
+        val existing = id?.let { profile(it) }
         val profile = VpnProfile.fromTor(
-            id = newId(),
-            addedAt = currentTimeMillis(),
+            id = existing?.id ?: newId(),
+            addedAt = existing?.addedAt ?: currentTimeMillis(),
             name = name,
-        )
-        _profiles.value = listOf(profile) + _profiles.value
-        persistProfiles()
-        if (_activeId.value == null) setActive(profile.id)
-        return profile
-    }
-
-    fun addLantern(name: String): VpnProfile {
-        val profile = VpnProfile.fromLantern(
-            id = newId(),
-            addedAt = currentTimeMillis(),
-            name = name,
-        )
-        _profiles.value = listOf(profile) + _profiles.value
+            overAether = overAether,
+        ).let { carryOver(existing, it) }
+        _profiles.value = if (existing != null) {
+            _profiles.value.map { if (it.id == profile.id) profile else it }
+        } else {
+            listOf(profile) + _profiles.value
+        }
         persistProfiles()
         if (_activeId.value == null) setActive(profile.id)
         return profile
     }
 
     /**
-     * Windscribe lands as a plain WireGuard link profile (the account
+     * Adds a Lantern profile, or edits the one with [id] in place (same
+     * id and addedAt, ping/traffic carried over) when the edit sheet
+     * saves a name/server selection. A blank [serverTag] is auto-select.
+     */
+    fun addLantern(
+        name: String,
+        serverTag: String = "",
+        serverLabel: String = "",
+        id: String? = null,
+    ): VpnProfile {
+        val existing = id?.let { profile(it) }
+        val profile = VpnProfile.fromLantern(
+            id = existing?.id ?: newId(),
+            addedAt = existing?.addedAt ?: currentTimeMillis(),
+            name = name,
+            serverTag = serverTag,
+            serverLabel = serverLabel,
+        ).let { carryOver(existing, it) }
+        _profiles.value = if (existing != null) {
+            _profiles.value.map { if (it.id == profile.id) profile else it }
+        } else {
+            listOf(profile) + _profiles.value
+        }
+        persistProfiles()
+        if (_activeId.value == null) setActive(profile.id)
+        return profile
+    }
+
+    /**
+     * Windscribe lands as ONE plain WireGuard link profile (the account
      * login already happened in the sheet; no password or session is
-     * stored). Direct mode activates it. Over-Aether mode wraps it in a
-     * cross-chain whose carrier is the existing Aether profile, or a new
-     * default one when there is none: Aether's SOCKS relays UDP
-     * (carrierRelaysUdp), so the WireGuard inner can dial through it.
-     * The created profile becomes active either way.
+     * stored), in both modes. Over-Aether is only the mode flag inside
+     * the [meta] note string: [aetherShape] wraps the profile in Aether
+     * internally at start time, so no cross-chain / inner / outer
+     * profiles ever appear in the list.
+     *
+     * With [replaceId] (Edit) the profile is replaced in place, keeping
+     * its id, position, traffic counters and a user-chosen name that
+     * does not start with "Windscribe". Replacing an old-style visible
+     * Windscribe cross-chain collapses it into the single profile (same
+     * id as the old cross-chain) and drops its now-orphaned inner
+     * profile; the user's Aether profile is left untouched. An unknown
+     * [replaceId] simply adds. The saved profile becomes active.
      */
     fun addWindscribe(
         server: ServerConfig,
         countryCode: String?,
         overAether: Boolean,
+        meta: dev.cluvex.zedsecure.domain.config.WindscribeMeta? = null,
+        replaceId: String? = null,
     ): VpnProfile {
-        val inner = VpnProfile.fromAnyLink(
+        val existing = replaceId?.let { profile(it) }
+        val effectiveMeta = meta?.copy(overAether = overAether)
+            ?: dev.cluvex.zedsecure.domain.config.WindscribeMeta(
+                username = "", premium = false, city = "",
+                hostname = server.address, overAether = overAether,
+            ).takeIf { overAether }
+        val built = VpnProfile.fromAnyLink(
             link = ShareLink.build(server),
-            id = newId(),
-            addedAt = currentTimeMillis(),
-            name = server.remark,
-        ).copy(countryCode = countryCode?.takeIf { it.length == 2 })
-        inner.toXrayConfigJson()
-        if (!overAether) {
-            _profiles.value = listOf(inner) + _profiles.value
-            persistProfiles()
-            setActive(inner.id)
-            return inner
+            id = existing?.id ?: newId(),
+            addedAt = existing?.addedAt ?: currentTimeMillis(),
+            name = existing?.name?.takeIf { !it.startsWith("Windscribe") } ?: server.remark,
+        ).let {
+            // Carry counters/subscription from the replaced profile, but
+            // country, note and ping describe the NEW server.
+            carryOver(existing, it).copy(
+                countryCode = countryCode?.takeIf { code -> code.length == 2 },
+                note = effectiveMeta?.encode(),
+                lastPingMs = null,
+            )
         }
-        val existingOuter = _profiles.value.firstOrNull { it.isAether }
-        val outer = existingOuter ?: VpnProfile.fromAether(
-            settings = dev.cluvex.zedsecure.domain.config.AetherProfile().normalized(),
-            id = newId(),
-            addedAt = currentTimeMillis(),
-            name = "Aether",
-        )
-        udpMismatch(inner, outer)?.let { throw it }
-        val cross = VpnProfile.fromCrossChain(
-            innerId = inner.id,
-            outerId = outer.id,
-            id = newId(),
-            addedAt = currentTimeMillis(),
-            name = "Windscribe over Aether",
-            innerName = inner.name,
-            outerName = outer.name,
-        ).copy(countryCode = inner.countryCode)
-        val added = if (existingOuter == null) listOf(cross, inner, outer) else listOf(cross, inner)
-        _profiles.value = added + _profiles.value
+        built.toXrayConfigJson()
+        if (existing == null) {
+            _profiles.value = listOf(built) + _profiles.value
+        } else {
+            // Old-style cross-chain: its inner is orphaned by the collapse.
+            val orphanInnerId = existing.crossChainSettings()?.first
+                ?.takeIf { innerId ->
+                    _profiles.value.none { other ->
+                        other.id != existing.id &&
+                            (other.crossChainSettings()?.let { innerId == it.first || innerId == it.second } == true ||
+                                other.proxyChainSettings()?.contains(innerId) == true)
+                    }
+                }
+            _profiles.value = _profiles.value.mapNotNull { current ->
+                when (current.id) {
+                    existing.id -> built
+                    orphanInnerId -> null
+                    else -> current
+                }
+            }
+        }
         persistProfiles()
-        setActive(cross.id)
-        return cross
+        setActive(built.id)
+        return built
     }
 
     fun update(profile: VpnProfile) {

@@ -689,4 +689,5 @@
     <string name="lantern_stopped">هستهٔ Lantern متوقف شد</string>
     <string name="lantern_timeout">Lantern در زمان مقرر سرور سالمی پیدا نکرد. اتصال را بررسی کنید و دوباره تلاش کنید.</string>
     <string name="lantern_failed_reason">Lantern: %1$s</string>
+    <string name="lantern_selected_failed">سرور انتخاب‌شدهٔ Lantern وصل نشد (%1$s). در صفحهٔ ویرایش پروفایل، «خودکار» یا سرور دیگری را انتخاب کنید.</string>
 </resources>

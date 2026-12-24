@@ -159,12 +159,15 @@ internal object IosPlanner {
 
         suspend fun single(profile: VpnProfile): TunnelRequest {
             val named = base.copy(remark = profile.name)
+            // Over-Aether tunnels (the Psiphon/Tor switch, Windscribe
+            // meta) chain internally over Aether; chain() already runs a
+            // Psiphon/Tor inner through the carrier's SOCKS port.
+            when (val shape = config.aetherShape(profile)) {
+                is ConfigRepository.AetherShape.Replaced -> return single(shape.profile)
+                is ConfigRepository.AetherShape.Chained -> return chain(profile.name, shape.inner, shape.outer)
+                ConfigRepository.AetherShape.Alone -> Unit
+            }
             profile.aetherSettings()?.let { aether ->
-                when (val shape = config.aetherShape(profile)) {
-                    is ConfigRepository.AetherShape.Replaced -> return single(shape.profile)
-                    is ConfigRepository.AetherShape.Chained -> return chain(profile.name, shape.inner, shape.outer)
-                    ConfigRepository.AetherShape.Alone -> Unit
-                }
                 return named.copy(
                     kind = VpnManager.KIND_AETHER,
                     engine = TunnelRequest.ENGINE_AETHER,

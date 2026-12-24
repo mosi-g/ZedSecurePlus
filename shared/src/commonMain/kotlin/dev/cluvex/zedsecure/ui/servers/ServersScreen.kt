@@ -377,6 +377,7 @@ fun ServersScreen(
     var qrTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showCustomJson by remember { mutableStateOf(false) }
     var showPsiphon by remember { mutableStateOf(false) }
+    var showTor by remember { mutableStateOf(false) }
     var showWindscribe by remember { mutableStateOf(false) }
     var showDnsTunnel by remember { mutableStateOf(false) }
     var showMasterDns by remember { mutableStateOf(false) }
@@ -1745,9 +1746,7 @@ fun ServersScreen(
             },
             onTor = {
                 showAddSheet = false
-                repository.addTor("Tor")
-
-                toastRes(Res.string.tor_added)
+                showTor = true
             },
             onSsh = {
                 showAddSheet = false
@@ -1918,6 +1917,18 @@ fun ServersScreen(
         )
     }
 
+    if (showTor) {
+        TorSheet(
+            onDismiss = { showTor = false },
+            onSave = { name, overAether ->
+                showTor = false
+                repository.addTor(name, overAether = overAether)
+                toastRes(Res.string.tor_added)
+                onServerActivated()
+            },
+        )
+    }
+
     if (showSubs) {
         SubscriptionsSheet(
             repository = repository,
@@ -1993,7 +2004,22 @@ fun ServersScreen(
                     ?.let { dev.cluvex.zedsecure.domain.config.SingBoxLinks.fragmentExtras(it) }
             }
         }
+        val windscribeMeta = remember(target.id) {
+            dev.cluvex.zedsecure.domain.config.WindscribeMeta.parse(target.note)
+        }
         when {
+            windscribeMeta != null || target.name.contains("Windscribe", ignoreCase = true) -> {
+                WindscribeSheet(
+                    repository = repository,
+                    initialMeta = windscribeMeta,
+                    replaceId = target.id,
+                    onDismiss = { editTarget = null },
+                    onAdded = {
+                        toastRes(Res.string.saved)
+                        editTarget = null
+                    },
+                )
+            }
             singBoxFormLink != null -> {
                 ManualConfigSheet(
                     initialSingBoxLink = singBoxFormLink,
@@ -2077,6 +2103,18 @@ fun ServersScreen(
                     },
                 )
             }
+            target.isLantern -> {
+                LanternSheet(
+                    initial = target.lanternSettings(),
+                    initialName = target.name,
+                    onDismiss = { editTarget = null },
+                    onSave = { name, serverTag, serverLabel ->
+                        repository.addLantern(name, serverTag, serverLabel, id = target.id)
+                        toastRes(Res.string.saved)
+                        editTarget = null
+                    },
+                )
+            }
             target.isPsiphon -> {
                 PsiphonSheet(
                     initial = target.psiphonSettings(),
@@ -2084,6 +2122,18 @@ fun ServersScreen(
                     onDismiss = { editTarget = null },
                     onSave = { name, settings ->
                         repository.addPsiphon(settings, name, id = target.id)
+                        toastRes(Res.string.saved)
+                        editTarget = null
+                    },
+                )
+            }
+            target.isTor -> {
+                TorSheet(
+                    initialName = target.name,
+                    initialOverAether = target.torSettings()?.overAether ?: false,
+                    onDismiss = { editTarget = null },
+                    onSave = { name, overAether ->
+                        repository.addTor(name, overAether = overAether, id = target.id)
                         toastRes(Res.string.saved)
                         editTarget = null
                     },

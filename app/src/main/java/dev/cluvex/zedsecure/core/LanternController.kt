@@ -43,16 +43,34 @@ class LanternController(context: Context) {
     @Volatile private var listening = false
     @Volatile private var socksPort: Int = 0
 
+    /** The pinned radiance server tag for this run; blank = auto-select. */
+    @Volatile private var serverTag: String = ""
+
     val isRunning: Boolean
         get() = process?.let { p -> runCatching { p.exitValue(); false }.getOrDefault(true) } ?: false
 
-    fun start(socksPort: Int, httpPort: Int): Boolean {
+    /**
+     * Starts the core. A non-blank [serverTag] pins it to that one
+     * radiance server (`-server <tag>`); blank lets radiance auto-select.
+     * A pinned server that fails is reported as exactly that — the core
+     * is never silently restarted on auto behind the user's back.
+     */
+    fun start(socksPort: Int, httpPort: Int, serverTag: String = ""): Boolean {
         stop()
         stopping = false
         listening = false
         failure = null
         failureText = ""
         this.socksPort = socksPort
+        this.serverTag = serverTag.trim()
+        Log.i(
+            TAG,
+            if (this.serverTag.isBlank()) {
+                "starting with auto server selection"
+            } else {
+                "starting pinned to selected server ${this.serverTag}"
+            },
+        )
         val bin = binary(appContext)
         if (!bin.isFile || !bin.canExecute()) {
             failure = Failure.Missing
@@ -72,7 +90,11 @@ class LanternController(context: Context) {
             // only accepted, not applied.
             "-sysdns", dns.joinToString(","),
             "-localdns", dns.firstOrNull { !it.startsWith("[") } ?: dns.first(),
-        )
+        ) + if (this.serverTag.isBlank()) {
+            emptyList()
+        } else {
+            listOf("-server", this.serverTag)
+        }
         return runCatching {
             val pb = ProcessBuilder(cmd).directory(dir).redirectErrorStream(true)
             pb.environment()["TMPDIR"] = tmp.absolutePath
@@ -116,7 +138,12 @@ class LanternController(context: Context) {
             }
             runCatching { Thread.sleep(POLL_MS) }
         }
-        if (failure == null && !stopping) failure = Failure.Timeout
+        if (failure == null && !stopping) {
+            failure = Failure.Timeout
+            if (serverTag.isNotBlank()) {
+                Log.e(TAG, "selected server $serverTag carried no traffic in time; not falling back to auto")
+            }
+        }
         return false
     }
 
@@ -134,15 +161,24 @@ class LanternController(context: Context) {
         }
     }
 
-    fun failureMessage(): String = when (failure) {
-        Failure.Missing -> appContext.getString(R.string.lantern_missing)
-        Failure.Timeout -> appContext.getString(R.string.lantern_timeout)
-        Failure.Exited, null ->
-            if (failureText.isNotBlank()) {
-                appContext.getString(R.string.lantern_failed_reason, failureText.take(200))
-            } else {
-                appContext.getString(R.string.lantern_stopped)
-            }
+    fun failureMessage(): String {
+        // A pinned server failing is its own honest message: the user
+        // chose that server, so say it did not connect (with the core's
+        // reason when it gave one) instead of a generic timeout.
+        if (serverTag.isNotBlank() && (failure == Failure.Timeout || failure == Failure.Exited)) {
+            val base = appContext.getString(R.string.lantern_selected_failed, serverTag)
+            return if (failureText.isNotBlank()) "$base\n${failureText.take(200)}" else base
+        }
+        return when (failure) {
+            Failure.Missing -> appContext.getString(R.string.lantern_missing)
+            Failure.Timeout -> appContext.getString(R.string.lantern_timeout)
+            Failure.Exited, null ->
+                if (failureText.isNotBlank()) {
+                    appContext.getString(R.string.lantern_failed_reason, failureText.take(200))
+                } else {
+                    appContext.getString(R.string.lantern_stopped)
+                }
+        }
     }
 
     /** The resolvers of the network the phone is on right now, before the tunnel exists. */

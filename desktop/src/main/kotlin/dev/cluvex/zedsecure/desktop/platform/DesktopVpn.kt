@@ -102,6 +102,17 @@ object DesktopVpn {
         runMode = settingsProvider().runMode
         dev.cluvex.zedsecure.domain.config.ImportedListeners.report(profile)
 
+        // Over-Aether tunnels (the Psiphon/Tor switch, Windscribe meta)
+        // chain internally over Aether; startChain already runs a
+        // Psiphon/Tor inner through the carrier's SOCKS port.
+        val shape = runCatching { config.aetherShape(profile) }.getOrElse {
+            VpnManager.onError(it.message ?: "This profile cannot start"); return
+        }
+        if (shape is ConfigRepository.AetherShape.Chained) {
+            startChain(profile.name, shape.inner, shape.outer)
+            return
+        }
+
         when {
             profile.sniSpoofSettings() != null ->
                 VpnManager.onError("SNI spoofing needs a rooted Android device; it is not available on desktop yet")

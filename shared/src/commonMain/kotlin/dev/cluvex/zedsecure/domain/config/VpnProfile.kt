@@ -30,15 +30,25 @@ sealed interface ProfileSource {
     @SerialName("dns_tunnel")
     data class DnsTunnel(val settings: DnsTunnelProfile) : ProfileSource
 
+    // [overAether] runs Tor itself inside the Aether tunnel (the planners
+    // chain it over Aether internally; no chain profile is shown). It
+    // defaults to false so profiles saved when this was a bare object
+    // (`{}`) still decode, as direct.
     @Serializable
     @SerialName("tor")
-    data object Tor : ProfileSource
+    data class Tor(val overAether: Boolean = false) : ProfileSource
 
-    // Lantern (radiance) needs no user settings: the core picks its own
-    // servers, so like Tor this is a bare object.
+    // Lantern (radiance) fetches its own server list. A blank [serverTag]
+    // means auto-select (the core picks); a tag pins the profile to that
+    // one radiance server, [serverLabel] being its location label at pick
+    // time for display. Both default blank so profiles saved when this
+    // was a bare object (`{}`) still decode, as auto.
     @Serializable
     @SerialName("lantern")
-    data object Lantern : ProfileSource
+    data class Lantern(
+        val serverTag: String = "",
+        val serverLabel: String = "",
+    ) : ProfileSource
 
     @Serializable
     @SerialName("ssh")
@@ -178,7 +188,11 @@ data class VpnProfile(
 
     val isDnsBasedTunnel: Boolean get() = isDnsTunnel || isMasterDns
 
+    fun lanternSettings(): ProfileSource.Lantern? = source as? ProfileSource.Lantern
+
     fun psiphonSettings(): PsiphonProfile? = (source as? ProfileSource.Psiphon)?.settings
+
+    fun torSettings(): ProfileSource.Tor? = source as? ProfileSource.Tor
 
     fun dnsTunnelSettings(): DnsTunnelProfile? = (source as? ProfileSource.DnsTunnel)?.settings
 
@@ -380,7 +394,7 @@ data class VpnProfile(
             protocol = "PSIPHON",
             address = "psiphon",
             port = 0,
-            transportLabel = "Psiphon",
+            transportLabel = if (settings.overAether) "Psiphon · Aether" else "Psiphon",
             source = ProfileSource.Psiphon(settings),
             addedAt = addedAt,
             countryCode = settings.country.takeIf { it.isNotBlank() }?.uppercase(),
@@ -504,25 +518,40 @@ data class VpnProfile(
             )
         }
 
-        fun fromTor(id: String, addedAt: Long, name: String): VpnProfile = VpnProfile(
+        fun fromTor(
+            id: String,
+            addedAt: Long,
+            name: String,
+            overAether: Boolean = false,
+        ): VpnProfile = VpnProfile(
             id = id,
             name = name.ifBlank { "Tor" },
             protocol = "TOR",
             address = "tor",
             port = 0,
-            transportLabel = "Tor",
-            source = ProfileSource.Tor,
+            transportLabel = if (overAether) "Tor · Aether" else "Tor",
+            source = ProfileSource.Tor(overAether = overAether),
             addedAt = addedAt,
         )
 
-        fun fromLantern(id: String, addedAt: Long, name: String): VpnProfile = VpnProfile(
+        fun fromLantern(
+            id: String,
+            addedAt: Long,
+            name: String,
+            serverTag: String = "",
+            serverLabel: String = "",
+        ): VpnProfile = VpnProfile(
             id = id,
             name = name.ifBlank { "Lantern" },
             protocol = "LANTERN",
             address = "lantern",
             port = 0,
-            transportLabel = "Lantern",
-            source = ProfileSource.Lantern,
+            transportLabel = if (serverTag.isBlank() || serverLabel.isBlank()) {
+                "Lantern"
+            } else {
+                "Lantern · $serverLabel"
+            },
+            source = ProfileSource.Lantern(serverTag = serverTag, serverLabel = serverLabel),
             addedAt = addedAt,
         )
 
