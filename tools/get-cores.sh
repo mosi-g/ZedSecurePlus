@@ -481,7 +481,9 @@ build_slipstream() {
   done
   local cached="$CACHE/dnscore/slipstream/$SLIPSTREAM_COMMIT"
   local key
-  key="$(digest "$ROOT/native/dnscore/slipstream/main.go")"
+  # v2: picoquic cmake explicit OpenSSL library paths (see below); the
+  # marker invalidates cores cached by the pre-fix build logic.
+  key="$(digest "$ROOT/native/dnscore/slipstream/main.go")-openssl-libs-v2"
   if [ -s "$cached/libslipstream.so" ] && [ -s "$cached/libslipstream-client.so" ] &&
      [ -f "$cached/stamp" ] && [ "$(cat "$cached/stamp")" = "$key" ]; then
     cp "$cached/libslipstream.so" "$cached/libslipstream-client.so" "$dest/"
@@ -514,6 +516,41 @@ build_slipstream() {
   # picoquic (+ picotls) is a submodule; the upstream build.rs drives
   # its cmake build for Android from ANDROID_NDK_HOME/ABI/PLATFORM.
   git -C "$src" submodule update --init --recursive vendor/picoquic || return 1
+  # The Android CMake toolchain sets CMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY,
+  # which re-roots FindOpenSSL's library search into the NDK sysroot: the
+  # vendored OpenSSL headers (passed explicitly) are found, but libcrypto
+  # under OPENSSL_ROOT_DIR is not, and picoquic configure dies with
+  # "missing: OPENSSL_CRYPTO_LIBRARY". Explicit -D library paths are not
+  # re-rooted, so teach the upstream script to derive them from
+  # OPENSSL_ROOT_DIR (which slipstream-ffi's build.rs sets to the vendored
+  # openssl-sys install) when they are not already set.
+  python3 - "$src/scripts/build_picoquic.sh" <<'PYEOF' || return 1
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+marker = "OPENSSL_CRYPTO_LIBRARY=${OPENSSL_ROOT_DIR}"
+if marker in text:
+    sys.exit(0)
+anchor = 'cmake -S "${PICOQUIC_DIR}"'
+if text.count(anchor) != 1:
+    sys.exit("build_picoquic.sh: cmake anchor not found exactly once")
+block = """# ZedSecurePlus: explicit OpenSSL library paths (Android find-root ONLY
+# mode hides libcrypto under OPENSSL_ROOT_DIR from FindOpenSSL).
+if [[ -n "${OPENSSL_ROOT_DIR:-}" && -z "${OPENSSL_CRYPTO_LIBRARY:-}" ]]; then
+  for _ssl_libdir in lib lib64; do
+    if [[ -f "${OPENSSL_ROOT_DIR}/${_ssl_libdir}/libcrypto.a" ]]; then
+      CMAKE_ARGS+=("-DOPENSSL_CRYPTO_LIBRARY=${OPENSSL_ROOT_DIR}/${_ssl_libdir}/libcrypto.a")
+      if [[ -f "${OPENSSL_ROOT_DIR}/${_ssl_libdir}/libssl.a" ]]; then
+        CMAKE_ARGS+=("-DOPENSSL_SSL_LIBRARY=${OPENSSL_ROOT_DIR}/${_ssl_libdir}/libssl.a")
+      fi
+      break
+    fi
+  done
+fi
+
+"""
+path.write_text(text.replace(anchor, block + anchor, 1))
+PYEOF
   mkdir -p "$cached" || return 1
   local prebuilt cc cxx ar
   prebuilt=$(ls -d "$ndk"/toolchains/llvm/prebuilt/* | head -1)
