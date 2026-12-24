@@ -4,6 +4,26 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="${1:?android, ios, linux, linux-arm64, windows, windows-arm64, macos-arm64 or macos-x86_64}"
 CACHE="${CORES_CACHE:-$ROOT/build/cores}"
 
+# Compiler-environment hygiene. This script mixes host builds (cargo-ndk
+# install, Go toolchains, build scripts, and any Python/maturin subprocess
+# a core's build system spawns) with arm64 cross builds. Inherited
+# CC/CFLAGS & friends leak across that boundary both ways: a cross CC makes
+# host builds die on host flags (gcc/clang rejecting '-m64' for an aarch64
+# target, e.g. maturin building pydantic-core), and host CFLAGS leak into
+# cross compiles through the cc crate's generic-CFLAGS fallback. Every
+# cross build below sets exactly the target-specific variables it needs
+# inline, so drop the inherited ones up front. ANDROID_NDK_HOME/ROOT are
+# kept: find_ndk() reads them.
+unset CC CXX CFLAGS CXXFLAGS CPPFLAGS LDFLAGS AR RANLIB STRIP LD \
+  TARGET_CC TARGET_CXX TARGET_AR TARGET_RANLIB HOST_CC HOST_CXX \
+  RUSTFLAGS CARGO_BUILD_TARGET \
+  CC_aarch64_linux_android CXX_aarch64_linux_android \
+  CFLAGS_aarch64_linux_android CXXFLAGS_aarch64_linux_android \
+  AR_aarch64_linux_android RANLIB_aarch64_linux_android \
+  CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER \
+  RUST_ANDROID_GRADLE_CC RUST_ANDROID_GRADLE_AR \
+  ANDROID_ABI ANDROID_PLATFORM
+
 # AAPT2 (Android SDK build-tools) links libicui18n.so.74; newer runner
 # images no longer preinstall libicu74, so install it before Gradle runs.
 if [ "$TARGET" = android ] && [ "$(uname -s)" = Linux ] && command -v apt-get >/dev/null 2>&1; then
@@ -340,7 +360,17 @@ build_rakhsh() {
   fi
   if ! cargo ndk --version >/dev/null 2>&1; then
     echo "rakhsh: installing cargo-ndk 3.5.4"
-    cargo install cargo-ndk --version 3.5.4 --locked
+    # cargo-ndk is a host tool: build it with a clean host environment so
+    # no cross compiler/flags leak into its (or its build scripts') build.
+    env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
+      -u AR -u RANLIB -u TARGET_CC -u TARGET_CXX -u RUSTFLAGS \
+      -u CARGO_BUILD_TARGET -u CC_aarch64_linux_android \
+      -u CXX_aarch64_linux_android -u CFLAGS_aarch64_linux_android \
+      -u CXXFLAGS_aarch64_linux_android -u AR_aarch64_linux_android \
+      -u RANLIB_aarch64_linux_android \
+      -u CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER \
+      HOST_CC=cc HOST_CXX=c++ \
+      cargo install cargo-ndk --version 3.5.4 --locked
   fi
   local ndk
   ndk=$(find_ndk) || {
@@ -351,6 +381,9 @@ build_rakhsh() {
   rm -rf "$cached/jniLibs"
   mkdir -p "$cached/jniLibs"
   (cd "$ROOT/native/rakhsh-jni" && \
+    env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
+      -u AR -u RANLIB -u TARGET_CC -u TARGET_CXX \
+      HOST_CC=cc HOST_CXX=c++ \
     ANDROID_NDK_HOME="$ndk" CARGO_TARGET_DIR="$cached/target" \
     cargo ndk -t arm64-v8a --platform 24 -o "$cached/jniLibs" \
       build --release --locked)
@@ -496,6 +529,13 @@ build_slipstream() {
   export GOTOOLCHAIN=local
   (cd "$ROOT/native/dnscore/slipstream" && CGO_ENABLED=0 GOOS=android GOARCH=arm64 \
         "$go" build -ldflags="-s -w" -o "$cached/libslipstream.so" main.go) || return 1
+  # Generic CC/CFLAGS stay unset (see the hygiene note at the top): the
+  # cc crate falls back to them for the cross target, and host build
+  # scripts/subprocesses must not inherit a cross compiler. HOST_CC/HOST_CXX
+  # pin host compilations to the host toolchain explicitly.
+  env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
+  -u AR -u RANLIB -u TARGET_CC -u TARGET_CXX \
+  HOST_CC=cc HOST_CXX=c++ \
   ANDROID_NDK_HOME="$ndk" ANDROID_ABI=arm64-v8a ANDROID_PLATFORM=android-24 \
   CC_aarch64_linux_android="$cc" CXX_aarch64_linux_android="$cxx" \
   AR_aarch64_linux_android="$ar" RANLIB_aarch64_linux_android="$prebuilt/bin/llvm-ranlib" \
