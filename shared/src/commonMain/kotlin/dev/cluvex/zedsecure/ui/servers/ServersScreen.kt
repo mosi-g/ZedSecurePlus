@@ -398,6 +398,12 @@ fun ServersScreen(
     var dnsTransport by remember { mutableStateOf<String?>(null) }
     var showMasterDns by remember { mutableStateOf(false) }
     var showDnsPool by remember { mutableStateOf(false) }
+    // Scanner "add selected to the DNS pool": merge into the pool text
+    // and turn the pool on, same as the settings scanner does.
+    val addSelectedToPool: (List<String>) -> Unit = { list ->
+        val have = dnsPoolText.split('\n', ',').map { it.trim() }.filter { it.isNotEmpty() }
+        onDnsPoolChange?.invoke(true, (have + list).distinct().joinToString("\n"), dnsPoolFullVerification)
+    }
     var showOpenConnect by remember { mutableStateOf(false) }
     var showIkev2 by remember { mutableStateOf(false) }
     var showWsTunnel by remember { mutableStateOf(false) }
@@ -1942,6 +1948,7 @@ fun ServersScreen(
     if (showDnsTunnel) {
         DnsTunnelSheet(
             repository = repository,
+            onAddToPool = addSelectedToPool,
             initialEngine = dnsEngine,
             initialTransport = dnsTransport,
             onDismiss = { showDnsTunnel = false },
@@ -1970,6 +1977,7 @@ fun ServersScreen(
     if (showMasterDns) {
         MasterDnsSheet(
             repository = repository,
+            onAddToPool = addSelectedToPool,
             onDismiss = { showMasterDns = false },
             onSave = { name, settings ->
                 showMasterDns = false
@@ -2395,6 +2403,7 @@ fun ServersScreen(
                     initial = target.dnsTunnelSettings(),
                     initialName = target.name,
                     repository = repository,
+                    onAddToPool = addSelectedToPool,
                     onDismiss = { editTarget = null },
                     onSave = { name, settings ->
 
@@ -2409,6 +2418,7 @@ fun ServersScreen(
                     initial = target.masterDnsSettings(),
                     initialName = target.name,
                     repository = repository,
+                    onAddToPool = addSelectedToPool,
                     onDismiss = { editTarget = null },
                     onSave = { name, settings ->
                         repository.addMasterDns(settings, name, id = target.id)

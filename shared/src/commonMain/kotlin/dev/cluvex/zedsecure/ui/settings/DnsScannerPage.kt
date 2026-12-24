@@ -835,6 +835,13 @@ private fun ScanResultsView(
         if (pick != null) {
             ApplyButton { pick.onApply(pickList(selected, visible, 8).map { it.endpoint }) }
         }
+        if (onPool != null) {
+            PoolButton(selectedCount = selected.size) {
+                val list = pickList(selected, visible, 20).map { it.endpoint }
+                onPool(list)
+                scope.launch { platform.toast(getString(Res.string.dnsscan_pooled, list.size)) }
+            }
+        }
         val labels = ResultLabels.current()
         SettingsGroup {
             ResultTools(
@@ -883,17 +890,6 @@ private fun ScanResultsView(
                 title = stringResource(Res.string.dnsscan_share),
                 onClick = { platform.shareText(pickList(selected, visible, visible.size).joinToString("\n") { it.endpoint }) },
             )
-            if (pick == null && onPool != null) {
-                SettingsActionRow(
-                    title = stringResource(Res.string.dnsscan_pool),
-                    summary = stringResource(Res.string.dnsscan_pool_sum),
-                    onClick = {
-                        val list = pickList(selected, visible, 20).map { it.endpoint }
-                        onPool(list)
-                        scope.launch { platform.toast(getString(Res.string.dnsscan_pooled, list.size)) }
-                    },
-                )
-            }
             if (pick == null && repository != null) {
                 SettingsActionRow(
                     title = stringResource(Res.string.dnsscan_use),
@@ -1145,6 +1141,28 @@ private fun Stat(title: String, value: String, label: Color, muted: Color) {
             Text(value, color = label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
         Text(title, color = muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun PoolButton(selectedCount: Int, onClick: () -> Unit) {
+    val base = stringResource(Res.string.dnsscan_pool_selected)
+    val text = if (selectedCount > 0) "$base ($selectedCount)" else base
+    if (Noir.active) {
+        NoirButton(
+            text = text,
+            onClick = onClick,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth(),
+            kind = NoirButtonKind.Secondary,
+            height = 50.dp,
+        )
+        return
+    }
+    androidx.compose.material3.OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth(),
+    ) {
+        Text(text, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 

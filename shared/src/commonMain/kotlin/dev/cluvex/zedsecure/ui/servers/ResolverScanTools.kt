@@ -47,6 +47,7 @@ internal fun ResolverScanTools(
     current: String,
     profile: () -> VpnProfile?,
     onResolvers: (String) -> Unit,
+    onAddToPool: ((List<String>) -> Unit)? = null,
 ) {
     val platform = LocalPlatform.current
     val scope = rememberCoroutineScope()
@@ -92,6 +93,7 @@ internal fun ResolverScanTools(
                 contentPadding = PaddingValues(bottom = 24.dp),
                 modifier = Modifier.fillMaxWidth().fillMaxHeight(0.94f),
                 repository = repository,
+                onPool = onAddToPool,
                 pick = ScanPick(
                     domain = domain.trim(),
                     recordType = recordType,

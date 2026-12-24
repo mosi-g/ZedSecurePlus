@@ -117,7 +117,7 @@ class HomeViewModel(
     }
 
     /** Keep the ping shown above the flag fresh: probe every
-     * second while connected (a probe still in flight is not
+     * four seconds while connected (a probe still in flight is not
      * stacked; the next tick retries). */
     fun startPingLoop() {
         if (pingLoopJob?.isActive == true) return
@@ -131,7 +131,7 @@ class HomeViewModel(
                         _info.update { withHealth(it, outcome).copy(pingLoading = false) }
                     }
                 }
-                delay(1_000)
+                delay(4_000)
             }
         }
     }

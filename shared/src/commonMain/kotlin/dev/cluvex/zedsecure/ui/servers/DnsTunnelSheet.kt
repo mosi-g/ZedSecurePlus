@@ -5,7 +5,14 @@ package dev.cluvex.zedsecure.ui.servers
 import org.jetbrains.compose.resources.StringResource
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,7 +22,11 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,7 +60,15 @@ import dev.cluvex.zedsecure.domain.config.VpnProfile
 import dev.cluvex.zedsecure.domain.config.DohPresets
 import dev.cluvex.zedsecure.ui.components.PickerField
 import dev.cluvex.zedsecure.ui.platform.draggableHorizontalScroll
+import dev.cluvex.zedsecure.ui.platform.LocalPlatform
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 @Composable
 fun DnsTunnelSheet(
@@ -57,6 +77,7 @@ fun DnsTunnelSheet(
     initialEngine: String? = null,
     initialTransport: String? = null,
     repository: ConfigRepository? = null,
+    onAddToPool: ((List<String>) -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (name: String, DnsTunnelProfile) -> Unit,
 ) {
@@ -83,6 +104,55 @@ fun DnsTunnelSheet(
     var socksUser by remember { mutableStateOf(initial?.socksUser ?: "") }
     var socksPass by remember { mutableStateOf(initial?.socksPass ?: "") }
     var advancedOpen by remember { mutableStateOf(false) }
+    // SlipNet-style DoH block state.
+    var dohCustomTestUrls by remember { mutableStateOf("") }
+    var dohListOpen by remember { mutableStateOf(false) }
+    var dohGuideOpen by remember { mutableStateOf(false) }
+    var dohTestOpen by remember { mutableStateOf(false) }
+    var dohTesting by remember { mutableStateOf(false) }
+    var dohTested by remember { mutableStateOf(0) }
+    var dohTestTotal by remember { mutableStateOf(0) }
+    var dohResults by remember { mutableStateOf<List<DohTestResult>>(emptyList()) }
+    val dohScope = rememberCoroutineScope()
+    val dohPlatform = LocalPlatform.current
+
+    fun runDohTest(customOnly: Boolean) {
+        val custom = dohCustomTestUrls.lines().map { it.trim() }
+            .filter { it.startsWith("http", ignoreCase = true) }
+            .map { DohPresets.Server(it.removePrefix("https://").substringBefore('/'), it) }
+        val targets = if (customOnly) {
+            (listOfNotNull(dohUrl.trim().takeIf { it.startsWith("http", ignoreCase = true) }
+                ?.let { DohPresets.Server(it.removePrefix("https://").substringBefore('/'), it) }) + custom)
+                .distinctBy { it.url }
+        } else {
+            (DohPresets.SERVERS + custom).distinctBy { it.url }
+        }
+        if (targets.isEmpty()) return
+        dohTestOpen = true
+        dohTesting = true
+        dohTested = 0
+        dohTestTotal = targets.size
+        dohResults = emptyList()
+        dohScope.launch {
+            val done = mutableListOf<DohTestResult>()
+            val lock = Mutex()
+            withContext(Dispatchers.IO) {
+                targets.map { server ->
+                    async {
+                        val result = probeDoh(server)
+                        lock.withLock {
+                            done += result
+                            dohResults = done.sortedWith(
+                                compareBy<DohTestResult> { it.ms ?: Long.MAX_VALUE }.thenBy { it.server.name },
+                            )
+                            dohTested = done.size
+                        }
+                    }
+                }.awaitAll()
+            }
+            dohTesting = false
+        }
+    }
 
     var sshEnabled by remember { mutableStateOf(initial?.sshEnabled ?: false) }
     var sshHost by remember { mutableStateOf(initial?.sshHost ?: "") }
@@ -148,7 +218,7 @@ fun DnsTunnelSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                stringResource(Res.string.dns_tunnel_add_title),
+                stringResource(if (isDoh) Res.string.doh_add_profile else Res.string.dns_tunnel_add_title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
@@ -159,7 +229,11 @@ fun DnsTunnelSheet(
                 selected = engine,
                 onSelect = { engine = it },
             )
-            Field(name, Res.string.manual_remark) { name = it }
+            Field(
+                name,
+                if (isDoh) Res.string.doh_profile_name else Res.string.manual_remark,
+                placeholder = if (isDoh) "My VPN Server" else null,
+            ) { name = it }
             Field(domain, Res.string.dns_tunnel_domain, placeholder = "t.example.com") { domain = it }
             Field(publicKey, Res.string.dns_tunnel_pubkey) { publicKey = it }
 
@@ -181,13 +255,154 @@ fun DnsTunnelSheet(
             )
 
             if (isDoh) {
-                PickerField(
-                    label = stringResource(Res.string.dns_tunnel_doh_server),
-                    options = DohPresets.SERVERS.map { it.url to it.name },
-                    selected = DohPresets.SERVERS.firstOrNull { it.url == dohUrl }?.url ?: "",
-                    onSelect = { dohUrl = it },
+                // Exactly the SlipNet DoH profile block: preset server
+                // picker (name + URL), custom URL, custom URLs to test,
+                // import list, Presets/Custom test buttons, the
+                // DNS-only warning and the server setup guide.
+                val selectedPreset = DohPresets.SERVERS.firstOrNull { it.url == dohUrl }
+                OutlinedTextField(
+                    value = selectedPreset?.name ?: "",
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text(stringResource(Res.string.dns_tunnel_doh_server)) },
+                    placeholder = { Text(stringResource(Res.string.doh_select_server)) },
+                    trailingIcon = {
+                        Icon(
+                            painter = org.jetbrains.compose.resources.painterResource(Res.drawable.ic_keyboard_arrow_down),
+                            contentDescription = null,
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().clickable { dohListOpen = !dohListOpen },
                 )
-                Field(dohUrl, Res.string.dns_tunnel_doh_url, placeholder = "https://dns.google/dns-query") { dohUrl = it }
+                Text(
+                    stringResource(Res.string.doh_select_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                AnimatedVisibility(dohListOpen) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())
+                                .padding(vertical = 6.dp),
+                        ) {
+                            DohPresets.SERVERS.forEach { server ->
+                                Column(
+                                    Modifier.fillMaxWidth()
+                                        .clickable { dohUrl = server.url; dohListOpen = false }
+                                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                                ) {
+                                    Text(server.name, style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        server.url,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            Text(
+                                stringResource(Res.string.doh_custom_url_entry),
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.fillMaxWidth()
+                                    .clickable { dohListOpen = false }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                            )
+                        }
+                    }
+                }
+                Field(dohUrl, Res.string.doh_custom_url, placeholder = "https://dns.google/dns-query") { dohUrl = it }
+                Field(
+                    dohCustomTestUrls, Res.string.doh_custom_test_urls, minLines = 2,
+                ) { dohCustomTestUrls = it }
+                Text(
+                    stringResource(Res.string.doh_custom_test_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = {
+                        dohScope.launch {
+                            val picked = dohPlatform.pickFileBytes() ?: return@launch
+                            val urls = Regex("https?://[^\\s,;\"']+")
+                                .findAll(picked.bytes.decodeToString())
+                                .map { it.value.trimEnd('.', ')', ']') }
+                                .toList()
+                            if (urls.isNotEmpty()) {
+                                val have = dohCustomTestUrls.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                                dohCustomTestUrls = (have + urls).distinct().joinToString("\n")
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                ) {
+                    Text("⇪  " + stringResource(Res.string.doh_import_list), fontWeight = FontWeight.Medium)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = { runDohTest(customOnly = false) },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.weight(1f).height(50.dp),
+                    ) {
+                        Text("◉  " + stringResource(Res.string.doh_presets), fontWeight = FontWeight.Medium)
+                    }
+                    OutlinedButton(
+                        onClick = { runDohTest(customOnly = true) },
+                        enabled = dohUrl.isNotBlank() || dohCustomTestUrls.isNotBlank(),
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.weight(1f).height(50.dp),
+                    ) {
+                        Text("◉  " + stringResource(Res.string.doh_custom), fontWeight = FontWeight.Medium)
+                    }
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Text(
+                            "⚠  " + stringResource(Res.string.doh_warn_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Text(
+                            stringResource(Res.string.doh_warn_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+                Surface(
+                    onClick = { dohGuideOpen = !dohGuideOpen },
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("⧉  ", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            stringResource(Res.string.doh_setup_guide),
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                AnimatedVisibility(dohGuideOpen) {
+                    Text(
+                        stringResource(Res.string.doh_setup_guide_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             } else {
                 Field(
                     resolvers, Res.string.dns_tunnel_resolver,
@@ -203,6 +418,7 @@ fun DnsTunnelSheet(
                             ?.let { VpnProfile.fromDnsTunnel(it, id = "scan-preview", addedAt = 0L, name = name.trim()) }
                     },
                     onResolvers = { resolvers = it },
+                    onAddToPool = onAddToPool,
                 )
 
                 if (multiResolver) {
@@ -351,6 +567,123 @@ fun DnsTunnelSheet(
             }
         }
     }
+
+    if (dohTestOpen) {
+        AlertDialog(
+            onDismissRequest = { dohTestOpen = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(Res.string.doh_test_title), fontWeight = FontWeight.Bold)
+                    if (dohTesting) {
+                        Spacer(Modifier.width(10.dp))
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    }
+                }
+            },
+            text = {
+                Column {
+                    Text(
+                        if (dohTesting) {
+                            stringResource(Res.string.doh_testing, dohTested, dohTestTotal)
+                        } else {
+                            stringResource(Res.string.doh_test_done, dohTestTotal)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Column(
+                        Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        dohResults.forEach { result ->
+                            Surface(
+                                onClick = {
+                                    if (result.ms != null) {
+                                        dohUrl = result.server.url
+                                        dohTestOpen = false
+                                    }
+                                },
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(result.server.name, style = MaterialTheme.typography.bodyLarge)
+                                        Text(
+                                            result.server.url,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    Text(
+                                        result.ms?.let { "$it ms" }
+                                            ?: stringResource(Res.string.doh_test_failed),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (result.ms != null) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.error
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { dohTestOpen = false }) {
+                    Text(stringResource(Res.string.action_close))
+                }
+            },
+        )
+    }
+}
+
+private data class DohTestResult(val server: DohPresets.Server, val ms: Long?)
+
+/** One real DoH query (example.com A, RFC 8484 GET) timed end to end. */
+private fun probeDoh(server: DohPresets.Server): DohTestResult {
+    val query = byteArrayOf(
+        0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+        7, 'e'.code.toByte(), 'x'.code.toByte(), 'a'.code.toByte(), 'm'.code.toByte(),
+        'p'.code.toByte(), 'l'.code.toByte(), 'e'.code.toByte(),
+        3, 'c'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(),
+        0, 0, 1, 0, 1,
+    )
+    val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    val encoded = buildString {
+        var i = 0
+        while (i < query.size) {
+            val b0 = query[i].toInt() and 0xff
+            val b1 = if (i + 1 < query.size) query[i + 1].toInt() and 0xff else 0
+            val b2 = if (i + 2 < query.size) query[i + 2].toInt() and 0xff else 0
+            append(alphabet[b0 shr 2])
+            append(alphabet[((b0 and 3) shl 4) or (b1 shr 4)])
+            if (i + 1 < query.size) append(alphabet[((b1 and 15) shl 2) or (b2 shr 6)])
+            if (i + 2 < query.size) append(alphabet[b2 and 63])
+            i += 3
+        }
+    }
+    val separator = if ('?' in server.url) '&' else '?'
+    val started = dev.cluvex.zedsecure.platform.currentTimeMillis()
+    val ok = runCatching {
+        dev.cluvex.zedsecure.platform.httpGetResponse(
+            server.url + separator + "dns=" + encoded,
+            userAgent = "ZedSecurePlus",
+            connectTimeoutMs = 6_000,
+            readTimeoutMs = 8_000,
+        ).code == 200
+    }.getOrDefault(false)
+    val ms = dev.cluvex.zedsecure.platform.currentTimeMillis() - started
+    return DohTestResult(server, if (ok) ms else null)
 }
 
 @Composable

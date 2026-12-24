@@ -42,6 +42,7 @@ fun MasterDnsSheet(
     initial: MasterDnsProfile? = null,
     initialName: String = "",
     repository: ConfigRepository? = null,
+    onAddToPool: ((List<String>) -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (name: String, MasterDnsProfile) -> Unit,
 ) {
@@ -115,6 +116,7 @@ fun MasterDnsSheet(
                 current = resolvers,
                 profile = { null },
                 onResolvers = { resolvers = it },
+                onAddToPool = onAddToPool,
             )
             TextButton(onClick = { advancedOpen = !advancedOpen }) {
                 Text(stringResource(Res.string.master_dns_advanced))

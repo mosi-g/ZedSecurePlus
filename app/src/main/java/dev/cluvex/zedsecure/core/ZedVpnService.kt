@@ -1528,6 +1528,7 @@ class ZedVpnService : VpnService() {
                     VpnManager.KIND_SINGBOX -> singBox?.isRunning == true
                     VpnManager.KIND_AETHER -> aether?.isRunning == true
                     VpnManager.KIND_LANTERN -> lantern?.isRunning == true
+                    StartPlanner.KIND_RAKHSH -> rakhshStarted
 
                     VpnManager.KIND_CROSS_CHAIN ->
                         engineAlive(crossInnerKind, outer = false) && engineAlive(crossOuterKind, outer = true)
@@ -2202,6 +2203,7 @@ class ZedVpnService : VpnService() {
         VpnManager.KIND_SSH -> (if (outer) outerSsh else ssh)?.isRunning == true
         VpnManager.KIND_AETHER -> (if (outer) outerAether else aether)?.isRunning == true
         VpnManager.KIND_LANTERN -> (if (outer) outerLantern else lantern)?.isRunning == true
+        StartPlanner.KIND_RAKHSH -> rakhshStarted
         else -> if (outer && carrierOnFront) FrontCore.isRunning else XrayController.isRunning
     }
 
