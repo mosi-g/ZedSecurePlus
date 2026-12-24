@@ -3021,8 +3021,8 @@ private fun AddServerSheet(
         dev.cluvex.zedsecure.ui.noir.NoirServersAddSheet(
             accounts, onAccount,
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
-            onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription, onDnsPool,
-            onWhiteDns = onWhiteDns, onRakhsh = onRakhsh,
+            onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
+            onWhiteDns = onWhiteDns, onRakhsh = onRakhsh, onDnsPool = onDnsPool,
         )
         return
     }
@@ -3030,7 +3030,7 @@ private fun AddServerSheet(
         GlassAddServerSheet(
             accounts, onAccount,
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
-            onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription, onDnsPool,
+            onMasterDns, onDnsPool, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
             onWhiteDns = onWhiteDns, onRakhsh = onRakhsh,
         )
         return
