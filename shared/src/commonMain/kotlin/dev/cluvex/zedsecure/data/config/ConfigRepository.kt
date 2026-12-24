@@ -689,7 +689,7 @@ class ConfigRepository(private val store: KeyValueStore) {
         // of after the carrier has already connected.
         val aether = inner.aetherSettings()
         if (aether != null && !aether.overMasque &&
-            (outer.isPsiphon || outer.isTor)
+            (outer.isPsiphon || outer.isTor || outer.isLantern)
         ) {
             return CrossChainUdpUnsupportedException("WireGuard", outer.name)
         }
@@ -853,6 +853,7 @@ class ConfigRepository(private val store: KeyValueStore) {
             is ProfileSource.Psiphon -> { addPsiphon(src.settings, name); 1 }
             is ProfileSource.DnsTunnel -> { addDnsTunnel(src.settings, name); 1 }
             is ProfileSource.Tor -> { addTor(name); 1 }
+            is ProfileSource.Lantern -> { addLantern(name); 1 }
             is ProfileSource.Ssh -> { addSsh(src.settings, name); 1 }
             is ProfileSource.MasterDns -> { addMasterDns(src.settings, name); 1 }
             is ProfileSource.OpenConnect -> { addOpenConnect(src.settings, name); 1 }
@@ -1023,6 +1024,69 @@ class ConfigRepository(private val store: KeyValueStore) {
         persistProfiles()
         if (_activeId.value == null) setActive(profile.id)
         return profile
+    }
+
+    fun addLantern(name: String): VpnProfile {
+        val profile = VpnProfile.fromLantern(
+            id = newId(),
+            addedAt = currentTimeMillis(),
+            name = name,
+        )
+        _profiles.value = listOf(profile) + _profiles.value
+        persistProfiles()
+        if (_activeId.value == null) setActive(profile.id)
+        return profile
+    }
+
+    /**
+     * Windscribe lands as a plain WireGuard link profile (the account
+     * login already happened in the sheet; no password or session is
+     * stored). Direct mode activates it. Over-Aether mode wraps it in a
+     * cross-chain whose carrier is the existing Aether profile, or a new
+     * default one when there is none: Aether's SOCKS relays UDP
+     * (carrierRelaysUdp), so the WireGuard inner can dial through it.
+     * The created profile becomes active either way.
+     */
+    fun addWindscribe(
+        server: ServerConfig,
+        countryCode: String?,
+        overAether: Boolean,
+    ): VpnProfile {
+        val inner = VpnProfile.fromAnyLink(
+            link = ShareLink.build(server),
+            id = newId(),
+            addedAt = currentTimeMillis(),
+            name = server.remark,
+        ).copy(countryCode = countryCode?.takeIf { it.length == 2 })
+        inner.toXrayConfigJson()
+        if (!overAether) {
+            _profiles.value = listOf(inner) + _profiles.value
+            persistProfiles()
+            setActive(inner.id)
+            return inner
+        }
+        val existingOuter = _profiles.value.firstOrNull { it.isAether }
+        val outer = existingOuter ?: VpnProfile.fromAether(
+            settings = dev.cluvex.zedsecure.domain.config.AetherProfile().normalized(),
+            id = newId(),
+            addedAt = currentTimeMillis(),
+            name = "Aether",
+        )
+        udpMismatch(inner, outer)?.let { throw it }
+        val cross = VpnProfile.fromCrossChain(
+            innerId = inner.id,
+            outerId = outer.id,
+            id = newId(),
+            addedAt = currentTimeMillis(),
+            name = "Windscribe over Aether",
+            innerName = inner.name,
+            outerName = outer.name,
+        ).copy(countryCode = inner.countryCode)
+        val added = if (existingOuter == null) listOf(cross, inner, outer) else listOf(cross, inner)
+        _profiles.value = added + _profiles.value
+        persistProfiles()
+        setActive(cross.id)
+        return cross
     }
 
     fun update(profile: VpnProfile) {

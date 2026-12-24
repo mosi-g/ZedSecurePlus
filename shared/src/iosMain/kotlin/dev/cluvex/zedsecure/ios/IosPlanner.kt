@@ -94,6 +94,11 @@ internal object IosPlanner {
         if (profile.sniSpoofSettings() != null) {
             throw UnsupportedOnIosException("SNI spoofing requires root and is not supported on iOS")
         }
+        // The Lantern core is an Android (arm64) child process; there is
+        // no iOS build of it, so say so instead of falling through to Xray.
+        if (profile.isLantern) {
+            throw UnsupportedOnIosException("Lantern is not available on iOS yet")
+        }
         val planner = Planner(config, settings, LocalProxyAuth.begin())
         return if (profile.isCrossChain) planner.crossChain(profile) else planner.single(profile)
     }
@@ -243,6 +248,9 @@ internal object IosPlanner {
         suspend fun chain(name: String, innerMember: VpnProfile, outerMember: VpnProfile): TunnelRequest {
             val inner = innerMember.unsealed()
             val outer = outerMember.unsealed()
+            if (inner.isLantern || outer.isLantern) {
+                throw UnsupportedOnIosException("Lantern is not available on iOS yet")
+            }
             val innerKind = kindOf(inner)
             val outerKind = kindOf(outer)
             if (innerKind == outerKind && innerKind != VpnManager.KIND_XRAY) {

@@ -25,6 +25,10 @@ data class PsiphonProfile(
     val cdnIps: String = "",
 
     val cdnSni: String = "",
+
+    // Simultaneous tunnel-establishment workers (Psiphon's TunnelPoolSize).
+    // Defaulted so profiles saved before this field existed still load.
+    val workers: Int = PsiphonConfigBuilder.DEFAULT_WORKERS,
 )
 
 object PsiphonConfigBuilder {
@@ -34,6 +38,14 @@ object PsiphonConfigBuilder {
     const val MODE_DIRECT = "direct"
 
     val MODES = listOf(MODE_AUTO, MODE_CDN_AUTO, MODE_CDN, MODE_DIRECT)
+
+    const val DEFAULT_WORKERS = 30
+
+    /** Worker counts the sheet offers; anything else snaps to the nearest. */
+    val WORKERS = listOf(30, 50, 70, 100, 150, 200, 300)
+
+    fun snapWorkers(raw: Int): Int =
+        WORKERS.minByOrNull { kotlin.math.abs(it - raw) } ?: DEFAULT_WORKERS
 
     private val CDN_PROTOCOLS = listOf(
         "FRONTED-MEEK-CDN-OSSH",
@@ -113,6 +125,14 @@ object PsiphonConfigBuilder {
 
             put("InproxyTunnelProtocolPreferProbability", 0.0)
             put("InproxyTunnelProtocolSelectionProbability", 0.0)
+
+            // TunnelPoolSize is the pool of simultaneous tunnel
+            // establishments: more workers race more servers/protocols at
+            // once, so a working tunnel is usually found (and tested)
+            // faster, at the cost of more dials, battery and data. Applied
+            // in every mode -- establishment racing helps auto/direct just
+            // as much as the CDN modes.
+            put("TunnelPoolSize", snapWorkers(profile.workers))
 
             when (mode(profile.mode)) {
                 MODE_CDN_AUTO -> {

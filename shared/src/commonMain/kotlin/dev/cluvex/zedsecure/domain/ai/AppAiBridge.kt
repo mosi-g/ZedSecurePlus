@@ -174,6 +174,12 @@ class AppAiBridge(
                     "created the Tor server \"$label\". Tor is slow by design; expect seconds, not milliseconds."
                 }
 
+                "lantern" -> {
+                    repository.addLantern(label)
+                    "created the Lantern server \"$label\". Lantern picks its own servers; " +
+                        "the first connection can take a while."
+                }
+
                 "ssh" -> {
                     val host = s("host")
                     if (host.isBlank()) return "ssh needs a host"
@@ -293,6 +299,7 @@ class AppAiBridge(
     private fun kindOf(p: VpnProfile): String = when (p.source) {
         is ProfileSource.Psiphon -> "psiphon"
         is ProfileSource.Tor -> "tor"
+        is ProfileSource.Lantern -> "lantern"
         is ProfileSource.Ssh -> "ssh"
         is ProfileSource.DnsTunnel -> "dnstunnel"
         is ProfileSource.MasterDns -> "masterdns"

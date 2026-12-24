@@ -99,6 +99,158 @@ fetch_aether() {
   chmod +x "$to"
 }
 
+# --- Lantern (radiance) ---------------------------------------------------
+# liblantern.so is built from source, not fetched: radiance at a pinned
+# commit plus the wrapper in native/lantern (see native/lantern/README.md).
+# arm64-v8a only; other ABIs ship without it and the app reports Lantern
+# unavailable there. This runs inside the existing get-cores CI step, so no
+# workflow change is needed.
+LANTERN_COMMIT=28bf3908999f76f5e8cfd8fd302c81e8c5677c37
+LANTERN_TAGS=novpn,with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme
+GO_PINNED_VERSION=1.27.5
+
+# Echoes a go binary >= 1.27 (radiance's floor): the system one when new
+# enough, otherwise the pinned official tarball unpacked into the cache.
+go_bin() {
+  if command -v go >/dev/null 2>&1; then
+    local v major rest minor
+    v=$(go version | awk '{print $3}')
+    v=${v#go}
+    major=${v%%.*}
+    rest=${v#*.}
+    minor=${rest%%.*}
+    minor=$(printf '%s' "$minor" | tr -cd '0-9')
+    if [ "${major:-0}" -gt 1 ] || { [ "${major:-0}" -eq 1 ] && [ "${minor:-0}" -ge 27 ]; }; then
+      command -v go
+      return 0
+    fi
+    echo "lantern: system go $v is too old (radiance needs >= 1.27); using pinned Go $GO_PINNED_VERSION" >&2
+  fi
+  local os arch sha dir tarball
+  case "$(uname -s)" in
+    Linux) os=linux ;;
+    Darwin) os=darwin ;;
+    *) echo "lantern: unsupported build host $(uname -s)" >&2; return 1 ;;
+  esac
+  case "$(uname -m)" in
+    x86_64|amd64) arch=amd64 ;;
+    arm64|aarch64) arch=arm64 ;;
+    *) echo "lantern: unsupported build arch $(uname -m)" >&2; return 1 ;;
+  esac
+  case "$os-$arch" in
+    linux-amd64) sha=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;;
+    linux-arm64) sha=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb ;;
+    darwin-amd64) sha=bbb08a92a0f2be55a7223c6bd6856f2ef08943259fbb3544220d8087c974d636 ;;
+    darwin-arm64) sha=fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0 ;;
+  esac
+  dir="$CACHE/go$GO_PINNED_VERSION-$os-$arch"
+  if [ ! -x "$dir/go/bin/go" ]; then
+    tarball="$CACHE/go$GO_PINNED_VERSION.$os-$arch.tar.gz"
+    mkdir -p "$CACHE"
+    if [ ! -s "$tarball" ] || [ "$(digest "$tarball")" != "$sha" ]; then
+      curl -fsSL --retry 3 -o "$tarball" "https://go.dev/dl/go$GO_PINNED_VERSION.$os-$arch.tar.gz"
+    fi
+    [ "$(digest "$tarball")" = "$sha" ] || { echo "lantern: Go tarball checksum mismatch" >&2; return 1; }
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    tar -xzf "$tarball" -C "$dir"
+  fi
+  printf '%s\n' "$dir/go/bin/go"
+}
+
+find_ndk() {
+  local c sdk
+  for c in "${ANDROID_NDK_HOME:-}" "${ANDROID_NDK_ROOT:-}"; do
+    if [ -n "$c" ] && [ -d "$c/toolchains/llvm/prebuilt" ]; then
+      printf '%s\n' "$c"
+      return 0
+    fi
+  done
+  for sdk in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "$HOME/Android/Sdk" /usr/local/lib/android/sdk; do
+    [ -n "$sdk" ] && [ -d "$sdk/ndk" ] || continue
+    c=$(ls -d "$sdk"/ndk/* 2>/dev/null | sort -V | tail -1 || true)
+    if [ -n "$c" ] && [ -d "$c/toolchains/llvm/prebuilt" ]; then
+      printf '%s\n' "$c"
+      return 0
+    fi
+  done
+  return 1
+}
+
+build_lantern() {
+  local jni=$1 dest="$1/arm64-v8a"
+  mkdir -p "$dest"
+  local abi
+  for abi in armeabi-v7a x86 x86_64; do
+    rm -f "$jni/$abi/liblantern.so"
+  done
+  local cached="$CACHE/lantern/$LANTERN_COMMIT"
+  local key
+  key="$(digest "$ROOT/native/lantern/main.go")-$(digest "$ROOT/native/lantern/netlink.patch")-$LANTERN_TAGS"
+  if [ -s "$cached/liblantern.so" ] && [ -f "$cached/stamp" ] && [ "$(cat "$cached/stamp")" = "$key" ]; then
+    cp "$cached/liblantern.so" "$dest/liblantern.so"
+    if [ -s "$cached/libc++_shared.so" ]; then
+      cp "$cached/libc++_shared.so" "$dest/libc++_shared.so"
+    fi
+    echo "lantern: reusing cached liblantern.so for radiance $LANTERN_COMMIT"
+    return 0
+  fi
+  local go
+  go=$(go_bin)
+  echo "lantern: building radiance $LANTERN_COMMIT with $("$go" version)"
+  local work="$CACHE/lantern/work" src="$CACHE/lantern/work/radiance"
+  rm -rf "$work"
+  mkdir -p "$src"
+  git -C "$src" init -q
+  git -C "$src" remote add origin https://github.com/getlantern/radiance.git
+  git -C "$src" fetch -q --depth 1 origin "$LANTERN_COMMIT"
+  git -C "$src" checkout -q --detach FETCH_HEAD
+  git -C "$src" apply "$ROOT/native/lantern/netlink.patch"
+  mkdir -p "$src/cmd/zedlantern"
+  cp "$ROOT/native/lantern/main.go" "$src/cmd/zedlantern/main.go"
+  mkdir -p "$cached"
+  local out="$cached/liblantern.so"
+  rm -f "$out" "$cached/libc++_shared.so"
+  # Module sums in radiance's go.sum still verify downloads; GOSUMDB=off
+  # only skips the checksum-database lookup, which some networks block.
+  export GOPATH="$CACHE/lantern/gopath" GOCACHE="$CACHE/lantern/gocache"
+  # The build's scratch can outgrow a small tmpfs /tmp.
+  export GOTMPDIR="$CACHE/lantern/gotmp"
+  mkdir -p "$GOTMPDIR"
+  export GOTOOLCHAIN=local GOFLAGS=-mod=mod
+  export GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" GOSUMDB="${GOSUMDB:-off}"
+  echo "lantern: trying CGO_ENABLED=0 (pure Go)"
+  if (cd "$src" && CGO_ENABLED=0 GOOS=android GOARCH=arm64 "$go" build \
+        -tags "$LANTERN_TAGS" -ldflags="-s -w -checklinkname=0" \
+        -o "$out" ./cmd/zedlantern); then
+    echo "lantern: built with CGO_ENABLED=0; no libc++_shared.so needed"
+  else
+    echo "lantern: CGO_ENABLED=0 failed; falling back to CGO_ENABLED=1 with NDK clang" >&2
+    local ndk
+    ndk=$(find_ndk) || { echo "lantern: CGO build needs an Android NDK, none found (set ANDROID_NDK_HOME)" >&2; exit 1; }
+    local prebuilt
+    prebuilt=$(ls -d "$ndk"/toolchains/llvm/prebuilt/* | head -1)
+    # API 24 is the app's minSdk.
+    local cc="$prebuilt/bin/aarch64-linux-android24-clang"
+    local cxx="$prebuilt/bin/aarch64-linux-android24-clang++"
+    [ -x "$cc" ] || { echo "lantern: $cc is missing" >&2; exit 1; }
+    (cd "$src" && CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$cc" CXX="$cxx" "$go" build \
+        -tags "$LANTERN_TAGS" -ldflags="-s -w -checklinkname=0" \
+        -o "$out" ./cmd/zedlantern)
+    local libcpp="$prebuilt/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+    [ -s "$libcpp" ] || { echo "lantern: $libcpp is missing" >&2; exit 1; }
+    cp "$libcpp" "$cached/libc++_shared.so"
+    echo "lantern: built with CGO_ENABLED=1 via $cc; shipping libc++_shared.so beside it"
+  fi
+  chmod 644 "$out"
+  cp "$out" "$dest/liblantern.so"
+  if [ -s "$cached/libc++_shared.so" ]; then
+    cp "$cached/libc++_shared.so" "$dest/libc++_shared.so"
+  fi
+  printf '%s' "$key" > "$cached/stamp"
+  ls -lh "$dest/liblantern.so"
+}
+
 case "$TARGET" in
   ios)
     dest="$ROOT/ios/Frameworks"
@@ -128,6 +280,7 @@ case "$TARGET" in
     done
     unpack "$(fetch zeptun zeptun-android-jniLibs.zip)" "$CACHE/zeptun-android"
     cp -r "$CACHE/zeptun-android/jniLibs/." "$jni/"
+    build_lantern "$jni"
     find "$jni" -name '*.so' -exec chmod +x {} +
     mkdir -p "$ROOT/app/geo"
     for dat in geoip.dat geosite.dat; do

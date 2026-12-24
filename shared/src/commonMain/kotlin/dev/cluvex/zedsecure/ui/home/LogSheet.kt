@@ -115,6 +115,7 @@ private fun sourceOfKind(kind: String?): LogSource? = when (kind) {
     VpnManager.KIND_SINGBOX -> LogSource.SingBox
     VpnManager.KIND_TOR -> LogSource.Tor
     VpnManager.KIND_PSIPHON -> LogSource.Psiphon
+    VpnManager.KIND_LANTERN -> LogSource.Lantern
     VpnManager.KIND_DNS_TUNNEL -> LogSource.DnsTunnel
     VpnManager.KIND_MASTERDNS -> LogSource.MasterDns
     VpnManager.KIND_SSH -> LogSource.Ssh
@@ -131,6 +132,7 @@ private fun sourceName(source: LogSource): String = when (source) {
     LogSource.SingBox -> "sing-box"
     LogSource.Tor -> "Tor"
     LogSource.Psiphon -> "Psiphon"
+    LogSource.Lantern -> "Lantern"
     LogSource.DnsTunnel -> "DNSTT · VayDNS"
     LogSource.MasterDns -> "MasterDNS"
     LogSource.Ssh -> "SSH"
@@ -147,6 +149,7 @@ private fun sourceColor(source: LogSource, dark: Boolean): Color = when (source)
     LogSource.SingBox -> if (dark) Color(0xFFFF9230) else Color(0xFFE07A10)
     LogSource.Tor -> if (dark) Color(0xFFDB34F2) else Color(0xFFB028C8)
     LogSource.Psiphon -> if (dark) Color(0xFF30D158) else Color(0xFF248A3D)
+    LogSource.Lantern -> if (dark) Color(0xFFFFD600) else Color(0xFFB58900)
     LogSource.DnsTunnel -> if (dark) Color(0xFF00D2E0) else Color(0xFF0097A7)
     LogSource.MasterDns -> if (dark) Color(0xFF00DAC3) else Color(0xFF00897B)
     LogSource.Ssh -> if (dark) Color(0xFFB0B0B5) else Color(0xFF636366)

@@ -46,6 +46,9 @@ fun PsiphonSheet(
     var mode by remember {
         mutableStateOf(PsiphonConfigBuilder.mode(initial?.mode ?: PsiphonConfigBuilder.MODE_AUTO))
     }
+    var workers by remember {
+        mutableStateOf(PsiphonConfigBuilder.snapWorkers(initial?.workers ?: PsiphonConfigBuilder.DEFAULT_WORKERS))
+    }
     var cdnIps by remember { mutableStateOf(initial?.cdnIps ?: "") }
     var cdnSni by remember { mutableStateOf(initial?.cdnSni ?: "") }
     // Only manual cdn mode needs user input; cdn-auto/auto/direct always save.
@@ -86,6 +89,17 @@ fun PsiphonSheet(
                 options = PsiphonConfigBuilder.MODES.map { it to it },
                 selected = mode,
                 onSelect = { mode = it },
+            )
+            PickerField(
+                label = stringResource(Res.string.psiphon_workers),
+                options = PsiphonConfigBuilder.WORKERS.map { it to it.toString() },
+                selected = workers,
+                onSelect = { workers = it },
+            )
+            Text(
+                stringResource(Res.string.psiphon_workers_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (mode == PsiphonConfigBuilder.MODE_CDN_AUTO) {
                 // Built-in Fastly/Akamai edges + core CDN scan run on their
@@ -134,6 +148,7 @@ fun PsiphonSheet(
                             mode = mode,
                             cdnIps = cdnIps.trim(),
                             cdnSni = cdnSni.trim(),
+                            workers = workers,
                         ),
                     )
                 },

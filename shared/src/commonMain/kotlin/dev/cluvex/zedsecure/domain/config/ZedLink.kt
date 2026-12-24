@@ -50,6 +50,7 @@ object ZedLink {
         is ProfileSource.Psiphon,
         is ProfileSource.DnsTunnel,
         is ProfileSource.Tor,
+        is ProfileSource.Lantern,
         is ProfileSource.Ssh,
         is ProfileSource.MasterDns,
         is ProfileSource.OpenConnect,

@@ -27,12 +27,13 @@ import dev.cluvex.zedsecure.shared.resources.*
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-internal enum class ChainEngine { XRAY, PSIPHON, TOR }
+internal enum class ChainEngine { XRAY, PSIPHON, LANTERN, TOR }
 
 internal val VpnProfile.chainEngine: ChainEngine
     get() = when {
         isTor -> ChainEngine.TOR
         isPsiphon -> ChainEngine.PSIPHON
+        isLantern -> ChainEngine.LANTERN
         else -> ChainEngine.XRAY
     }
 
@@ -144,6 +145,7 @@ internal fun LazyListScope.chainCandidateItems(
                         when (engine) {
                             ChainEngine.XRAY -> Res.string.chain_group_xray
                             ChainEngine.PSIPHON -> Res.string.chain_group_psiphon
+                            ChainEngine.LANTERN -> Res.string.chain_group_lantern
                             ChainEngine.TOR -> Res.string.chain_group_tor
                         },
                     ),

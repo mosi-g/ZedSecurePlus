@@ -69,6 +69,9 @@ class StartPlanner(context: Context) {
         if (profile.isAether && !AetherController.isSupported(appContext)) {
             return Plan.Failure(appContext.getString(R.string.aether_missing))
         }
+        if (profile.isLantern && !LanternController.isSupported(appContext)) {
+            return Plan.Failure(appContext.getString(R.string.lantern_missing))
+        }
         val kind = if (aetherChain != null) VpnManager.KIND_CROSS_CHAIN else engineKindOf(profile)
         val configJson = try {
             when {
@@ -147,6 +150,7 @@ class StartPlanner(context: Context) {
         profile.sniSpoofSettings() != null -> VpnManager.KIND_SNISPOOF
         profile.isSingBoxConfig -> VpnManager.KIND_SINGBOX
         profile.isAether -> VpnManager.KIND_AETHER
+        profile.isLantern -> VpnManager.KIND_LANTERN
         else -> VpnManager.KIND_XRAY
     }
 
@@ -169,6 +173,7 @@ class StartPlanner(context: Context) {
             }.toString()
         }
         if (profile.isTor) return "tor"
+        if (profile.isLantern) return "lantern"
         profile.aetherSettings()?.let {
             return kotlinx.serialization.json.Json.encodeToString(
                 dev.cluvex.zedsecure.domain.config.AetherProfile.serializer(), it,
@@ -270,6 +275,14 @@ class StartPlanner(context: Context) {
                 settingsRepository.settings.value,
             )
         ) {
+            throw dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException(
+                dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException.DIALER, inner.name,
+            )
+        }
+        // Lantern has no upstream-proxy setting, so it can only ever be
+        // the carrier; canDialThroughProxy already keeps it out of the
+        // picker, this guards hand-built/imported pairs.
+        if (inner.isLantern) {
             throw dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException(
                 dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException.DIALER, inner.name,
             )
@@ -385,6 +398,7 @@ class StartPlanner(context: Context) {
             VpnManager.KIND_TOR,
             VpnManager.KIND_SSH,
             VpnManager.KIND_AETHER,
+            VpnManager.KIND_LANTERN,
         )
     }
 }

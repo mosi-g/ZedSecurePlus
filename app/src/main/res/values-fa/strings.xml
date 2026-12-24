@@ -685,4 +685,8 @@
     <string name="aether_no_ech_key">Aether متوقف شد: ECH روشن است ولی کلید ECH قابل استفاده‌ای پیدا نشد. بدون آن نام سرور بدون رمزنگاری فرستاده می‌شد.</string>
     <string name="aether_timeout">Aether در زمان مقرر گیت‌وی سالمی برای WARP پیدا نکرد. حالت اسکن، نسخهٔ IP یا اندپوینت دیگری را امتحان کنید.</string>
     <string name="aether_failed_reason">Aether: %1$s</string>
+    <string name="lantern_missing">هستهٔ Lantern برای این دستگاه موجود نیست (فقط arm64)</string>
+    <string name="lantern_stopped">هستهٔ Lantern متوقف شد</string>
+    <string name="lantern_timeout">Lantern در زمان مقرر سرور سالمی پیدا نکرد. اتصال را بررسی کنید و دوباره تلاش کنید.</string>
+    <string name="lantern_failed_reason">Lantern: %1$s</string>
 </resources>

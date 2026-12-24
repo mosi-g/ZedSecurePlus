@@ -76,6 +76,8 @@ object VpnManager {
 
     const val KIND_AETHER = "aether"
 
+    const val KIND_LANTERN = "lantern"
+
     fun onStarting(remark: String) {
         activeSocksPort = null
         _status.value = Status(

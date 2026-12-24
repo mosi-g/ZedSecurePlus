@@ -34,6 +34,12 @@ sealed interface ProfileSource {
     @SerialName("tor")
     data object Tor : ProfileSource
 
+    // Lantern (radiance) needs no user settings: the core picks its own
+    // servers, so like Tor this is a bare object.
+    @Serializable
+    @SerialName("lantern")
+    data object Lantern : ProfileSource
+
     @Serializable
     @SerialName("ssh")
     data class Ssh(val settings: SshProfile) : ProfileSource
@@ -112,6 +118,8 @@ data class VpnProfile(
 
     val isTor: Boolean get() = source is ProfileSource.Tor
 
+    val isLantern: Boolean get() = source is ProfileSource.Lantern
+
     val isSsh: Boolean get() = source is ProfileSource.Ssh
 
     val isSniSpoof: Boolean get() = source is ProfileSource.SniSpoof
@@ -165,7 +173,7 @@ data class VpnProfile(
     fun sniSpoofSettings(): SniSpoofProfile? = (source as? ProfileSource.SniSpoof)?.settings
 
     val isManagedTunnel: Boolean
-        get() = isPsiphon || isDnsTunnel || isMasterDns || isTor || isSsh || isSniSpoof ||
+        get() = isPsiphon || isDnsTunnel || isMasterDns || isTor || isLantern || isSsh || isSniSpoof ||
             isOpenConnect || isSystemIkev2 || isCrossChain || isSingBoxConfig || isAether
 
     val isDnsBasedTunnel: Boolean get() = isDnsTunnel || isMasterDns
@@ -188,10 +196,14 @@ data class VpnProfile(
         get() = when (source) {
             is ProfileSource.Link, is ProfileSource.RawJson, is ProfileSource.Sealed,
             is ProfileSource.ProxyChain, is ProfileSource.SingBox,
-            is ProfileSource.Psiphon, is ProfileSource.Tor, is ProfileSource.Aether -> true
+            is ProfileSource.Psiphon, is ProfileSource.Tor, is ProfileSource.Aether,
+            is ProfileSource.Lantern -> true
             else -> ikev2OnSingBox
         }
 
+    // Lantern is deliberately absent here: the radiance wrapper exposes no
+    // upstream-proxy setting, so it can carry a chain but cannot dial
+    // through one.
     val canDialThroughProxy: Boolean
         get() = when (source) {
             is ProfileSource.Tor, is ProfileSource.Psiphon -> true
@@ -235,6 +247,7 @@ data class VpnProfile(
         is ProfileSource.Psiphon -> ZedLink.build(name, src)
         is ProfileSource.DnsTunnel -> ZedLink.build(name, src)
         is ProfileSource.Tor -> ZedLink.build(name, src)
+        is ProfileSource.Lantern -> ZedLink.build(name, src)
         is ProfileSource.Ssh -> ZedLink.build(name, src)
 
         is ProfileSource.SniSpoof -> SniSpoofLink.build(src.settings, name)
@@ -288,6 +301,7 @@ data class VpnProfile(
             if (src.settings.onSingBox) runnable().toXrayConfigJson(options, forSpeedtest)
             else throw IllegalStateException("IKEv2 profiles do not build Xray config")
         is ProfileSource.Tor -> throw IllegalStateException("Tor profiles do not build Xray config")
+        is ProfileSource.Lantern -> throw IllegalStateException("Lantern profiles run on the Lantern engine")
         is ProfileSource.Ssh -> throw IllegalStateException("SSH profiles do not build Xray config")
 
         is ProfileSource.ProxyChain ->
@@ -336,6 +350,7 @@ data class VpnProfile(
         const val ENGINE_CHAIN = "Chain"
         const val ENGINE_AUTO = "Auto"
         const val ENGINE_AETHER = "Aether"
+        const val ENGINE_LANTERN = "Lantern"
 
         fun fromAether(settings: AetherProfile, id: String, addedAt: Long, name: String, subscriptionId: String = ""): VpnProfile {
             val endpoint = settings.pinnedEndpoint()
@@ -500,6 +515,17 @@ data class VpnProfile(
             addedAt = addedAt,
         )
 
+        fun fromLantern(id: String, addedAt: Long, name: String): VpnProfile = VpnProfile(
+            id = id,
+            name = name.ifBlank { "Lantern" },
+            protocol = "LANTERN",
+            address = "lantern",
+            port = 0,
+            transportLabel = "Lantern",
+            source = ProfileSource.Lantern,
+            addedAt = addedAt,
+        )
+
         fun fromProxyChain(
             memberIds: List<String>,
             id: String,
@@ -577,6 +603,7 @@ data class VpnProfile(
             is ProfileSource.SingBox, is ProfileSource.SingBoxConfig -> ENGINE_SINGBOX
             is ProfileSource.Link -> if (SingBoxLinks.handles(src.link)) ENGINE_SINGBOX else ENGINE_XRAY
             is ProfileSource.Tor -> "Tor"
+            is ProfileSource.Lantern -> ENGINE_LANTERN
             is ProfileSource.Psiphon -> "Psiphon"
             is ProfileSource.DnsTunnel -> if (src.settings.isVaydns) "VayDNS" else "DNSTT"
             is ProfileSource.MasterDns -> "MasterDNS"

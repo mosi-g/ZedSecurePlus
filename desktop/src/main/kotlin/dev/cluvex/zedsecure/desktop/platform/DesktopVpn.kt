@@ -105,6 +105,8 @@ object DesktopVpn {
         when {
             profile.sniSpoofSettings() != null ->
                 VpnManager.onError("SNI spoofing needs a rooted Android device; it is not available on desktop yet")
+            profile.isLantern ->
+                VpnManager.onError("Lantern is not available on desktop yet")
             profile.ikev2Settings() != null -> startIkev2(profile.name, profile.ikev2Settings()!!)
             profile.openConnectSettings() != null -> startOpenConnect(profile.name, profile.openConnectSettings()!!)
             profile.psiphonSettings() != null -> startPsiphon(profile.name, profile.psiphonSettings()!!)
@@ -435,6 +437,10 @@ object DesktopVpn {
         inner: dev.cluvex.zedsecure.domain.config.VpnProfile,
         outer: dev.cluvex.zedsecure.domain.config.VpnProfile,
     ) {
+        if (inner.isLantern || outer.isLantern) {
+            VpnManager.onError("Lantern is not available on desktop yet")
+            return
+        }
         if (inner.isTor && !dev.cluvex.zedsecure.core.tor.TorConfigBuilder.supportsUpstreamProxy(settingsProvider())) {
             val refused = dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException(
                 dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException.DIALER, inner.name,

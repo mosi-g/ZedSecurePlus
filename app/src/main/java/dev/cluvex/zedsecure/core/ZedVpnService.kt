@@ -62,6 +62,8 @@ class ZedVpnService : VpnService() {
     private var tor: dev.cluvex.zedsecure.core.tor.TorController? = null
     private var aether: AetherController? = null
     private var outerAether: AetherController? = null
+    private var lantern: LanternController? = null
+    private var outerLantern: LanternController? = null
     private var ssh: SshController? = null
     private var sniSpoof: SniSpoofController? = null
 
@@ -361,6 +363,7 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_SNISPOOF -> startSniSpoof(configJson, socksPort, descriptor, tunMtu)
             VpnManager.KIND_CROSS_CHAIN -> startCrossChain(configJson, descriptor, tunMtu, settings)
             VpnManager.KIND_AETHER -> startAether(configJson, descriptor, tunMtu)
+            VpnManager.KIND_LANTERN -> startLantern(descriptor, tunMtu)
             else -> startXray(configJson, socksPort, descriptor, tunMtu)
         }
     }
@@ -719,6 +722,7 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_TOR -> startTor(settings, null, mtu)
             VpnManager.KIND_SSH -> startSsh(configJson, null, mtu, settings)
             VpnManager.KIND_AETHER -> startAether(configJson, null, mtu)
+            VpnManager.KIND_LANTERN -> startLantern(null, mtu)
         }
     }
 
@@ -914,6 +918,40 @@ class ZedVpnService : VpnService() {
         }
     }
 
+    private fun startLantern(descriptor: ParcelFileDescriptor?, tunMtu: Int) {
+        val controller = LanternController(this)
+        lantern = controller
+        val port = LocalPortPicker.pick(LocalPorts.LANTERN)
+        val httpPort = LocalPortPicker.pick(LocalPorts.LANTERN_HTTP, setOf(port))
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            if (!controller.start(port, httpPort) || !controller.awaitReady()) {
+                if (lantern !== controller) return@launch
+                VpnManager.onError(controller.failureMessage())
+                stopEverything(); return@launch
+            }
+            if (lantern !== controller) return@launch
+            bridgeEngine(descriptor, port, tunMtu)
+        }
+    }
+
+    /** Lantern as a cross-chain carrier: ready means its SOCKS port carries traffic. */
+    private fun startLanternEngine(outer: Boolean, onReady: (Int) -> Unit) {
+        val controller = LanternController(this)
+        if (outer) outerLantern = controller else lantern = controller
+        val port = LocalPortPicker.pick(LocalPorts.LANTERN)
+        val httpPort = LocalPortPicker.pick(LocalPorts.LANTERN_HTTP, setOf(port))
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val ok = controller.start(port, httpPort) && controller.awaitReady()
+            if ((if (outer) outerLantern else lantern) !== controller) return@launch
+            if (ok) {
+                onReady(port)
+            } else {
+                VpnManager.onError(controller.failureMessage())
+                stopEverything()
+            }
+        }
+    }
+
     private fun startPsiphon(configJson: String, descriptor: ParcelFileDescriptor?, tunMtu: Int) {
         val socksPort = java.util.concurrent.atomic.AtomicInteger(0)
         val bridged = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1069,6 +1107,7 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_IKEV2 -> "IKEv2"
             VpnManager.KIND_SNISPOOF -> "Xray · SNI"
             VpnManager.KIND_AETHER -> "Aether"
+            VpnManager.KIND_LANTERN -> "Lantern"
 
             VpnManager.KIND_CROSS_CHAIN ->
                 "${engineLabel(crossInnerKind)} → ${engineLabel(crossOuterKind)}"
@@ -1084,6 +1123,7 @@ class ZedVpnService : VpnService() {
         VpnManager.KIND_TOR -> "Tor"
         VpnManager.KIND_SSH -> "SSH"
         VpnManager.KIND_AETHER -> "Aether"
+        VpnManager.KIND_LANTERN -> "Lantern"
         else -> "Xray"
     }
 
@@ -1329,6 +1369,7 @@ class ZedVpnService : VpnService() {
                     VpnManager.KIND_OPENCONNECT -> openConnect?.isRunning == true
                     VpnManager.KIND_SINGBOX -> singBox?.isRunning == true
                     VpnManager.KIND_AETHER -> aether?.isRunning == true
+                    VpnManager.KIND_LANTERN -> lantern?.isRunning == true
 
                     VpnManager.KIND_CROSS_CHAIN ->
                         engineAlive(crossInnerKind, outer = false) && engineAlive(crossOuterKind, outer = true)
@@ -1623,6 +1664,8 @@ class ZedVpnService : VpnService() {
         tor?.stop(); tor = null
         aether?.stop(); aether = null
         outerAether?.stop(); outerAether = null
+        lantern?.stop(); lantern = null
+        outerLantern?.stop(); outerLantern = null
         ssh?.stop(); ssh = null
         sniSpoof?.stop(); sniSpoof = null
         openConnect?.stop(); openConnect = null
@@ -1998,6 +2041,7 @@ class ZedVpnService : VpnService() {
         VpnManager.KIND_TOR -> (if (outer) outerTor else tor)?.isRunning == true
         VpnManager.KIND_SSH -> (if (outer) outerSsh else ssh)?.isRunning == true
         VpnManager.KIND_AETHER -> (if (outer) outerAether else aether)?.isRunning == true
+        VpnManager.KIND_LANTERN -> (if (outer) outerLantern else lantern)?.isRunning == true
         else -> if (outer && carrierOnFront) FrontCore.isRunning else XrayController.isRunning
     }
 
@@ -2094,6 +2138,7 @@ class ZedVpnService : VpnService() {
                 }
             }
             VpnManager.KIND_AETHER -> startAetherEngine(config, upstreamPort = null, tcpOnlyUpstream = false, outer = true, onReady = onReady)
+            VpnManager.KIND_LANTERN -> startLanternEngine(outer = true, onReady = onReady)
             VpnManager.KIND_DNS_TUNNEL -> {
                 val p = runCatching {
                     kotlinx.serialization.json.Json.decodeFromString(
@@ -2141,7 +2186,8 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_AETHER -> startAetherEngine(
                 config,
                 upstreamPort = carrierPort,
-                tcpOnlyUpstream = crossOuterKind == VpnManager.KIND_TOR || crossOuterKind == VpnManager.KIND_PSIPHON,
+                tcpOnlyUpstream = crossOuterKind == VpnManager.KIND_TOR || crossOuterKind == VpnManager.KIND_PSIPHON ||
+                    crossOuterKind == VpnManager.KIND_LANTERN,
                 outer = false,
             ) { port -> bridgeEngine(descriptor, port, tunMtu, udp = true) }
             VpnManager.KIND_DNS_TUNNEL -> {

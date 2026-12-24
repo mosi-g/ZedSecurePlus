@@ -1,0 +1,585 @@
+package dev.cluvex.zedsecure.domain.config
+
+import dev.cluvex.zedsecure.crypto.WireGuardKeys
+import dev.cluvex.zedsecure.platform.currentTimeMillis
+import dev.cluvex.zedsecure.platform.httpJson
+import dev.cluvex.zedsecure.platform.secureRandomBytes
+import dev.cluvex.zedsecure.platform.sha256
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+/**
+ * Windscribe account login -> WireGuard profile, replicating the request
+ * shape of Windscribe's own open-source clients (wsnet / Android-App /
+ * browser extension), the same calls Mlm VPN makes through the closed
+ * wsnet library:
+ *
+ *   POST AuthToken/login   username, captcha_type=ascii
+ *                          -> { token, captcha? { ascii_art } }
+ *   POST Session           username, password, 2fa_code?, session_type_id=4,
+ *                          secure_token, secure_token_sig, captcha_solution
+ *                          -> { session_auth_hash, is_premium, alc, ... }
+ *   GET  Inventory/locations, Inventory/servers   (Bearer session hash)
+ *   GET  PortMap?version=6                        (WireGuard ports)
+ *   POST WgConfigs/init    wg_pubkey, device_id
+ *                          -> { config: { PresharedKey, HashedCIDR, ... } }
+ *
+ * Every call also carries platform/app_version/time and
+ * client_auth_hash = md5(sharedKey + time), as wsnet's addAuthQueryItems
+ * does. The shared key and captcha signature token below are the public
+ * client constants published in wsnet's settings.h (also the default in
+ * snawoot's windscribe-proxy); they identify the client family, they are
+ * not user credentials. The user's password is only ever sent to
+ * Windscribe over HTTPS in the Session call and is never stored or
+ * logged; what lands in the profile is the WireGuard keypair + preshared
+ * key, like any imported WireGuard link.
+ *
+ * Not verified against a live account (none was available): endpoint and
+ * field names follow the open-source clients and Mlm's contract parsing,
+ * and every failure surfaces as a typed [WindscribeException] instead of
+ * a half-made profile.
+ */
+enum class WindscribeError {
+    NETWORK, AUTH, TWO_FA, CAPTCHA, CAPTCHA_PICTURE, ACCOUNT_UNAVAILABLE,
+    RATE_LIMITED, KEY_LIMIT, NO_SERVERS, COUNTRY_UNAVAILABLE, CONFIG,
+}
+
+class WindscribeException(val error: WindscribeError, val apiCode: Int = 0) :
+    Exception("Windscribe $error" + if (apiCode != 0) " ($apiCode)" else "")
+
+data class WindscribeServer(
+    val countryCode: String,
+    val city: String,
+    val nick: String,
+    val hostname: String,
+    val ip3: String,
+    val wgPublicKey: String,
+    val load: Int?,
+)
+
+sealed interface WindscribeLogin {
+    data class Captcha(val token: String, val asciiArt: String) : WindscribeLogin
+    data class Done(val session: WindscribeSession) : WindscribeLogin
+}
+
+class WindscribeSession(
+    val authHash: String,
+    val username: String,
+    val premium: Boolean,
+    val allowedLocationIds: Set<String>,
+) {
+    override fun toString(): String = "WindscribeSession($username, premium=$premium)"
+}
+
+class WindscribeProvisioned(
+    val serverConfig: ServerConfig,
+    val countryCode: String,
+    val city: String,
+)
+
+@OptIn(ExperimentalEncodingApi::class)
+class WindscribeApi {
+
+    // wsnet failover: primary domain, then the backup domain. The host
+    // that answered is kept for the rest of this login.
+    private var host = HOSTS[0]
+
+    /** Step 1: auth token; either a captcha to solve or the finished login. */
+    suspend fun beginLogin(username: String, password: String, twoFa: String): WindscribeLogin {
+        val data = call(
+            "POST", "AuthToken/login",
+            listOf("username" to username.trim(), "captcha_type" to "ascii"),
+            bearer = null,
+        )
+        val token = data.str("token").takeIf { it.isNotBlank() }
+            ?: throw WindscribeException(WindscribeError.CONFIG)
+        val captcha = data["captcha"] as? JsonObject
+        if (captcha != null) {
+            val art = captcha.str("ascii_art").takeIf { it.isNotBlank() }?.let(::decodeCaptchaArt)
+            if (art.isNullOrBlank()) throw WindscribeException(WindscribeError.CAPTCHA_PICTURE)
+            return WindscribeLogin.Captcha(token, art)
+        }
+        return WindscribeLogin.Done(finishLogin(username, password, twoFa, token, ""))
+    }
+
+    /** Step 2 (after a captcha): the Session call itself. */
+    suspend fun finishLogin(
+        username: String,
+        password: String,
+        twoFa: String,
+        token: String,
+        captchaSolution: String,
+    ): WindscribeSession {
+        val data = call(
+            "POST", "Session",
+            listOf(
+                "username" to username.trim(),
+                "password" to password,
+                "2fa_code" to normalizeCode(twoFa),
+                "session_type_id" to SESSION_TYPE_ID,
+                "secure_token" to token,
+                "secure_token_sig" to sha256Hex((token + SIGNATURE_TOKEN).encodeToByteArray()),
+                "captcha_solution" to normalizeCode(captchaSolution),
+            ),
+            bearer = null,
+        )
+        val authHash = data.str("session_auth_hash").takeIf { it.isNotBlank() }
+            ?: throw WindscribeException(WindscribeError.CONFIG)
+        val alc = (data["alc"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.content?.takeIf { s -> s.isNotBlank() } }
+            ?.toSet().orEmpty()
+        return WindscribeSession(
+            authHash = authHash,
+            username = data.str("username").ifBlank { username.trim() },
+            premium = data.int("is_premium") == 1,
+            allowedLocationIds = alc,
+        )
+    }
+
+    /**
+     * Full provisioning: server list -> nearest usable node (or the asked
+     * country) -> register a fresh WireGuard key -> a ready ServerConfig
+     * on the existing WireGuard engine.
+     */
+    suspend fun provision(
+        session: WindscribeSession,
+        countryCode: String,
+        profileName: String,
+    ): WindscribeProvisioned {
+        val servers = fetchServers(session)
+        if (servers.isEmpty()) throw WindscribeException(WindscribeError.NO_SERVERS)
+        val wanted = countryCode.trim().uppercase()
+        val pool = if (wanted.isEmpty()) servers else servers.filter { it.countryCode == wanted }
+        if (pool.isEmpty()) throw WindscribeException(WindscribeError.COUNTRY_UNAVAILABLE)
+        val server = pool.sortedWith(SERVER_ORDER).first()
+        val port = fetchWgPort(session)
+
+        val keys = WireGuardKeys.generate()
+        val init = call(
+            "POST", "WgConfigs/init",
+            listOf("wg_pubkey" to keys.publicKey, "device_id" to deviceId()),
+            bearer = session.authHash,
+        )
+        val config = init["config"] as? JsonObject
+            ?: throw WindscribeException(WindscribeError.CONFIG)
+        val preshared = config.str("PresharedKey").takeIf { isWgKey(it) }
+            ?: throw WindscribeException(WindscribeError.CONFIG)
+        val cidr4 = config.strList("HashedCIDR").firstOrNull()
+            ?: throw WindscribeException(WindscribeError.CONFIG)
+        val addresses = mutableListOf(clientAddressV4(keys.publicKey, cidr4))
+        config.strList("HashedCIDRv6").firstOrNull()?.let { cidr6 ->
+            runCatching { clientAddressV6(keys.publicKey, cidr6) }.getOrNull()?.let { addresses += it }
+        }
+        val allowedIps = config.str("AllowedIPs")
+            .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            .ifEmpty { listOf("0.0.0.0/0") }
+
+        return WindscribeProvisioned(
+            serverConfig = ServerConfig(
+                protocol = Protocol.WIREGUARD,
+                remark = profileName,
+                address = server.ip3,
+                port = port,
+                secretKey = keys.privateKey,
+                peerPublicKey = server.wgPublicKey,
+                preSharedKey = preshared,
+                localAddresses = addresses,
+                dnsServers = listOf(TUNNEL_DNS),
+                wireguardMtu = 1280,
+                wireguardKeepalive = 25,
+                allowedIps = allowedIps,
+            ),
+            countryCode = server.countryCode,
+            city = server.city,
+        )
+    }
+
+    private suspend fun fetchServers(session: WindscribeSession): List<WindscribeServer> {
+        val locations = call("GET", "Inventory/locations", emptyList(), session.authHash)
+        val inventory = call("GET", "Inventory/servers", emptyList(), session.authHash)
+        return parseServers(locations, inventory, session.premium, session.allowedLocationIds)
+    }
+
+    private suspend fun fetchWgPort(session: WindscribeSession): Int {
+        // The Android client dials WireGuard on 443; PortMap is asked so a
+        // changed port map is honoured, but its failure must not sink the
+        // login when 443 is the documented default.
+        val data = runCatching {
+            call("GET", "PortMap", listOf("version" to "6"), session.authHash)
+        }.getOrNull() ?: return WG_PORT
+        val entries = data["portmap"] as? JsonArray ?: return WG_PORT
+        for (entry in entries) {
+            val obj = entry as? JsonObject ?: continue
+            val name = obj.str("protocol").ifBlank { obj.str("heading") }
+            if (!name.equals("wg", true) && !name.equals("wireguard", true)) continue
+            val ports = (obj["ports"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.content?.toIntOrNull() }
+                ?.filter { it in 1..65535 }.orEmpty()
+            if (ports.isNotEmpty()) return if (WG_PORT in ports) WG_PORT else ports.first()
+        }
+        return WG_PORT
+    }
+
+    // ── transport ────────────────────────────────────────────────────────
+
+    private suspend fun call(
+        method: String,
+        endpoint: String,
+        fields: List<Pair<String, String>>,
+        bearer: String?,
+    ): JsonObject {
+        var lastFailure: Exception? = null
+        for (candidate in listOf(host) + HOSTS.filter { it != host }) {
+            try {
+                val data = callOn(candidate, method, endpoint, fields, bearer)
+                host = candidate
+                return data
+            } catch (e: WindscribeException) {
+                // A typed API answer (auth, captcha, ...) is final: the
+                // same credentials must not be replayed on the backup host.
+                throw e
+            } catch (e: Exception) {
+                lastFailure = e
+            }
+        }
+        throw WindscribeException(WindscribeError.NETWORK).also { it.initCause(lastFailure) }
+    }
+
+    private suspend fun callOn(
+        host: String,
+        method: String,
+        endpoint: String,
+        fields: List<Pair<String, String>>,
+        bearer: String?,
+    ): JsonObject {
+        val time = (currentTimeMillis() / 1000).toString()
+        val params = fields.filter { it.second.isNotEmpty() }.sortedBy { it.first } + listOf(
+            "time" to time,
+            "client_auth_hash" to md5Hex(CLIENT_AUTH_SECRET + time),
+            "platform" to PLATFORM,
+            "app_version" to APP_VERSION,
+        )
+        val encoded = params.joinToString("&") { (k, v) -> "${formEncode(k)}=${formEncode(v)}" }
+        val hasBody = method == "POST" || method == "PUT"
+        val url = "https://$host/$endpoint" + if (hasBody) "" else "?$encoded"
+        val headers = buildMap {
+            put("User-Agent", USER_AGENT)
+            put("Accept", "*/*")
+            if (hasBody) put("Content-Type", "application/x-www-form-urlencoded")
+            if (!bearer.isNullOrBlank()) put("Authorization", "Bearer $bearer")
+        }
+        val response = httpJson(
+            method = method,
+            url = url,
+            headers = headers,
+            body = if (hasBody) encoded else null,
+            connectTimeoutMs = 15_000,
+            readTimeoutMs = 30_000,
+        )
+        val root = runCatching { Json.parseToJsonElement(response.body) as? JsonObject }.getOrNull()
+            ?: throw IllegalStateException("Windscribe $endpoint: unreadable reply (HTTP ${response.code})")
+        val errorCode = root.int("errorCode")
+        if (errorCode != 0) throw WindscribeException(errorOf(errorCode), errorCode)
+        return root["data"] as? JsonObject
+            ?: throw WindscribeException(WindscribeError.CONFIG)
+    }
+
+    private fun errorOf(code: Int): WindscribeError = when (code) {
+        701 -> WindscribeError.AUTH
+        702, 502 -> WindscribeError.AUTH
+        703, 706, 1700 -> WindscribeError.ACCOUNT_UNAVAILABLE
+        707 -> WindscribeError.RATE_LIMITED
+        708 -> WindscribeError.CAPTCHA
+        1310, 1311, 1312 -> WindscribeError.CONFIG
+        1313 -> WindscribeError.KEY_LIMIT
+        1340, 1341 -> WindscribeError.TWO_FA
+        else -> WindscribeError.AUTH
+    }
+
+    companion object {
+        private const val PLATFORM = "android"
+        private const val APP_VERSION = "4.4"
+        private const val SESSION_TYPE_ID = "4"
+        private const val USER_AGENT = "Windscribe/$APP_VERSION ($PLATFORM)"
+        private const val WG_PORT = 443
+        private const val TUNNEL_DNS = "10.255.255.1"
+        private val HOSTS = listOf("api.windscribe.com", "api.totallyacdn.com")
+
+        // Public wsnet client constants (settings.h serverSharedKey /
+        // signatureToken), published in Windscribe's open-source clients.
+        private const val CLIENT_AUTH_SECRET = "952b4412f002315aa50751032fcaab03"
+        private const val SIGNATURE_TOKEN = "if_you_copy_this_you_might_die_a_painful_death"
+
+        /** Nearest to Iran first (Mlm's ordering), then least loaded. */
+        private val NEAR = listOf(
+            "TR", "AE", "BG", "RO", "GR", "AT", "HU", "DE", "CH", "NL",
+            "FR", "GB", "BE", "IT", "PL", "CZ", "NO", "SE", "DK", "FI", "ES",
+        )
+
+        private val SERVER_ORDER: Comparator<WindscribeServer> = Comparator { a, b ->
+            val ra = NEAR.indexOf(a.countryCode).let { if (it < 0) NEAR.size else it / 4 }
+            val rb = NEAR.indexOf(b.countryCode).let { if (it < 0) NEAR.size else it / 4 }
+            ra.compareTo(rb).takeIf { it != 0 }
+                ?: (a.load ?: 100).compareTo(b.load ?: 100)
+        }
+
+        internal fun parseServers(
+            locations: JsonObject,
+            inventory: JsonObject,
+            premium: Boolean,
+            alc: Set<String>,
+        ): List<WindscribeServer> {
+            // datacenter id -> (location, datacenter), free/premium aware
+            // exactly as Mlm's WsContract.servers.
+            val centers = mutableMapOf<String, Pair<JsonObject, JsonObject>>()
+            for (location in locations.objList("locations")) {
+                val locationId = location.str("id")
+                val locationAllowed = premium || location.int("premium_only") == 0 || locationId in alc
+                if (!locationAllowed) continue
+                for (dc in location.objList("datacenters")) {
+                    if (dc.int("status") == 1 &&
+                        (premium || dc.int("premium") == 0 || locationId in alc)
+                    ) {
+                        centers[dc.str("id")] = location to dc
+                    }
+                }
+            }
+            val out = mutableListOf<WindscribeServer>()
+            val seen = mutableSetOf<String>()
+            for (node in inventory.objList("servers")) {
+                val (location, dc) = centers[node.str("dc_id")] ?: continue
+                if (node.int("fd") == 1) continue
+                val host = node.str("host")
+                val ip3 = node.str("ip3")
+                val pubkey = dc.str("wg_pubkey")
+                if (host.isBlank() || ip3.isBlank() || !isWgKey(pubkey)) continue
+                if (!seen.add(node.str("id").ifBlank { host })) continue
+                out += WindscribeServer(
+                    countryCode = location.str("country_code").uppercase(),
+                    city = dc.str("city"),
+                    nick = dc.str("nick"),
+                    hostname = host,
+                    ip3 = ip3,
+                    wgPublicKey = pubkey,
+                    load = node.str("net_load").toIntOrNull(),
+                )
+            }
+            return out
+        }
+
+        /** Official WireguardUtil: SHA256(public key), first 32 bits masked into the CIDR. */
+        internal fun clientAddressV4(publicKeyBase64: String, cidr: String): String {
+            val parts = cidr.split('/')
+            require(parts.size == 2) { "bad CIDR" }
+            val prefix = parts[1].toInt()
+            require(prefix in 1..32) { "bad CIDR prefix" }
+            val octets = parts[0].split('.').map { it.toInt().also { b -> require(b in 0..255) } }
+            require(octets.size == 4) { "bad CIDR address" }
+            val network = octets.fold(0L) { acc, b -> (acc shl 8) or b.toLong() }
+            val hash = sha256(Base64.decode(publicKeyBase64)).take(4)
+                .fold(0L) { acc, b -> (acc shl 8) or (b.toLong() and 0xFF) }
+            val hostMask = (1L shl (32 - prefix)) - 1
+            val ip = (network and hostMask.inv()) or (hash and hostMask)
+            return listOf(24, 16, 8, 0).joinToString(".") { ((ip shr it) and 0xFF).toString() } + "/32"
+        }
+
+        internal fun clientAddressV6(publicKeyBase64: String, cidr: String): String {
+            val parts = cidr.split('/')
+            require(parts.size == 2) { "bad CIDR" }
+            val prefix = parts[1].toInt()
+            require(prefix in 1..128) { "bad CIDR prefix" }
+            val groups = expandIpv6(parts[0])
+            val hash = sha256(Base64.decode(publicKeyBase64))
+            val bytes = ByteArray(16)
+            for (i in 0 until 8) {
+                bytes[2 * i] = (groups[i] shr 8).toByte()
+                bytes[2 * i + 1] = groups[i].toByte()
+            }
+            for (bit in prefix until 128) {
+                val source = bit - prefix
+                val set = source < 256 &&
+                    (hash[source / 8].toInt() and (1 shl (7 - source % 8))) != 0
+                if (set) {
+                    bytes[bit / 8] = (bytes[bit / 8].toInt() or (1 shl (7 - bit % 8))).toByte()
+                } else {
+                    bytes[bit / 8] = (bytes[bit / 8].toInt() and (1 shl (7 - bit % 8)).inv()).toByte()
+                }
+            }
+            val outGroups = (0 until 8).map {
+                ((bytes[2 * it].toInt() and 0xFF) shl 8) or (bytes[2 * it + 1].toInt() and 0xFF)
+            }
+            return outGroups.joinToString(":") { it.toString(16) } + "/128"
+        }
+
+        private fun expandIpv6(text: String): List<Int> {
+            val halves = text.split("::")
+            require(halves.size in 1..2) { "bad IPv6" }
+            fun parse(part: String): List<Int> =
+                if (part.isEmpty()) emptyList()
+                else part.split(':').map { it.toInt(16).also { g -> require(g in 0..0xFFFF) } }
+            val head = parse(halves[0])
+            val tail = if (halves.size == 2) parse(halves[1]) else emptyList()
+            val missing = 8 - head.size - tail.size
+            require(missing >= 0 && (halves.size == 1) == (missing == 0)) { "bad IPv6" }
+            return head + List(missing) { 0 } + tail
+        }
+
+        internal fun decodeCaptchaArt(raw: String): String {
+            val compact = raw.filterNot { it.isWhitespace() }
+            val decoded = runCatching {
+                val padded = when (compact.length % 4) {
+                    2 -> "$compact=="
+                    3 -> "$compact="
+                    else -> compact
+                }
+                Base64.decode(padded).decodeToString()
+            }.getOrNull()
+            val printable = decoded != null && decoded.isNotBlank() &&
+                decoded.all { it == '\n' || it == '\r' || it == '\t' || it in ' '..'~' }
+            return if (printable && decoded!!.contains('\n')) decoded.replace("\r\n", "\n") else raw
+        }
+
+        /** Captcha/2FA answers: strip spaces and fold Persian/Arabic digits to ASCII. */
+        internal fun normalizeCode(raw: String): String {
+            val out = StringBuilder(raw.length)
+            for (ch in raw) {
+                when {
+                    ch.isWhitespace() -> Unit
+                    ch in '\u06F0'..'\u06F9' -> out.append('0' + (ch - '\u06F0'))
+                    ch in '\u0660'..'\u0669' -> out.append('0' + (ch - '\u0660'))
+                    else -> out.append(ch)
+                }
+            }
+            return out.toString()
+        }
+
+        private fun isWgKey(key: String): Boolean =
+            key.length == 44 && key.endsWith('=') &&
+                runCatching { Base64.decode(key).size == 32 }.getOrDefault(false)
+
+        private fun deviceId(): String {
+            val b = secureRandomBytes(16)
+            b[6] = ((b[6].toInt() and 0x0F) or 0x40).toByte()
+            b[8] = ((b[8].toInt() and 0x3F) or 0x80).toByte()
+            val hex = b.joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+            return "${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}" +
+                "-${hex.substring(16, 20)}-${hex.substring(20)}"
+        }
+
+        private fun formEncode(text: String): String {
+            val out = StringBuilder()
+            for (byte in text.encodeToByteArray()) {
+                val c = byte.toInt() and 0xFF
+                when {
+                    c in 'A'.code..'Z'.code || c in 'a'.code..'z'.code ||
+                        c in '0'.code..'9'.code || c == '*'.code || c == '-'.code ||
+                        c == '.'.code || c == '_'.code -> out.append(c.toChar())
+                    c == ' '.code -> out.append('+')
+                    else -> out.append('%').append(c.toString(16).uppercase().padStart(2, '0'))
+                }
+            }
+            return out.toString()
+        }
+
+        private fun sha256Hex(data: ByteArray): String =
+            sha256(data).joinToString("") { (it.toInt() and 0xFF).toString(16).padStart(2, '0') }
+    }
+}
+
+private fun JsonObject.str(key: String): String =
+    (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+private fun JsonObject.int(key: String): Int =
+    (this[key] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+
+private fun JsonObject.objList(key: String): List<JsonObject> =
+    (this[key] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+
+private fun JsonObject.strList(key: String): List<String> =
+    (this[key] as? JsonArray)
+        ?.mapNotNull { (it as? JsonPrimitive)?.content?.takeIf { s -> s.isNotBlank() } }
+        .orEmpty()
+
+/** MD5 (RFC 1321), needed only for wsnet's client_auth_hash. */
+internal fun md5Hex(text: String): String {
+    val s = intArrayOf(
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+        5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+        4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+        6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    )
+    val k = intArrayOf(
+        0xd76aa478.toInt(), 0xe8c7b756.toInt(), 0x242070db, 0xc1bdceee.toInt(),
+        0xf57c0faf.toInt(), 0x4787c62a, 0xa8304613.toInt(), 0xfd469501.toInt(),
+        0x698098d8, 0x8b44f7af.toInt(), 0xffff5bb1.toInt(), 0x895cd7be.toInt(),
+        0x6b901122, 0xfd987193.toInt(), 0xa679438e.toInt(), 0x49b40821,
+        0xf61e2562.toInt(), 0xc040b340.toInt(), 0x265e5a51, 0xe9b6c7aa.toInt(),
+        0xd62f105d.toInt(), 0x02441453, 0xd8a1e681.toInt(), 0xe7d3fbc8.toInt(),
+        0x21e1cde6, 0xc33707d6.toInt(), 0xf4d50d87.toInt(), 0x455a14ed,
+        0xa9e3e905.toInt(), 0xfcefa3f8.toInt(), 0x676f02d9, 0x8d2a4c8a.toInt(),
+        0xfffa3942.toInt(), 0x8771f681.toInt(), 0x6d9d6122, 0xfde5380c.toInt(),
+        0xa4beea44.toInt(), 0x4bdecfa9, 0xf6bb4b60.toInt(), 0xbebfbc70.toInt(),
+        0x289b7ec6, 0xeaa127fa.toInt(), 0xd4ef3085.toInt(), 0x04881d05,
+        0xd9d4d039.toInt(), 0xe6db99e5.toInt(), 0x1fa27cf8, 0xc4ac5665.toInt(),
+        0xf4292244.toInt(), 0x432aff97, 0xab9423a7.toInt(), 0xfc93a039.toInt(),
+        0x655b59c3, 0x8f0ccc92.toInt(), 0xffeff47d.toInt(), 0x85845dd1.toInt(),
+        0x6fa87e4f, 0xfe2ce6e0.toInt(), 0xa3014314.toInt(), 0x4e0811a1,
+        0xf7537e82.toInt(), 0xbd3af235.toInt(), 0x2ad7d2bb, 0xeb86d391.toInt(),
+    )
+    val input = text.encodeToByteArray()
+    val bitLen = input.size.toLong() * 8
+    val paddedSize = ((input.size + 9 + 63) / 64) * 64
+    val msg = ByteArray(paddedSize)
+    input.copyInto(msg)
+    msg[input.size] = 0x80.toByte()
+    for (i in 0 until 8) msg[paddedSize - 8 + i] = (bitLen shr (8 * i)).toByte()
+
+    var a0 = 0x67452301
+    var b0 = 0xefcdab89.toInt()
+    var c0 = 0x98badcfe.toInt()
+    var d0 = 0x10325476
+    val m = IntArray(16)
+    for (chunk in 0 until paddedSize step 64) {
+        for (i in 0 until 16) {
+            val o = chunk + i * 4
+            m[i] = (msg[o].toInt() and 0xFF) or ((msg[o + 1].toInt() and 0xFF) shl 8) or
+                ((msg[o + 2].toInt() and 0xFF) shl 16) or ((msg[o + 3].toInt() and 0xFF) shl 24)
+        }
+        var a = a0
+        var b = b0
+        var c = c0
+        var d = d0
+        for (i in 0 until 64) {
+            val f: Int
+            val g: Int
+            when (i / 16) {
+                0 -> { f = (b and c) or (b.inv() and d); g = i }
+                1 -> { f = (d and b) or (d.inv() and c); g = (5 * i + 1) % 16 }
+                2 -> { f = b xor c xor d; g = (3 * i + 5) % 16 }
+                else -> { f = c xor (b or d.inv()); g = (7 * i) % 16 }
+            }
+            val tmp = d
+            d = c
+            c = b
+            val sum = a + f + k[i] + m[g]
+            b += (sum shl s[i]) or (sum ushr (32 - s[i]))
+            a = tmp
+        }
+        a0 += a
+        b0 += b
+        c0 += c
+        d0 += d
+    }
+    val out = StringBuilder()
+    for (word in intArrayOf(a0, b0, c0, d0)) {
+        for (i in 0 until 4) {
+            out.append(((word shr (8 * i)) and 0xFF).toString(16).padStart(2, '0'))
+        }
+    }
+    return out.toString()
+}
