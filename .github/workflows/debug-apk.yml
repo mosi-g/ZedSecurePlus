@@ -20,7 +20,7 @@ jobs:
         with: { distribution: temurin, java-version: "21" }
       - uses: gradle/actions/setup-gradle@v5
       - name: Engines for the Android build
-        run: ./tools/get-cores.sh android
+        run: bash tools/get-cores.sh android
       - name: Build debug APKs
         run: ./gradlew --no-configuration-cache :app:assembleDebug
       - name: Verify the Aether core is inside the arm64 APK
