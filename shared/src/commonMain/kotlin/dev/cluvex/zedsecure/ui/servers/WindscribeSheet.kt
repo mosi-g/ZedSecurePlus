@@ -61,8 +61,6 @@ import dev.cluvex.zedsecure.domain.config.WindscribeSession
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
 import dev.cluvex.zedsecure.ui.components.PickerField
-import dev.cluvex.zedsecure.ui.platform.LocalPlatform
-import dev.cluvex.zedsecure.ui.platform.OfficialWebDialog
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -111,6 +109,7 @@ fun WindscribeSheet(
     initialSummary: String? = null,
     initialMeta: WindscribeMeta? = null,
     replaceId: String? = null,
+    existingSubId: String? = null,
     onDismiss: () -> Unit,
     onAdded: () -> Unit,
 ) {
@@ -126,6 +125,7 @@ fun WindscribeSheet(
                 initialSummary = initialSummary,
                 initialMeta = initialMeta,
                 replaceId = replaceId,
+                existingSubId = existingSubId,
                 onAdded = onAdded,
                 showTitle = false,
                 modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp),
@@ -144,6 +144,7 @@ fun WindscribeSheet(
             initialSummary = initialSummary,
             initialMeta = initialMeta,
             replaceId = replaceId,
+            existingSubId = existingSubId,
             onAdded = onAdded,
             showTitle = true,
             modifier = Modifier
@@ -163,6 +164,7 @@ private fun WindscribePanel(
     initialSummary: String?,
     initialMeta: WindscribeMeta?,
     replaceId: String?,
+    existingSubId: String?,
     onAdded: () -> Unit,
     showTitle: Boolean,
     modifier: Modifier = Modifier,
@@ -188,9 +190,7 @@ private fun WindscribePanel(
     var testDone by remember { mutableStateOf(0) }
     var testTotal by remember { mutableStateOf(0) }
     var testJob by remember { mutableStateOf<Job?>(null) }
-    var showGoogleWeb by remember { mutableStateOf(false) }
-    var googleReached by remember { mutableStateOf(false) }
-    val platform = LocalPlatform.current
+    var installedSummary by remember { mutableStateOf<String?>(null) }
 
     val working = busy != WindscribeBusy.NONE
     val canLogin = !working && session == null && username.isNotBlank() && password.isNotEmpty() &&
@@ -292,6 +292,36 @@ private fun WindscribePanel(
         }
     }
 
+    fun refreshCaptcha() {
+        if (working || username.isBlank() || password.isEmpty()) return
+        busy = WindscribeBusy.LOGIN
+        error = null
+        scope.launch {
+            try {
+                when (val result = api.beginLogin(username, password, twoFa)) {
+                    is WindscribeLogin.Captcha -> {
+                        captchaToken = result.token
+                        captchaArt = result.asciiArt
+                        captchaAnswer = ""
+                    }
+                    is WindscribeLogin.Done -> {
+                        session = result.session
+                        password = ""; twoFa = ""
+                        captchaToken = null; captchaArt = null; captchaAnswer = ""
+                        loadCatalog(result.session)
+                        return@launch
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fail(e)
+            } finally {
+                if (busy == WindscribeBusy.LOGIN) busy = WindscribeBusy.NONE
+            }
+        }
+    }
+
     fun resetAccount() {
         testJob?.cancel()
         session = null
@@ -334,35 +364,26 @@ private fun WindscribePanel(
 
     fun save() {
         val active = session ?: return
-        val server = selected ?: return
         val loaded = catalog ?: return
         if (working) return
         busy = WindscribeBusy.SAVE
         error = null
         scope.launch {
             try {
-                val city = server.city.ifBlank { server.countryCode }
-                val provisioned = api.provision(
-                    session = active,
-                    server = server,
-                    wgPort = loaded.wgPort,
-                    profileName = "Windscribe · $city",
-                )
-                repository.addWindscribe(
-                    server = provisioned.serverConfig,
-                    countryCode = provisioned.countryCode,
+                val entries = api.provisionAll(active, loaded)
+                repository.installWindscribeSubscription(
+                    username = active.username,
+                    premium = active.premium,
                     overAether = mode == WindscribeMode.OVER_AETHER,
-                    meta = WindscribeMeta(
-                        username = active.username,
-                        premium = active.premium,
-                        city = server.city,
-                        hostname = server.hostname,
-                        overAether = mode == WindscribeMode.OVER_AETHER,
-                    ),
-                    replaceId = replaceId,
+                    entries = entries,
+                    trafficUsedBytes = active.trafficUsedBytes,
+                    trafficMaxBytes = active.trafficMaxBytes,
+                    existingSubId = existingSubId,
                 )
+                val byProtocol = entries.groupingBy { it.protocol }.eachCount()
+                    .entries.joinToString(", ") { "${it.key} ×${it.value}" }
+                installedSummary = getString(Res.string.windscribe_installed, entries.size, byProtocol)
                 busy = WindscribeBusy.NONE
-                onAdded()
             } catch (e: CancellationException) {
                 busy = WindscribeBusy.NONE
                 throw e
@@ -392,6 +413,13 @@ private fun WindscribePanel(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (existingSubId != null && session == null) {
+            Text(
+                stringResource(Res.string.windscribe_refresh_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (session == null && summary != null) {
             Text(
                 stringResource(Res.string.windscribe_last, summary),
@@ -403,29 +431,6 @@ private fun WindscribePanel(
         val activeSession = session
         val activeCatalog = catalog
         if (activeSession == null) {
-            OutlinedButton(
-                onClick = { showGoogleWeb = true },
-                enabled = !working,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-            ) {
-                Text(
-                    stringResource(Res.string.windscribe_google),
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            Text(
-                stringResource(Res.string.windscribe_google_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (googleReached) {
-                Text(
-                    stringResource(Res.string.windscribe_google_reached),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
             OutlinedTextField(
                 value = username,
                 onValueChange = { username = it },
@@ -482,6 +487,9 @@ private fun WindscribePanel(
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                OutlinedButton(onClick = { refreshCaptcha() }, enabled = !working) {
+                    Text(stringResource(Res.string.windscribe_captcha_refresh))
+                }
             }
         } else {
             AccountPanel(activeSession)
@@ -569,7 +577,7 @@ private fun WindscribePanel(
                         onSelect = { selectedKey = it.key() },
                     )
                 }
-                val others = activeCatalog.protocols.filter { !it.isWireGuard }
+                val others = if (activeSession.ovpnUsername == null) activeCatalog.protocols.filter { !it.isWireGuard } else emptyList()
                 if (others.isNotEmpty()) {
                     val described = others.joinToString(", ") { protocol ->
                         if (protocol.ports.isEmpty()) protocol.name
@@ -587,6 +595,9 @@ private fun WindscribePanel(
             }
         }
 
+        installedSummary?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+        }
         error?.let {
             Text(
                 it,
@@ -617,29 +628,17 @@ private fun WindscribePanel(
             )
         } else if (activeCatalog != null) {
             PrimaryButton(
-                text = stringResource(Res.string.windscribe_save),
-                enabled = !working && selected != null,
+                text = stringResource(
+                    if (installedSummary != null) Res.string.action_close else Res.string.windscribe_save,
+                ),
+                enabled = !working,
                 busy = working,
-                onClick = { save() },
+                onClick = { if (installedSummary != null) onAdded() else save() },
             )
         }
     }
 
-    if (showGoogleWeb) {
-        OfficialWebDialog(
-            url = WINSCRIBE_SIGNUP_URL,
-            title = stringResource(Res.string.windscribe_google_title),
-            body = stringResource(Res.string.windscribe_google_hint),
-            openInBrowserLabel = stringResource(Res.string.windscribe_google_open_browser),
-            closeLabel = stringResource(Res.string.action_close),
-            onOpenInBrowser = { platform.openUri(WINSCRIBE_SIGNUP_URL) },
-            onAccountPageReached = { googleReached = true },
-            onDismiss = { showGoogleWeb = false },
-        )
-    }
 }
-
-private const val WINSCRIBE_SIGNUP_URL = "https://windscribe.com/signup"
 
 @Composable
 private fun ModePicker(mode: WindscribeMode, onSelect: (WindscribeMode) -> Unit) {

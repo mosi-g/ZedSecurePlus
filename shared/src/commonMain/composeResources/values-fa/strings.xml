@@ -611,7 +611,7 @@
     <string name="lantern_selected_gone">قبلاً انتخاب شده؛ در فهرست فعلی نیست</string>
     <string name="windscribe_add_title">افزودن Windscribe</string>
     <string name="windscribe_added">Windscribe اضافه شد</string>
-    <string name="windscribe_hint">با حساب Windscribe وارد شو (حساب رایگان هم کار می‌کند). زدسکیور یک کلید WireGuard برای حسابت ثبت می‌کند و به‌صورت تونل ذخیره‌اش می‌کند؛ رمزت فقط برای خود Windscribe فرستاده می‌شود و هیچ‌جا ذخیره نمی‌شود.</string>
+    <string name="windscribe_hint">یک بار وارد شو (حساب رایگان هم کار می‌کند). حسابت به‌صورت یک سابسکریپشن ذخیره می‌شود و همه سرورها و پروتکل‌هایی که حسابت اجازه دارد به‌صورت کانفیگ داخلش می‌آیند؛ بعداً از لیست ساب‌ها رفرشش کن. رمزت فقط برای خود Windscribe فرستاده می‌شود و ذخیره نمی‌شود.</string>
     <string name="windscribe_username">نام کاربری</string>
     <string name="windscribe_password">رمز عبور</string>
     <string name="windscribe_2fa">کد ورود دومرحله‌ای (اختیاری)</string>
@@ -658,6 +658,9 @@
     <string name="windscribe_err_google">وینداسکرایب ورود با گوگل را قبول نکرد. از صفحه رسمی استفاده کن یا با نام کاربری و رمز وارد شو.</string>
     <string name="windscribe_captcha_hint">وینداسکرایب کپچا خواست. حروف داخل تصویر را وارد کن:</string>
     <string name="windscribe_captcha_answer">پاسخ کپچا</string>
+    <string name="windscribe_captcha_refresh">کپچای جدید</string>
+    <string name="windscribe_installed">%1$d کانفیگ داخل سابسکریپشن Windscribe نصب شد (%2$s). از لیست سرورها هرکدام را انتخاب کن؛ مستقیم/روی اثر و رفرش سرورها از لیست ساب‌ها قابل تغییر است.</string>
+    <string name="windscribe_refresh_hint">برای گرفتن و رفرش سرورهای این حساب دوباره وارد شو.</string>
     <string name="windscribe_login">ورود و افزودن</string>
     <string name="windscribe_working">در حال ورود به Windscribe…</string>
     <string name="windscribe_err_network">به Windscribe نرسیدیم. اتصال را بررسی کن (یا روی یک تونل سالم دوباره تلاش کن).</string>

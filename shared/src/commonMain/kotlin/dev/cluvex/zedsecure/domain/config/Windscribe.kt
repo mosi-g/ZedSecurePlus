@@ -60,6 +60,8 @@ data class WindscribeServer(
     val ip3: String,
     val wgPublicKey: String,
     val load: Int?,
+    /** OpenVPN CA (datacenter ovpn_x509) when the inventory carried it. */
+    val ovpnCa: String = "",
 )
 
 sealed interface WindscribeLogin {
@@ -79,8 +81,12 @@ class WindscribeSession(
     val trafficMaxBytes: Long? = null,
     val plan: String? = null,
     val expiry: String? = null,
-    /** True when a Google SSO sign-in just created the account. */
     val isNewUser: Boolean = false,
+    /** Service credentials, only when the Session reply carried them. */
+    val ovpnUsername: String? = null,
+    val ovpnPassword: String? = null,
+    val ikev2Username: String? = null,
+    val ikev2Password: String? = null,
 ) {
     override fun toString(): String = "WindscribeSession($username, premium=$premium)"
 }
@@ -107,6 +113,18 @@ data class WindscribePortProtocol(
  * is selectable — it is the only Windscribe protocol this engine can
  * run — the rest is shown so the limit is honest, not hidden.
  */
+/** One installable config from [WindscribeApi.provisionAll]. */
+class WindscribeEntry(
+    val server: WindscribeServer,
+    val protocol: String,
+    val name: String,
+    val wg: ServerConfig? = null,
+    val ovpnText: String? = null,
+    val ovpnUsername: String? = null,
+    val ovpnPassword: String? = null,
+    val ikev2: Ikev2Profile? = null,
+)
+
 class WindscribeCatalog(
     val servers: List<WindscribeServer>,
     val wgPort: Int,
@@ -129,6 +147,7 @@ data class WindscribeMeta(
     val city: String,
     val hostname: String,
     val overAether: Boolean,
+    val protocol: String = PROTOCOL_WIREGUARD,
 ) {
     fun encode(): String = listOf(
         PREFIX,
@@ -137,12 +156,17 @@ data class WindscribeMeta(
         clean(city),
         clean(hostname),
         if (overAether) MODE_AETHER else MODE_DIRECT,
+        clean(protocol).ifBlank { PROTOCOL_WIREGUARD },
     ).joinToString("|")
 
     companion object {
         const val PREFIX = "windscribe"
         const val MODE_DIRECT = "direct"
         const val MODE_AETHER = "aether"
+        const val PROTOCOL_WIREGUARD = "WireGuard"
+        const val PROTOCOL_OPENVPN_UDP = "OpenVPN UDP"
+        const val PROTOCOL_OPENVPN_TCP = "OpenVPN TCP"
+        const val PROTOCOL_IKEV2 = "IKEv2"
 
         private fun clean(field: String): String =
             field.replace('|', '/').replace('\n', ' ').replace('\r', ' ').trim()
@@ -157,6 +181,7 @@ data class WindscribeMeta(
                 city = parts[3],
                 hostname = parts[4],
                 overAether = parts[5] in setOf(MODE_AETHER, "over_aether", "over-aether", "1", "true"),
+                protocol = parts.getOrNull(6)?.takeIf { it.isNotBlank() } ?: PROTOCOL_WIREGUARD,
             )
         }
     }
@@ -280,6 +305,14 @@ class WindscribeApi {
             expiry = listOf("premium_expiry_date", "expiry_date", "expiry", "expire_date")
                 .firstNotNullOfOrNull { key -> data.str(key).takeIf { it.isNotBlank() } },
             isNewUser = isNewUser,
+            ovpnUsername = listOf("ovpn_username", "openvpn_username")
+                .firstNotNullOfOrNull { data.str(it).takeIf { v -> v.isNotBlank() } },
+            ovpnPassword = listOf("ovpn_password", "openvpn_password")
+                .firstNotNullOfOrNull { data.str(it).takeIf { v -> v.isNotBlank() } },
+            ikev2Username = listOf("ikev2_username", "ike_username")
+                .firstNotNullOfOrNull { data.str(it).takeIf { v -> v.isNotBlank() } },
+            ikev2Password = listOf("ikev2_password", "ike_password")
+                .firstNotNullOfOrNull { data.str(it).takeIf { v -> v.isNotBlank() } },
         )
     }
 
@@ -352,6 +385,122 @@ class WindscribeApi {
             server = server,
             wgPort = port,
         )
+    }
+
+    /**
+     * Every config this account may use, for the subscription install:
+     * one WireGuard key is registered once and reused for every server
+     * (peer key differs per datacenter), plus OpenVPN UDP/TCP and IKEv2
+     * per server when the Session reply carried their service
+     * credentials and the inventory carried the OpenVPN CA. Protocols
+     * whose credentials the API did not return are not fabricated.
+     * Only catalog servers are used, and the catalog is already
+     * account-filtered (free account -> free locations only).
+     */
+    suspend fun provisionAll(
+        session: WindscribeSession,
+        catalog: WindscribeCatalog,
+    ): List<WindscribeEntry> {
+        val keys = WireGuardKeys.generate()
+        val init = call(
+            "POST", "WgConfigs/init",
+            listOf("wg_pubkey" to keys.publicKey, "device_id" to deviceId()),
+            bearer = session.authHash,
+        )
+        val config = init["config"] as? JsonObject
+            ?: throw WindscribeException(WindscribeError.CONFIG)
+        val preshared = config.str("PresharedKey").takeIf { isWgKey(it) }
+            ?: throw WindscribeException(WindscribeError.CONFIG)
+        val cidr4 = config.strList("HashedCIDR").firstOrNull()
+            ?: throw WindscribeException(WindscribeError.CONFIG)
+        val addresses = mutableListOf(clientAddressV4(keys.publicKey, cidr4))
+        config.strList("HashedCIDRv6").firstOrNull()?.let { cidr6 ->
+            runCatching { clientAddressV6(keys.publicKey, cidr6) }.getOrNull()?.let { addresses += it }
+        }
+        val allowedIps = config.str("AllowedIPs")
+            .split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            .ifEmpty { listOf("0.0.0.0/0") }
+        val ovpnPorts = catalog.protocols
+        fun portFor(vararg names: String, fallback: Int): Int =
+            ovpnPorts.firstOrNull { p -> names.any { p.name.equals(it, true) } }
+                ?.ports?.firstOrNull { it == 443 } ?: ovpnPorts.firstOrNull { p ->
+                    names.any { p.name.equals(it, true) }
+                }?.ports?.firstOrNull() ?: fallback
+
+        val out = mutableListOf<WindscribeEntry>()
+        for (server in catalog.servers) {
+            val place = listOf(server.countryCode, server.city, server.nick)
+                .filter { it.isNotBlank() }.distinct().joinToString(" · ")
+            out += WindscribeEntry(
+                server = server,
+                protocol = WindscribeMeta.PROTOCOL_WIREGUARD,
+                name = "Windscribe $place · WireGuard",
+                wg = ServerConfig(
+                    protocol = Protocol.WIREGUARD,
+                    remark = "Windscribe $place · WireGuard",
+                    address = server.ip3,
+                    port = catalog.wgPort,
+                    secretKey = keys.privateKey,
+                    peerPublicKey = server.wgPublicKey,
+                    preSharedKey = preshared,
+                    localAddresses = addresses,
+                    dnsServers = listOf(TUNNEL_DNS),
+                    wireguardMtu = 1280,
+                    wireguardKeepalive = 25,
+                    allowedIps = allowedIps,
+                ),
+            )
+            val ovpnUser = session.ovpnUsername
+            val ovpnPass = session.ovpnPassword
+            if (!ovpnUser.isNullOrBlank() && !ovpnPass.isNullOrBlank() && server.ovpnCa.isNotBlank()) {
+                for ((label, network, port) in listOf(
+                    Triple(WindscribeMeta.PROTOCOL_OPENVPN_UDP, "udp", portFor("udp", "openvpn udp", fallback = 443)),
+                    Triple(WindscribeMeta.PROTOCOL_OPENVPN_TCP, "tcp", portFor("tcp", "openvpn tcp", fallback = 443)),
+                )) {
+                    out += WindscribeEntry(
+                        server = server,
+                        protocol = label,
+                        name = "Windscribe $place · $label",
+                        ovpnText = buildString {
+                            appendLine("client")
+                            appendLine("dev tun")
+                            appendLine("proto $network")
+                            appendLine("remote ${server.hostname} $port")
+                            appendLine("resolv-retry infinite")
+                            appendLine("nobind")
+                            appendLine("persist-key")
+                            appendLine("persist-tun")
+                            appendLine("remote-cert-tls server")
+                            appendLine("auth SHA512")
+                            appendLine("cipher AES-256-GCM")
+                            appendLine("data-ciphers AES-256-GCM:AES-128-GCM")
+                            appendLine("auth-user-pass")
+                            appendLine("<ca>")
+                            appendLine(server.ovpnCa.trim())
+                            appendLine("</ca>")
+                        },
+                        ovpnUsername = ovpnUser,
+                        ovpnPassword = ovpnPass,
+                    )
+                }
+            }
+            val ikeUser = session.ikev2Username
+            val ikePass = session.ikev2Password
+            if (!ikeUser.isNullOrBlank() && !ikePass.isNullOrBlank()) {
+                out += WindscribeEntry(
+                    server = server,
+                    protocol = WindscribeMeta.PROTOCOL_IKEV2,
+                    name = "Windscribe $place · IKEv2",
+                    ikev2 = Ikev2Profile(
+                        server = server.hostname,
+                        remoteId = server.hostname,
+                        username = ikeUser,
+                        password = Ikev2Profile.sealPassword(ikePass),
+                    ),
+                )
+            }
+        }
+        return out
     }
 
     /**
@@ -539,6 +688,7 @@ class WindscribeApi {
                     ip3 = ip3,
                     wgPublicKey = pubkey,
                     load = node.str("net_load").toIntOrNull(),
+                    ovpnCa = dc.str("ovpn_x509"),
                 )
             }
             return out

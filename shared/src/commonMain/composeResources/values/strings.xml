@@ -618,7 +618,7 @@
     <string name="lantern_selected_gone">Selected earlier; not in the current list</string>
     <string name="windscribe_add_title">Add Windscribe</string>
     <string name="windscribe_added">Windscribe added</string>
-    <string name="windscribe_hint">Sign in with your Windscribe account (free accounts work). ZedSecure registers a WireGuard key for the account and saves it as a tunnel; your password is sent only to Windscribe and is never stored.</string>
+    <string name="windscribe_hint">Sign in once (free accounts work). Your account becomes a subscription holding every server and protocol it may use as configs; refresh it later from the subscriptions list. Your password is sent only to Windscribe and is never stored.</string>
     <string name="windscribe_username">Username</string>
     <string name="windscribe_password">Password</string>
     <string name="windscribe_2fa">2FA code (optional)</string>
@@ -665,6 +665,9 @@
     <string name="windscribe_err_google">Windscribe did not accept the Google sign-in. Use the official page or sign in with username and password.</string>
     <string name="windscribe_captcha_hint">Windscribe asked for a captcha. Type the characters in the picture:</string>
     <string name="windscribe_captcha_answer">Captcha answer</string>
+    <string name="windscribe_captcha_refresh">New captcha</string>
+    <string name="windscribe_installed">Installed %1$d configs into the Windscribe subscription (%2$s). Pick any of them in the server list; change Direct/Over Aether or refresh servers from the subscriptions list.</string>
+    <string name="windscribe_refresh_hint">Sign in again to fetch and refresh this account\'s servers.</string>
     <string name="windscribe_login">Sign in and add</string>
     <string name="windscribe_working">Signing in to Windscribe…</string>
     <string name="windscribe_err_network">Could not reach Windscribe. Check the connection (or try again over a working tunnel) and retry.</string>

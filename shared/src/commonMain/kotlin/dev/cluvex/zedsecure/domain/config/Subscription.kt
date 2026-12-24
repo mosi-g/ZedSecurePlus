@@ -30,8 +30,19 @@ data class Subscription(
     val supportUrl: String? = null,
 
     val webPageUrl: String? = null,
+
+    /** "" for a normal link subscription, "windscribe" for a Windscribe account. */
+    val kind: String = "",
+    val windscribeUsername: String = "",
+    val windscribePremium: Boolean = false,
+    val windscribeOverAether: Boolean = false,
 ) {
     val used: Long? get() = if (upload == null && download == null) null else (upload ?: 0L) + (download ?: 0L)
+    val isWindscribe: Boolean get() = kind == KIND_WINDSCRIBE
+
+    companion object {
+        const val KIND_WINDSCRIBE = "windscribe"
+    }
 }
 
 object SubscriptionParser {

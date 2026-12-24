@@ -120,6 +120,7 @@ fun SubscriptionsPanel(
     var renameTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var deleteTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var qrTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var windscribeTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     val listState = rememberLazyListState()
     var order by remember { mutableStateOf(subs) }
     LaunchedEffect(subs) { order = subs }
@@ -274,6 +275,11 @@ fun SubscriptionsPanel(
                                     )
                                     Text(
                                         when {
+                                            sub.isWindscribe -> listOf(
+                                                sub.windscribeUsername,
+                                                stringResource(if (sub.windscribePremium) Res.string.windscribe_premium else Res.string.windscribe_free),
+                                                stringResource(Res.string.servers_count, sub.serverCount),
+                                            ).filter { it.isNotBlank() }.joinToString(" · ")
                                             sub.serverCount > 0 -> stringResource(Res.string.servers_count, sub.serverCount)
 
                                             sub.url.isBlank() -> stringResource(Res.string.groups_add)
@@ -301,10 +307,14 @@ fun SubscriptionsPanel(
                                     }
                                 } else {
                                     IconButton(onClick = {
-                                        busyId = sub.id
-                                        scope.launch {
-                                            repository.updateSubscription(sub.id)
-                                            busyId = null
+                                        if (sub.isWindscribe) {
+                                            windscribeTarget = sub
+                                        } else {
+                                            busyId = sub.id
+                                            scope.launch {
+                                                repository.updateSubscription(sub.id)
+                                                busyId = null
+                                            }
                                         }
                                     }) {
                                         Icon(
@@ -314,13 +324,15 @@ fun SubscriptionsPanel(
                                     }
                                 }
 
-                                IconButton(onClick = { qrTarget = sub.name to sub.url }) {
+                                if (!sub.isWindscribe) IconButton(onClick = { qrTarget = sub.name to sub.url }) {
                                     Icon(
                                         painterResource(Res.drawable.ic_qr_code_2),
                                         contentDescription = stringResource(Res.string.action_share_qr),
                                     )
                                 }
-                                IconButton(onClick = { renameTarget = sub }) {
+                                IconButton(onClick = {
+                                    if (sub.isWindscribe) windscribeTarget = sub else renameTarget = sub
+                                }) {
                                     Icon(
                                         painterResource(Res.drawable.ic_edit),
                                         contentDescription = stringResource(Res.string.subs_rename),
@@ -334,12 +346,46 @@ fun SubscriptionsPanel(
                                 }
                             }
                             SubscriptionUsage(sub, onOpen = { platform.openUri(it) })
+                            if (sub.isWindscribe) {
+                                Row(
+                                    Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        stringResource(Res.string.windscribe_mode),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    FilterChip(
+                                        selected = !sub.windscribeOverAether,
+                                        onClick = { repository.setWindscribeOverAether(sub.id, false) },
+                                        label = { Text(stringResource(Res.string.windscribe_mode_direct)) },
+                                    )
+                                    FilterChip(
+                                        selected = sub.windscribeOverAether,
+                                        onClick = { repository.setWindscribeOverAether(sub.id, true) },
+                                        label = { Text(stringResource(Res.string.windscribe_mode_aether)) },
+                                    )
+                                }
+                            }
                           }
                         }
                                     }
                 }
             }
         }
+    }
+
+    windscribeTarget?.let { target ->
+        WindscribeSheet(
+            repository = repository,
+            initialUsername = target.windscribeUsername,
+            initialMode = if (target.windscribeOverAether) "aether" else "direct",
+            existingSubId = target.id,
+            onDismiss = { windscribeTarget = null },
+            onAdded = { windscribeTarget = null },
+        )
     }
 
     qrTarget?.let { (qrTitle, qrText) ->

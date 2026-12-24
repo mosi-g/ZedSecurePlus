@@ -1190,6 +1190,123 @@ class ConfigRepository(private val store: KeyValueStore) {
         return built
     }
 
+    /**
+     * Install/refresh a Windscribe account as a subscription: one
+     * subscription row (like a sub link) holding every config the
+     * account may use. Re-login refresh replaces that subscription's
+     * profiles in place, keeping the active server when it still
+     * exists. No password/session is stored.
+     */
+    fun installWindscribeSubscription(
+        username: String,
+        premium: Boolean,
+        overAether: Boolean,
+        entries: List<dev.cluvex.zedsecure.domain.config.WindscribeEntry>,
+        trafficUsedBytes: Long? = null,
+        trafficMaxBytes: Long? = null,
+        existingSubId: String? = null,
+    ): Subscription {
+        val existing = existingSubId?.let { id -> _subscriptions.value.firstOrNull { it.id == id } }
+            ?: _subscriptions.value.firstOrNull { it.isWindscribe && it.windscribeUsername == username }
+        val subId = existing?.id ?: newId()
+        val previous = _profiles.value.filter { it.subscriptionId == subId }
+        val previousActive = previous.firstOrNull { it.id == _activeId.value }
+        val now = currentTimeMillis()
+        val built = entries.mapNotNull { entry ->
+            val meta = dev.cluvex.zedsecure.domain.config.WindscribeMeta(
+                username = username,
+                premium = premium,
+                city = entry.server.city,
+                hostname = entry.server.hostname,
+                overAether = overAether,
+                protocol = entry.protocol,
+            ).encode()
+            val old = previous.firstOrNull {
+                val m = dev.cluvex.zedsecure.domain.config.WindscribeMeta.parse(it.note)
+                m?.hostname == entry.server.hostname && m.protocol == entry.protocol
+            }
+            val profile = when {
+                entry.wg != null -> VpnProfile.fromAnyLink(
+                    link = ShareLink.build(entry.wg),
+                    id = old?.id ?: newId(),
+                    addedAt = old?.addedAt ?: now,
+                    name = entry.name,
+                    subscriptionId = subId,
+                )
+                entry.ovpnText != null -> {
+                    val fragment = OvpnConfig.toSingBoxFragment(
+                        entry.ovpnText, name = entry.name,
+                        username = entry.ovpnUsername, password = entry.ovpnPassword,
+                    )
+                    val server = SingBoxJson.servers(fragment).firstOrNull() ?: return@mapNotNull null
+                    VpnProfile.fromSingBox(server, old?.id ?: newId(), old?.addedAt ?: now, subId, entry.name)
+                }
+                entry.ikev2 != null -> VpnProfile.fromIkev2(
+                    settings = entry.ikev2,
+                    id = old?.id ?: newId(),
+                    addedAt = old?.addedAt ?: now,
+                    name = entry.name,
+                ).copy(subscriptionId = subId)
+                else -> return@mapNotNull null
+            }
+            profile.copy(
+                countryCode = entry.server.countryCode.takeIf { it.length == 2 },
+                note = meta,
+                lastPingMs = old?.lastPingMs,
+                bytesDown = old?.bytesDown ?: 0,
+                bytesUp = old?.bytesUp ?: 0,
+            )
+        }
+        val anchor = _profiles.value.indexOfFirst { it.subscriptionId == subId }
+        val rest = _profiles.value.filterNot { it.subscriptionId == subId }
+        _profiles.value = if (anchor < 0) rest + built
+            else rest.subList(0, anchor.coerceAtMost(rest.size)) + built + rest.subList(anchor.coerceAtMost(rest.size), rest.size)
+        persistProfiles()
+
+        val sub = (existing ?: Subscription(
+            id = subId,
+            name = "Windscribe · $username",
+            url = "windscribe://$username",
+        )).copy(
+            name = existing?.name?.takeIf { it.isNotBlank() } ?: "Windscribe · $username",
+            url = "windscribe://$username",
+            kind = Subscription.KIND_WINDSCRIBE,
+            windscribeUsername = username,
+            windscribePremium = premium,
+            windscribeOverAether = overAether,
+            lastUpdated = now,
+            serverCount = built.size,
+            download = trafficUsedBytes,
+            total = trafficMaxBytes,
+        )
+        _subscriptions.value = if (existing == null) _subscriptions.value + sub
+            else _subscriptions.value.map { if (it.id == subId) sub else it }
+        persistSubscriptions()
+        val keepActive = previousActive?.let { old ->
+            built.firstOrNull { it.id == old.id }
+        }
+        if (keepActive != null) setActive(keepActive.id)
+        else if (_activeId.value == null || profile(_activeId.value!!) == null) {
+            setActive(built.firstOrNull()?.id ?: _profiles.value.firstOrNull()?.id)
+        }
+        return sub
+    }
+
+    /** Direct <-> over-Aether for a whole Windscribe subscription. */
+    fun setWindscribeOverAether(subscriptionId: String, overAether: Boolean) {
+        _subscriptions.value = _subscriptions.value.map {
+            if (it.id == subscriptionId) it.copy(windscribeOverAether = overAether) else it
+        }
+        persistSubscriptions()
+        _profiles.value = _profiles.value.map { profile ->
+            if (profile.subscriptionId != subscriptionId) profile
+            else dev.cluvex.zedsecure.domain.config.WindscribeMeta.parse(profile.note)
+                ?.let { profile.copy(note = it.copy(overAether = overAether).encode()) }
+                ?: profile
+        }
+        persistProfiles()
+    }
+
     fun update(profile: VpnProfile) {
         _profiles.update { list -> list.map { if (it.id == profile.id) profile else it } }
         persistProfiles()
@@ -1708,6 +1825,9 @@ class ConfigRepository(private val store: KeyValueStore) {
             val sub = _subscriptions.value.firstOrNull { it.id == id }
                 ?: throw IllegalArgumentException("unknown subscription")
 
+            // Windscribe accounts refresh by signing in again from the
+            // subscription's own menu, never by fetching a URL.
+            if (sub.isWindscribe) throw IllegalStateException("windscribe subscription: sign in to refresh")
             if (sub.url.isBlank()) return@runCatching 0
             val primaryUa = resolveUa(sub.userAgent)
             val response = runCatching { fetch(sub.url, primaryUa) }
