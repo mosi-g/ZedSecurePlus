@@ -237,18 +237,13 @@ private fun OldPreview() {
 
 @Composable
 private fun GlassDesignPicker(selected: AppDesign, onSelect: (AppDesign) -> Unit) {
-    val c = dev.cluvex.zedsecure.ui.glass.Glass.colors
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val cardWidth = maxOf(72.dp, (maxWidth - 56.dp) / 5)
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .selectableGroup()
-                .padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val items = listOf(AppDesign.Noir to Res.string.noir_settings_design_name)
+    // Noir is the only design now; legacy Glass entry point shows the same picker.
+    NoirDesignPicker(selected, onSelect)
+}
+
+@Composable
+private fun NoirDesignPicker(selected: AppDesign, onSelect: (AppDesign) -> Unit) {
+    val items = listOf(AppDesign.Noir to Res.string.noir_settings_design_name)
     SettingsSegment {
         Row(
             Modifier
@@ -260,13 +255,7 @@ private fun GlassDesignPicker(selected: AppDesign, onSelect: (AppDesign) -> Unit
         ) {
             items.forEach { (design, label) ->
                 NoirDesignCard(stringResource(label), selected == design, { onSelect(design) }) {
-                    when (design) {
-                        AppDesign.Noir -> NoirSettingsDesignPreview()
-                        AppDesign.Glass -> dev.cluvex.zedsecure.ui.glass.GlassDesignPreview()
-                        AppDesign.Bento -> BentoPreviewCard()
-                        AppDesign.Pixel -> PixelPreview()
-                        AppDesign.Old -> OldPreview()
-                    }
+                    NoirSettingsDesignPreview()
                 }
             }
         }
