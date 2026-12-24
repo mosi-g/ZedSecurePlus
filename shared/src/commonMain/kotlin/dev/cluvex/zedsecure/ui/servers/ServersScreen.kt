@@ -379,6 +379,7 @@ fun ServersScreen(
     var showPsiphon by remember { mutableStateOf(false) }
     var showTor by remember { mutableStateOf(false) }
     var showWindscribe by remember { mutableStateOf(false) }
+    var showProton by remember { mutableStateOf(false) }
     var showDnsTunnel by remember { mutableStateOf(false) }
     var showMasterDns by remember { mutableStateOf(false) }
     var showOpenConnect by remember { mutableStateOf(false) }
@@ -1729,6 +1730,10 @@ fun ServersScreen(
                 showAddSheet = false
                 showWindscribe = true
             },
+            onProton = {
+                showAddSheet = false
+                showProton = true
+            },
             onDnsTunnel = {
                 showAddSheet = false
                 showDnsTunnel = true
@@ -1905,6 +1910,18 @@ fun ServersScreen(
             onSave = { name, innerId, outerId ->
                 showCrossChain = false
                 repository.addCrossChain(innerId = innerId, outerId = outerId, name = name)
+                onServerActivated()
+            },
+        )
+    }
+
+    if (showProton) {
+        ProtonSheet(
+            repository = repository,
+            onDismiss = { showProton = false },
+            onAdded = {
+                showProton = false
+                toastRes(Res.string.proton_added)
                 onServerActivated()
             },
         )
@@ -2763,6 +2780,7 @@ private fun AddServerSheet(
     onPsiphon: () -> Unit,
     onLantern: () -> Unit,
     onWindscribe: () -> Unit,
+    onProton: () -> Unit,
     onDnsTunnel: () -> Unit,
     onMasterDns: () -> Unit,
     onOpenConnect: () -> Unit,
@@ -2778,14 +2796,14 @@ private fun AddServerSheet(
 ) {
     if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
         dev.cluvex.zedsecure.ui.noir.NoirServersAddSheet(
-            onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onDnsTunnel,
+            onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
             onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
         )
         return
     }
     if (dev.cluvex.zedsecure.ui.glass.Glass.active) {
         GlassAddServerSheet(
-            onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onDnsTunnel,
+            onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
             onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
         )
         return
@@ -2835,6 +2853,7 @@ private fun AddServerSheet(
             Option(Res.drawable.ic_bolt, Res.string.psiphon_add_title, onPsiphon, free = true)
             Option(Res.drawable.ic_fill_auto_awesome, Res.string.lantern_add_title, onLantern, free = true)
             Option(Res.drawable.ic_public, Res.string.windscribe_add_title, onWindscribe, free = true)
+            Option(Res.drawable.ic_public, Res.string.proton_add_title, onProton, free = true)
             Option(Res.drawable.ic_lock, Res.string.tor_add_title, onTor, free = true)
             Option(Res.drawable.ic_speed, Res.string.ssh_add_title, onSsh)
             if (LocalPlatform.current.supportsSniSpoof) Option(Res.drawable.ic_bolt, Res.string.snispoof_add_title, onSniSpoof)
@@ -2870,6 +2889,7 @@ private fun GlassAddServerSheet(
     onPsiphon: () -> Unit,
     onLantern: () -> Unit,
     onWindscribe: () -> Unit,
+    onProton: () -> Unit,
     onDnsTunnel: () -> Unit,
     onMasterDns: () -> Unit,
     onOpenConnect: () -> Unit,
@@ -2908,6 +2928,7 @@ private fun GlassAddServerSheet(
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.psiphon_add_title), ios.green(false), icons.Bolt, onPsiphon, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.lantern_add_title), ios.yellow(false), icons.Sparkles, onLantern, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.windscribe_add_title), ios.blue(false), icons.Globe, onWindscribe, badge = free)
+            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.proton_add_title), ios.blue(false), icons.Globe, onProton, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.tor_add_title), ios.purple(false), icons.Layers, onTor, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.ssh_add_title), ios.gray(false), icons.Code, onSsh)
             if (platform.supportsSniSpoof) {

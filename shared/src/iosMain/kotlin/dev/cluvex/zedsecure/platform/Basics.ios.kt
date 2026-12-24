@@ -9,6 +9,8 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import platform.CoreCrypto.CC_SHA256
+import platform.CoreCrypto.CC_SHA512
+import platform.CoreCrypto.CC_SHA512_DIGEST_LENGTH
 import platform.CoreCrypto.CC_SHA256_DIGEST_LENGTH
 import platform.Foundation.NSDate
 import platform.Foundation.timeIntervalSince1970
@@ -62,3 +64,18 @@ actual fun platformLog(tag: String, message: String) {
     val prefix = if (source == LogSource.App) "$tag: " else ""
     LogBus.add(message.lines().filter { it.isNotBlank() }.map { LogEntry(now, source, 'I', LogBus.clean(prefix + it)) })
 }
+
+internal actual fun sha512(data: ByteArray): ByteArray {
+    val out = UByteArray(CC_SHA512_DIGEST_LENGTH)
+    out.usePinned { digest ->
+        if (data.isEmpty()) {
+            CC_SHA512(null, 0u, digest.addressOf(0))
+        } else {
+            data.usePinned { input -> CC_SHA512(input.addressOf(0), data.size.toUInt(), digest.addressOf(0)) }
+        }
+    }
+    return out.toByteArray()
+}
+
+// Proton sign-in is Android-only for now; the sheet says so on iOS.
+internal actual fun ed25519PublicKey(seed: ByteArray): ByteArray = ByteArray(0)

@@ -121,6 +121,7 @@ fun SubscriptionsPanel(
     var deleteTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var qrTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var windscribeTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
+    var protonTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     val listState = rememberLazyListState()
     var order by remember { mutableStateOf(subs) }
     LaunchedEffect(subs) { order = subs }
@@ -275,6 +276,10 @@ fun SubscriptionsPanel(
                                     )
                                     Text(
                                         when {
+                                            sub.isProton -> listOf(
+                                                stringResource(if (sub.windscribePremium) Res.string.windscribe_premium else Res.string.windscribe_free),
+                                                stringResource(Res.string.servers_count, sub.serverCount),
+                                            ).joinToString(" · ")
                                             sub.isWindscribe -> listOf(
                                                 sub.windscribeUsername,
                                                 stringResource(if (sub.windscribePremium) Res.string.windscribe_premium else Res.string.windscribe_free),
@@ -309,6 +314,8 @@ fun SubscriptionsPanel(
                                     IconButton(onClick = {
                                         if (sub.isWindscribe) {
                                             windscribeTarget = sub
+                                        } else if (sub.isProton) {
+                                            protonTarget = sub
                                         } else {
                                             busyId = sub.id
                                             scope.launch {
@@ -324,14 +331,14 @@ fun SubscriptionsPanel(
                                     }
                                 }
 
-                                if (!sub.isWindscribe) IconButton(onClick = { qrTarget = sub.name to sub.url }) {
+                                if (!sub.isWindscribe && !sub.isProton) IconButton(onClick = { qrTarget = sub.name to sub.url }) {
                                     Icon(
                                         painterResource(Res.drawable.ic_qr_code_2),
                                         contentDescription = stringResource(Res.string.action_share_qr),
                                     )
                                 }
                                 IconButton(onClick = {
-                                    if (sub.isWindscribe) windscribeTarget = sub else renameTarget = sub
+                                    if (sub.isWindscribe) windscribeTarget = sub else if (sub.isProton) protonTarget = sub else renameTarget = sub
                                 }) {
                                     Icon(
                                         painterResource(Res.drawable.ic_edit),
@@ -346,7 +353,7 @@ fun SubscriptionsPanel(
                                 }
                             }
                             SubscriptionUsage(sub, onOpen = { platform.openUri(it) })
-                            if (sub.isWindscribe) {
+                            if (sub.isWindscribe || sub.isProton) {
                                 Row(
                                     Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -385,6 +392,16 @@ fun SubscriptionsPanel(
             existingSubId = target.id,
             onDismiss = { windscribeTarget = null },
             onAdded = { windscribeTarget = null },
+        )
+    }
+
+    protonTarget?.let { target ->
+        ProtonSheet(
+            repository = repository,
+            existingSubId = target.id,
+            initialOverAether = target.windscribeOverAether,
+            onDismiss = { protonTarget = null },
+            onAdded = { protonTarget = null },
         )
     }
 

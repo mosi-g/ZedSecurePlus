@@ -39,9 +39,11 @@ data class Subscription(
 ) {
     val used: Long? get() = if (upload == null && download == null) null else (upload ?: 0L) + (download ?: 0L)
     val isWindscribe: Boolean get() = kind == KIND_WINDSCRIBE
+    val isProton: Boolean get() = kind == KIND_PROTON
 
     companion object {
         const val KIND_WINDSCRIBE = "windscribe"
+        const val KIND_PROTON = "proton"
     }
 }
 

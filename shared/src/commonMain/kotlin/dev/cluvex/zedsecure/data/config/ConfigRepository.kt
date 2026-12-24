@@ -711,7 +711,8 @@ class ConfigRepository(private val store: KeyValueStore) {
         val windscribe = dev.cluvex.zedsecure.domain.config.WindscribeMeta.parse(profile.note)
         // WStunnel/Stealth always dial direct: the wstunnel core takes
         // no upstream proxy, and the wrapper itself is the bypass.
-        if (windscribe != null && windscribe.overAether && !profile.isAether && !profile.isCrossChain && !profile.isWsTunnel) {
+        val protonOverAether = dev.cluvex.zedsecure.domain.config.ProtonMeta.parse(profile.note)?.second == true
+        if (((windscribe != null && windscribe.overAether) || protonOverAether) && !profile.isAether && !profile.isCrossChain && !profile.isWsTunnel) {
             val outer = aetherCarrierFor(profile, syntheticId = "windscribe-aether-carrier")
             return AetherShape.Chained(inner = profile, outer = outer)
         }
@@ -1323,7 +1324,71 @@ class ConfigRepository(private val store: KeyValueStore) {
         return sub
     }
 
+    /**
+     * Install/refresh a Proton account as a subscription, like
+     * Windscribe: one row holding every WireGuard config the account
+     * may use. Refresh (sign in again) replaces them in place.
+     */
+    fun installProtonSubscription(
+        entries: List<dev.cluvex.zedsecure.domain.config.ProtonEntry>,
+        premium: Boolean,
+        overAether: Boolean,
+        existingSubId: String? = null,
+    ): Subscription {
+        val existing = existingSubId?.let { id -> _subscriptions.value.firstOrNull { it.id == id } }
+            ?: _subscriptions.value.firstOrNull { it.isProton }
+        val subId = existing?.id ?: newId()
+        val previous = _profiles.value.filter { it.subscriptionId == subId }
+        val previousActive = previous.firstOrNull { it.id == _activeId.value }
+        val now = currentTimeMillis()
+        val built = entries.map { entry ->
+            val old = previous.firstOrNull { it.name == entry.name }
+            VpnProfile.fromAnyLink(
+                link = ShareLink.build(entry.wg),
+                id = old?.id ?: newId(),
+                addedAt = old?.addedAt ?: now,
+                name = entry.name,
+                subscriptionId = subId,
+            ).copy(
+                countryCode = entry.countryCode.takeIf { it.length == 2 },
+                note = dev.cluvex.zedsecure.domain.config.ProtonMeta.encode(entry.wg.address, overAether),
+                lastPingMs = old?.lastPingMs,
+                bytesDown = old?.bytesDown ?: 0,
+                bytesUp = old?.bytesUp ?: 0,
+            )
+        }
+        val anchor = _profiles.value.indexOfFirst { it.subscriptionId == subId }
+        val rest = _profiles.value.filterNot { it.subscriptionId == subId }
+        _profiles.value = if (anchor < 0) rest + built
+            else rest.subList(0, anchor.coerceAtMost(rest.size)) + built +
+                rest.subList(anchor.coerceAtMost(rest.size), rest.size)
+        persistProfiles()
+        val sub = (existing ?: Subscription(
+            id = subId,
+            name = "Proton VPN",
+            url = "proton://account",
+        )).copy(
+            name = existing?.name?.takeIf { it.isNotBlank() } ?: "Proton VPN",
+            url = "proton://account",
+            kind = Subscription.KIND_PROTON,
+            windscribePremium = premium,
+            windscribeOverAether = overAether,
+            lastUpdated = now,
+            serverCount = built.size,
+        )
+        _subscriptions.value = if (existing == null) _subscriptions.value + sub
+            else _subscriptions.value.map { if (it.id == subId) sub else it }
+        persistSubscriptions()
+        val keepActive = previousActive?.let { old -> built.firstOrNull { it.id == old.id } }
+        if (keepActive != null) setActive(keepActive.id)
+        else if (_activeId.value == null || profile(_activeId.value!!) == null) {
+            setActive(built.firstOrNull()?.id ?: _profiles.value.firstOrNull()?.id)
+        }
+        return sub
+    }
+
     /** Direct <-> over-Aether for a whole Windscribe subscription. */
+
     fun setWindscribeOverAether(subscriptionId: String, overAether: Boolean) {
         _subscriptions.value = _subscriptions.value.map {
             if (it.id == subscriptionId) it.copy(windscribeOverAether = overAether) else it
@@ -1333,6 +1398,12 @@ class ConfigRepository(private val store: KeyValueStore) {
             if (profile.subscriptionId != subscriptionId) profile
             else dev.cluvex.zedsecure.domain.config.WindscribeMeta.parse(profile.note)
                 ?.let { profile.copy(note = it.copy(overAether = overAether).encode()) }
+                ?: dev.cluvex.zedsecure.domain.config.ProtonMeta.parse(profile.note)
+                    ?.let { (host, _) ->
+                        profile.copy(
+                            note = dev.cluvex.zedsecure.domain.config.ProtonMeta.encode(host, overAether),
+                        )
+                    }
                 ?: profile
         }
         persistProfiles()

@@ -876,6 +876,7 @@ fun NoirServersAddSheet(
     onPsiphon: () -> Unit,
     onLantern: () -> Unit,
     onWindscribe: () -> Unit,
+    onProton: () -> Unit,
     onDnsTunnel: () -> Unit,
     onMasterDns: () -> Unit,
     onOpenConnect: () -> Unit,
@@ -917,6 +918,7 @@ fun NoirServersAddSheet(
                 add(NoirServersAddEntry(GlassIcons.Bolt, Res.string.psiphon_add_title, onPsiphon, free = true))
                 add(NoirServersAddEntry(GlassIcons.Sparkles, Res.string.lantern_add_title, onLantern, free = true))
                 add(NoirServersAddEntry(GlassIcons.Globe, Res.string.windscribe_add_title, onWindscribe, free = true))
+                add(NoirServersAddEntry(GlassIcons.Shield, Res.string.proton_add_title, onProton, free = true))
                 add(NoirServersAddEntry(GlassIcons.Layers, Res.string.tor_add_title, onTor, free = true))
                 add(NoirServersAddEntry(GlassIcons.Code, Res.string.ssh_add_title, onSsh))
                 if (platform.supportsSniSpoof) add(NoirServersAddEntry(GlassIcons.Wand, Res.string.snispoof_add_title, onSniSpoof))
