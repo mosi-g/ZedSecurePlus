@@ -1,30 +1,41 @@
 <p align="center">
-  <img src="docs/assets/icon.png" width="104" alt="ZedSecure">
+  <img src="docs/assets/icon.png" width="104" alt="ZedSecurePlus">
 </p>
 
-<h1 align="center">ZedSecure</h1>
+<h1 align="center">ZedSecurePlus</h1>
 
-<p align="center">Every way through, in one app.</p>
+<p align="center">Every way through, in one app — plus more.</p>
 
-<p align="center"><b>This is a fork</b> of <a href="https://github.com/CluvexStudio/ZedSecure">the original ZedSecure</a>, with the <a href="https://github.com/patterniha/PattNG">PattNG</a> core added and <code>pattng</code> optimizations. Maintained by <b>mosi</b> — <a href="https://github.com/mostafajr445-stack/ZedSecurePlus">this repository</a>.</p>
+<p align="center"><b>ZedSecurePlus is a fork</b> of the original
+<a href="https://github.com/CluvexStudio/ZedSecure">ZedSecure by CluvexStudio</a>,
+maintained by <b>mosi</b> in
+<a href="https://github.com/mosi-g/ZedSecurePlus">this repository</a>.
+All credit for the original app, its engines integration and its design goes to the
+ZedSecure authors; this fork adds the features listed under
+<a href="#what-this-fork-changes">What this fork changes</a> and keeps the same
+<a href="LICENSE">AGPL-3.0</a> licence.</p>
 
 <p align="center">
-  <a href="https://github.com/CluvexStudio/ZedSecure/releases/latest"><img src="https://img.shields.io/github/v/release/CluvexStudio/ZedSecure?style=flat-square&color=C7F24E&labelColor=15170B&label=release" alt="Latest release"></a>
-  <a href="https://play.google.com/store/apps/details?id=com.zedsecure.vpn"><img src="https://img.shields.io/badge/Google%20Play-install-C7F24E?style=flat-square&labelColor=15170B" alt="Google Play"></a>
-  <img src="https://img.shields.io/badge/Android%20%C2%B7%20Linux%20%C2%B7%20Windows%20%C2%B7%20macOS-C7F24E?style=flat-square&labelColor=15170B" alt="Android, Linux, Windows, macOS">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-C7F24E?style=flat-square&labelColor=15170B" alt="AGPL-3.0"></a>
+  <a href="https://github.com/CluvexStudio/ZedSecure">Original ZedSecure</a> ·
+  <a href="https://github.com/CluvexStudio/ZedSecure/releases/latest">Upstream releases</a> ·
+  <a href="LICENSE">Licence (AGPL-3.0)</a> ·
+  <a href="NOTICE">Third-party notices</a>
 </p>
 
 <p align="center"><b>English</b> · <a href="README.fa.md">فارسی</a> · <a href="README.ja.md">日本語</a></p>
 
-## What is ZedSecure?
+## What is ZedSecurePlus?
 
-ZedSecure is a VPN and proxy client for Android, Linux, Windows and macOS that ships with more than one
-engine. When one route is blocked, the next one is already installed: Xray and sing-box for the
-usual protocols, Psiphon and Tor for when nothing else connects, DNS tunnels for networks that let
-little more than DNS through, and WireGuard, AmneziaWG, OpenConnect and IKEv2 for servers you
-already run. Engines can be chained through each other, and one tap tests every server and moves
-the connection to the fastest one.
+ZedSecurePlus is a VPN and proxy client for Android (with the upstream desktop
+codebase kept in tree) that ships with more than one engine. When one route is
+blocked, the next one is already installed: Xray and sing-box for the usual
+protocols, Psiphon, Tor and Lantern for when nothing else connects, DNS tunnels
+for networks that let little more than DNS through, and WireGuard, AmneziaWG,
+OpenConnect and IKEv2 for servers you already run. Free-account providers
+(Windscribe, Proton VPN), a WhiteDNS/Soar panel account and the Rakhsh tunnel
+can be added as accounts whose servers land in subscriptions automatically.
+Engines can be chained through each other — including over Aether — and one tap
+tests every server and moves the connection to the fastest one.
 
 <p align="center">
   <img src="docs/assets/showcase.png" width="100%" alt="ZedSecure: home, servers and settings">
@@ -36,16 +47,193 @@ the connection to the fastest one.
 |---|---|
 | Xray | VLESS with Reality, Vision and XHTTP, VMess, Trojan, Shadowsocks, Hysteria2, WireGuard, AmneziaWG |
 | sing-box | TUIC, Naive, AnyTLS, ShadowTLS, OpenVPN `.ovpn` files, and plain sing-box JSON |
+| Aether | MASQUE / WireGuard over Cloudflare WARP, also usable as a carrier ("Over Aether") |
 | Psiphon | Psiphon's own network; no server of yours needed |
+| Lantern | Lantern's own network (radiance core), server list fetched by the core |
 | Tor | obfs4, Snowflake and Conjure bridges |
-| DNS tunnels | DNSTT, VayDNS and MasterDNS, over UDP, TCP, DoT or DoH |
+| DNS tunnels | DNSTT, VayDNS, MasterDNS, NoizDNS, Slipstream, Soar, CottenDNS and DoH, over UDP, TCP, DoT or DoH |
+| Rakhsh | the Rakhsh tunnel (wss, quicv2, kcp, tcp routes) from mosi VPN |
 | OpenConnect | Cisco AnyConnect and compatible gateways |
 | IKEv2 | the IPsec client built into Android |
 | SSH | on its own, or through any of the above |
 
-Android has all of them. Linux, Windows and macOS carry Xray, sing-box, the DNS tunnels and SSH.
+## What this fork changes
 
-## Features
+Everything below was added or changed in this fork on top of upstream ZedSecure.
+Each entry names where the idea or core came from; the full licence accounting is
+in [Where each part comes from](#where-each-part-comes-from) and [NOTICE](NOTICE).
+
+### Design
+
+- **Noir only.** The Liquid Glass, Bento, Pixel and Old designs were removed from
+  user access; Noir is the single design, with a clean light mode (warm paper,
+  white cards) next to the dark mode, a System / Light / Dark selector in
+  settings, and onboarding/entry screens in Noir. Saved settings from the old
+  designs migrate to Noir automatically. The flag hero panel is theme-aware
+  (light in light mode, with flag dots adjusted so light flags stay visible).
+- **Accounts section** replaces the old FREE banner: Windscribe, Proton VPN,
+  WhiteDNS and Rakhsh live there, each with a "Check account" sheet that stays
+  open, shows the account details and the Direct / Over Aether setting, and has
+  its own "fetch servers again" action.
+
+### Psiphon
+
+- **CDN auto mode**, modelled on the Shir o Khorshid app's CDN fronting: its own entry in the
+  mode list (`auto / cdn-auto / cdn / direct`), no domain/IP box — every
+  fronted-meek connection goes over built-in CDN edges (Fastly and Akamai) with
+  safe SNI, and the core's internal CDN scan stays on. `cdn-auto` runs only the
+  CDN protocols with tactics disabled and aggressive establishment, so it
+  connects fast; if CDN is fully blocked it does not silently fall back — pick
+  `auto` for that. Manual `cdn` mode now requires entering a domain or IP; an
+  empty one cannot be saved.
+- **Selectable worker count** for Psiphon auto testing:
+  30 / 50 / 70 / 100 / 150 / 200 / 300, wired to the tunnel pool size.
+
+### Lantern
+
+- Lantern core (radiance) brought in from mosi's own svpn source, built in CI
+  for arm64 only. It is a manual-tab entry: "Fetch servers" connects the core,
+  reads its server list and adds the servers automatically — no waiting for a
+  save button and no subscription link. Servers can be tested (TCP plus the
+  real delay Lantern itself measured) and pinned, or left on Auto; a pinned
+  server that fails reports an error instead of silently falling back. Row
+  colours follow the app's Noir palette.
+
+### Windscribe
+
+- One login becomes a **subscription**: every server the account is allowed
+  (a free account only gets the free servers) is installed as configs, so
+  changing servers never needs another login. The session is saved and reused
+  for refresh; the subscription update button fetches the servers again.
+  Account details, traffic usage and Direct / Over Aether live in the account
+  sheet. Only **WireGuard** and **OpenVPN over WS tunnel** are fetched now;
+  the other protocol subscriptions from earlier builds are removed on the next
+  refresh. The mechanism (login, captcha, server catalogue, credential fetch)
+  was learned from the Mlm VPN app and reimplemented; no Mlm VPN code is in
+  this repository. The WS-tunnel core itself is Windscribe's own open-source
+  [wstunnel](https://github.com/Windscribe/wstunnel), built unmodified in CI.
+- Captcha is rendered as a finer dot matrix (smaller, more dots) with a
+  "new captcha" refresh button. There is deliberately **no "Continue with
+  Google"**: Google will not issue a token with Windscribe's audience for this
+  app's package/signature, and the web sign-up page stayed blank, so the
+  section was removed instead of faking it.
+
+### Proton VPN
+
+- **One-tap free account**: a single button creates a Proton guest
+  (credentialless) account the way the official Android app's guest mode does —
+  mechanism learned from [usque-app](https://github.com/GeorgeXie2333/usque-app),
+  code written for this app, nothing copied — and installs every server the
+  account allows as WireGuard configs in a subscription. Refreshing from the
+  subscription creates a fresh guest account and replaces the configs; logging
+  in with your own account is still available. If Proton asks for a human
+  check, its official verification page opens in the app for you to solve;
+  nothing is auto-solved.
+
+### DNS tunnels, WhiteDNS / Soar, DNS pool
+
+- New DNS cores in the DNS section, following the profile types of
+  [SlipNet](https://github.com/anonvector/SlipNet): **NoizDNS, VayDNS,
+  Slipstream and DoH**, plus **Soar** and **CottenDNS** from the
+  [WhiteDNS](https://github.com/WhiteDNS/WhiteDNS-Android) panel family
+  (Soar / Cotten / MasterDNS are the panel's three engines). Link parsers for
+  `slipnet://`, `soar://`, `cottendns://` and `masterdns://` are included.
+- **WhiteDNS account**: paste the panel subscription link and its configs land
+  in a subscription; refresh re-fetches them, and traffic/expiry limits from
+  the panel are honoured.
+- **DNS pool**: one shared pool of resolvers that every DNS core in the section
+  uses, picking the fastest resolvers on each connect.
+
+### Rakhsh
+
+- The [Rakhsh](https://github.com/CluvexStudio/rakhsh) tunnel from mosi VPN as
+  an account: paste/import the entry TOML (it is validated), and its four
+  routes (wss, quicv2, kcp, tcp) become four profiles in one subscription,
+  connected through Rakhsh's own JNI core.
+
+### Over Aether, ping and flags
+
+- **Over Aether is internal** to each tunnel/account (Windscribe, Proton,
+  Psiphon, Tor): no chain config is shown in the list. Tapping it lists your
+  Aether configs to pick from (default MASQUE + HTTP/3, created if none
+  exists). Traffic genuinely goes through the Aether carrier — there is no
+  silent fallback to a direct connection; if a config cannot be carried, that
+  is an explicit error. (Stealth/WStunnel cores take no upstream proxy, so
+  they stay direct and say so in the log.) WireGuard inside Aether uses
+  MTU 1200 so data actually flows through the WARP tunnel.
+- **Ping follows the route**: TCP and real-delay tests for Over Aether configs
+  run through the Aether carrier, not directly. UDP servers (WireGuard) get a
+  real probe instead of a TCP ping, concurrency is capped so the carrier is
+  not choked, and the Over Aether probe timeout is 15 s. The ping carrier
+  reuses the saved Aether identity/config instead of registering a fresh WARP
+  identity every time (Android and desktop).
+- **Flags and exit**: a known country flag is shown regardless of the
+  "detect server location" setting (that setting now only controls the online
+  lookup), the flag is derived from the server name when the exit lookup has
+  not answered yet, geo lookup checks for poisoned DNS and tries several
+  services, and the connected-state health check retries instead of leaving a
+  stale "Timed out" banner and empty flag on a working connection.
+- Subscription refresh for account subscriptions re-fetches servers with the
+  saved session instead of failing; automatic background refresh stays off for
+  them because each fetch registers fresh keys/certificates.
+
+### Builds
+
+- Debug builds are **arm64 only**, produced by the `debug-apk` workflow as an
+  artifact, with a **fixed debug signing key** so each build installs over the
+  previous one without losing logins. No release is published from this fork's
+  debug workflow.
+
+## Where each part comes from
+
+The app code in this repository is the upstream ZedSecure codebase plus this
+fork's own changes, all under AGPL-3.0. Third-party cores are **not** copied
+into the app code: they are fetched from their own repositories at pinned
+commits and built in CI as separate executables/libraries, exactly as
+[NOTICE](NOTICE) describes. Where a feature was only *modelled* on another app,
+the mechanism was studied and the code written here; that is stated explicitly.
+
+| Part | Origin | Licence | How it is used here |
+|---|---|---|---|
+| ZedSecure app (base) | [CluvexStudio/ZedSecure](https://github.com/CluvexStudio/ZedSecure) | AGPL-3.0 | This fork; same licence, copyright notices kept |
+| Aether + PattNG flow | [CluvexStudio/Aether](https://github.com/CluvexStudio/Aether), [patterniha/PattNG](https://github.com/patterniha/PattNG) | AGPL-3.0 / GPL-3.0 | Upstream binary unmodified, separate process (see NOTICE) |
+| Psiphon CDN auto | Modelled on the Shir o Khorshid app | GPL-3.0 (that app) | Mechanism only; configuration written here, Psiphon core is upstream GPL-3.0 |
+| Lantern core | [getlantern/radiance](https://github.com/getlantern/radiance), via mosi's svpn | GPL-3.0 | Built in CI at a pinned commit with our wrapper; separate executable |
+| Windscribe account flow | Modelled on Mlm VPN | — | Mechanism only; login/catalogue code written here, no code copied |
+| WS tunnel core | [Windscribe/wstunnel](https://github.com/Windscribe/wstunnel) | GPL-3.0 | Built unmodified in CI; separate executable |
+| Proton guest account | Modelled on [GeorgeXie2333/usque-app](https://github.com/GeorgeXie2333/usque-app) | no licence file upstream | Mechanism only; code written here, nothing copied |
+| SlipNet profile types | [anonvector/SlipNet](https://github.com/anonvector/SlipNet) | AGPL-3.0 | Profile/link formats and DNS-pool idea; cores below are their own projects |
+| NoizDNS | [anonvector/noizdns](https://github.com/anonvector/noizdns) (+ anonvector/dnstt) | AGPL-3.0 | Built in CI at pinned commits with our wrapper; separate executable |
+| VayDNS | [anonvector/vaydns](https://github.com/anonvector/vaydns) | CC0 1.0 | Engine behind the DNS-tunnel modes (see NOTICE) |
+| Slipstream | [Mygod/slipstream-rust](https://github.com/Mygod/slipstream-rust) | Apache-2.0 | Unmodified client built in CI; separate executable |
+| Soar | [getlantern/soar](https://github.com/getlantern/soar), panel: [WhiteDNS/Soar-Server](https://github.com/WhiteDNS/Soar-Server) | Apache-2.0 | Built in CI with our wrapper; separate executable |
+| CottenDNS | [WhiteDNS/CottenDNS](https://github.com/WhiteDNS/CottenDNS) | MIT (MasterDnsVPN/StormDNS lineage) | Built in CI with our wrapper; separate executable |
+| MasterDNS | [masterking32/MasterDnsVPN](https://github.com/masterking32/MasterDnsVPN) | MIT | Engine credited in NOTICE |
+| WhiteDNS panel account | [WhiteDNS/WhiteDNS-Android](https://github.com/WhiteDNS/WhiteDNS-Android) | no licence file upstream | Subscription format studied; account code written here, nothing copied |
+| Rakhsh / shabdiz | [CluvexStudio/rakhsh](https://github.com/CluvexStudio/rakhsh), via mosi VPN | AGPL-3.0-only | Vendored sources in `native/`, licence files kept with them |
+| Xray, sing-box, Psiphon, Tor, AmneziaWG, OpenConnect, hev-socks5-tunnel, zeptun, fonts, icons, resolver list, … | Upstream ZedSecure's engines | MPL-2.0 / GPL-3.0 / BSD / MIT / OFL … | Unchanged from upstream; full list in [NOTICE](NOTICE) |
+
+### Licence compliance
+
+- This fork is distributed under **AGPL-3.0**, the same licence as upstream
+  ZedSecure; [LICENSE](LICENSE) and [COPYRIGHT](COPYRIGHT) are kept intact and
+  this README is the prominent notice of modification.
+- GPL-3.0 components (sing-box, sing-openvpn, Psiphon, radiance, wstunnel) keep
+  their own licence; AGPL-3.0 §13 / GPL-3.0 §13 allow combining them with
+  AGPL-3.0 code into one work.
+- Every third-party core is built from its own repository at a pinned commit
+  (see `tools/get-cores.sh` and `tools/cores.txt`), so the corresponding
+  source for each binary is that pinned upstream source plus the wrapper code
+  in `native/` in this repository. [NOTICE](NOTICE) names each component, its
+  source and its licence.
+- Apps that were only studied for their mechanism (Mlm VPN, usque-app,
+  WhiteDNS-Android, Shir o Khorshid) contributed no copied code; where such a
+  project has no licence file, nothing of theirs is redistributed here.
+- Trademarks and service names (Windscribe, Proton VPN, Lantern, Psiphon, Tor)
+  belong to their owners; this project is not affiliated with or endorsed by
+  them. Account features use your own account/session on your device.
+
+## Features (from upstream)
 
 - Imports share links, subscriptions, Xray and sing-box JSON, `.ovpn`, Amnezia `vpn://` and QR codes
 - Auto-select keeps the tunnel on the fastest server and fails over on its own
@@ -57,45 +245,48 @@ Android has all of them. Linux, Windows and macOS carry Xray, sing-box, the DNS 
 
 ## Download
 
-**Android:** [Google Play](https://play.google.com/store/apps/details?id=com.zedsecure.vpn), or the
-APK for your device from [Releases](https://github.com/CluvexStudio/ZedSecure/releases/latest)
-(`arm64-v8a` for almost every phone, `armeabi-v7a` for older ones, `x86` and `x86_64` for Intel tablets,
-Chromebooks and emulators).
-
-**Linux:** `.deb`, `.rpm`, `.AppImage` or `.tar.gz` for x86_64 or ARM64 from Releases. On Arch Linux, the community
-package [`zedsecure-bin`](https://aur.archlinux.org/packages/zedsecure-bin) is in the AUR:
-`yay -S zedsecure-bin`. On NixOS, `nix run github:CluvexStudio/ZedSecure`.
-
-**Windows:** the `.msi` installer, or the portable `.zip`, for x64 or ARM64.
-
-**macOS:** the `.dmg` for Apple Silicon or for Intel. The app is not notarized, so open it the
-first time with right-click, then Open.
+Upstream ZedSecure releases (without this fork's additions) are on
+[Google Play](https://play.google.com/store/apps/details?id=com.zedsecure.vpn)
+and in the [original repository's releases](https://github.com/CluvexStudio/ZedSecure/releases/latest).
+This fork currently publishes arm64 debug artifacts from its `debug-apk`
+GitHub Actions workflow rather than releases.
 
 ## Building
 
 ```sh
 ./tools/get-cores.sh android     # or linux, linux-arm64, windows, windows-arm64, macos-arm64, macos-x86_64
-./gradlew :app:assembleRelease   # four APKs, one per ABI
+./gradlew :app:assembleDebug     # debug APK (this fork builds arm64 in CI)
 ./gradlew :desktop:packageDeb    # or packageRpm, packageMsi, packageDmg
 ```
 
-Every engine is built in [ZedSecure-Cores](https://github.com/CluvexStudio/ZedSecure-Cores), one
-workflow per engine, from the forks and exact commits in its `pins.txt`. [`tools/cores.txt`](tools/cores.txt)
-names the build each release takes. Pushing a `v*` tag builds Android and every desktop system in CI
-and puts them all in one release; Android and desktop share one version.
+`tools/get-cores.sh` fetches/builds every engine at its pinned commit —
+including Lantern (radiance), wstunnel, the DNS cores and Rakhsh — before
+Gradle runs. Upstream engines are built in
+[ZedSecure-Cores](https://github.com/CluvexStudio/ZedSecure-Cores);
+[`tools/cores.txt`](tools/cores.txt) names the build each release takes.
 
 ## Credits
 
-The DNSTT and VayDNS modes of the DNS tunnel are built with the
-[VayDNS](https://github.com/net2share/vaydns) library, a fork of [dnstt](https://www.bamsoftware.com/software/dnstt/). The MasterDNS mode is a separate engine, credited below.
-
-The main ideas of the tunnel come from [SlipNet](https://github.com/anonvector/SlipNet) by anonvector: DNS over plain TCP (VayDNS does not have this by itself), the fan-out and round-robin resolver modes with spread count, the DNS pool that picks the fastest resolvers on each connect, the global resolver override and prevent-DNS-fallback settings, and the design and text of the DNS and SSH settings.
-
-Versions before 3.0.9 used SlipNet's own engine, including its TCP transport, inside the core. Since 3.0.9, the engine is `zeddns`, written for this app. It has the same features, but with its own code.
-
-ZedSecure also stands on [Xray-core](https://github.com/XTLS/Xray-core), [sing-box](https://github.com/SagerNet/sing-box), [Psiphon](https://github.com/Psiphon-Labs/psiphon-tunnel-core), [Tor](https://www.torproject.org/), [MasterDnsVPN](https://github.com/masterking32/MasterDnsVPN), [AmneziaWG](https://github.com/amnezia-vpn/amneziawg-go), [OpenConnect](https://www.infradead.org/openconnect/), [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel), and [zeptun](https://github.com/Noisemux/zeptun). Their licences are in [NOTICE](NOTICE).
+Original app: [ZedSecure by CluvexStudio](https://github.com/CluvexStudio/ZedSecure).
+The DNSTT/VayDNS tunnel ideas and DNS-pool design come from
+[SlipNet](https://github.com/anonvector/SlipNet) by anonvector (see NOTICE for
+the zeddns history). ZedSecure also stands on
+[Xray-core](https://github.com/XTLS/Xray-core),
+[sing-box](https://github.com/SagerNet/sing-box),
+[Psiphon](https://github.com/Psiphon-Labs/psiphon-tunnel-core),
+[Tor](https://www.torproject.org/),
+[MasterDnsVPN](https://github.com/masterking32/MasterDnsVPN),
+[AmneziaWG](https://github.com/amnezia-vpn/amneziawg-go),
+[OpenConnect](https://www.infradead.org/openconnect/),
+[hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) and
+[zeptun](https://github.com/Noisemux/zeptun). Their licences are in
+[NOTICE](NOTICE).
 
 ## License
 
-[AGPL-3.0](LICENSE). The core also links sing-box, Psiphon and sing-openvpn, which are GPL-3.0;
-section 13 of GPL-3.0 allows combining them with AGPL-3.0 code, and each keeps its own licence.
+[AGPL-3.0](LICENSE), same as upstream ZedSecure. The core also links sing-box,
+Psiphon and sing-openvpn, which are GPL-3.0; section 13 of GPL-3.0 allows
+combining them with AGPL-3.0 code, and each keeps its own licence. See
+[NOTICE](NOTICE) for every third-party component and
+[Where each part comes from](#where-each-part-comes-from) for this fork's
+additions.

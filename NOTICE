@@ -378,3 +378,26 @@ core is best-effort in CI: when the upstream cannot be fetched, the
 build ships without it and the app reports NoizDNS unavailable. The
 corresponding source is the pinned commits above; the full license
 text is in that repository's LICENSE file.
+
+Lantern (radiance)
+------------------
+Source: https://github.com/getlantern/radiance (commit pinned in
+tools/get-cores.sh)
+License: GPL-3.0
+
+Built in CI with our wrapper (native/lantern) and shipped as
+`liblantern.so` in `app/src/main/jniLibs/arm64-v8a/` on Android: a
+standalone executable the app runs as a separate process (the Lantern
+core serving a local SOCKS5 port) and talks to only over that port and
+its command line. It is not linked into the app. The corresponding
+source is the pinned commit above; the full license text is in that
+repository's LICENSE file.
+
+Rakhsh / shabdiz
+----------------
+Source: https://github.com/CluvexStudio/rakhsh (vendored in native/rakhsh
+and native/shabdiz, via mosi VPN)
+License: AGPL-3.0-only
+
+The vendored sources keep their own LICENSE files beside them and are
+built in CI as `librakhsh_jni.so` for arm64-v8a.
