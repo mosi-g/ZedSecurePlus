@@ -1,4 +1,5 @@
 import java.io.FileInputStream
+import java.util.Base64
 import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
@@ -27,7 +28,7 @@ val hasReleaseKeystore = keystorePropertiesFile.exists()
 // leaving signing validation with a missing keystore.
 val debugKeystoreFile = layout.projectDirectory.file("debug.keystore").asFile.apply {
     writeBytes(
-        java.util.Base64.getMimeDecoder()
+        Base64.getMimeDecoder()
             .decode(file("debug.keystore.b64").readText())
     )
 }
