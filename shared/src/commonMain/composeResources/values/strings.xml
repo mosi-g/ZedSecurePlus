@@ -619,9 +619,10 @@
     <string name="windscribe_add_title">Add Windscribe</string>
     <string name="windscribe_added">Windscribe added</string>
     <string name="proton_add_title">Proton VPN</string>
-    <string name="proton_hint">Sign in once on Proton's official page — your password never reaches the app. Every server your account may use (free servers on a free account) is installed as WireGuard configs inside one subscription, so changing server never asks for sign-in again.</string>
+    <string name="proton_hint">One tap creates a free Proton guest account and installs its free servers as WireGuard configs inside one subscription — no sign-up page, nothing to fill in. Changing server never recreates it; refresh from the subscription makes a fresh guest. Or sign in with your own account.</string>
     <string name="proton_sign_in">Sign in to Proton</string>
-    <string name="proton_sign_up">Create a free Proton account</string>
+    <string name="proton_guest">Create free Proton — one tap</string>
+    <string name="proton_err_guest">Proton guest creation is unavailable right now. Try sign-in instead.</string>
     <string name="proton_fetching">Getting your servers…</string>
     <string name="proton_done">Done</string>
     <string name="proton_added">Proton servers added</string>

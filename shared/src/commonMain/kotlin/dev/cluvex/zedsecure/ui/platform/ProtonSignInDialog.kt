@@ -19,3 +19,19 @@ expect fun ProtonSignInDialog(
     onSession: (cookies: String, userAgent: String) -> Unit,
     onDismiss: () -> Unit,
 )
+
+/**
+ * Proton's official human-verification page (verify.proton.me) for
+ * one-tap guest creation. [onSolved] receives the verification
+ * token and its type ("captcha") once the user finishes the check.
+ */
+@Composable
+expect fun ProtonVerifyDialog(
+    challenge: String,
+    methods: List<String>,
+    title: String,
+    body: String,
+    closeLabel: String,
+    onSolved: (token: String, type: String) -> Unit,
+    onDismiss: () -> Unit,
+)

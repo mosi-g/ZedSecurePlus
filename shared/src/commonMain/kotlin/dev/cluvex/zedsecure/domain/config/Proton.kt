@@ -29,7 +29,11 @@ import kotlinx.serialization.json.contentOrNull
  * get their free servers only, because the list is filtered by the
  * plan's tier exactly as the dashboard filters it.
  */
-enum class ProtonError { NOT_SIGNED_IN, EXPIRED, NO_SERVERS, NETWORK, CONFIG }
+enum class ProtonError { NOT_SIGNED_IN, EXPIRED, NO_SERVERS, NETWORK, CONFIG, GUEST_DISABLED }
+
+/** Proton wants a human check before the guest account is created. */
+class ProtonVerificationException(val challenge: String, val methods: List<String>) :
+    Exception("Proton verification required")
 
 class ProtonException(val error: ProtonError, val detail: String = "") :
     Exception("Proton $error" + if (detail.isBlank()) "" else ": $detail")
@@ -64,6 +68,105 @@ object ProtonMeta {
 
 @OptIn(ExperimentalEncodingApi::class)
 class ProtonApi {
+    private var guestUid: String = ""
+    private var guestToken: String = ""
+
+    /**
+     * One tap, no sign-up page: an anonymous session is opened and
+     * upgraded to a credentialless (guest) Proton account, the same
+     * mechanism the official Android app uses for guest mode. If
+     * Proton asks for a human check, [ProtonVerificationException]
+     * carries the challenge; call again with the solved token on
+     * this same instance and the anonymous session is reused.
+     */
+    suspend fun createGuest(verification: Pair<String, String>? = null): ProtonResult {
+        if (guestUid.isBlank()) {
+            val anon = guestCall("POST", "auth/v4/sessions", guestPayload(login = false), null)
+            guestUid = anon.str("UID")
+            guestToken = anon.str("AccessToken")
+            if (guestUid.isBlank() || guestToken.isBlank()) {
+                throw ProtonException(ProtonError.CONFIG, "no anonymous session")
+            }
+        }
+        val account = guestCall(
+            "POST", "auth/v4/credentialless", guestPayload(login = true), verification,
+        )
+        val uid = account.str("UID").ifBlank { guestUid }
+        val token = account.str("AccessToken").ifBlank { guestToken }
+        if (token.isBlank()) throw ProtonException(ProtonError.CONFIG, "no guest token")
+        return fetchWithAuth(uid, token)
+    }
+
+    private fun guestPayload(login: Boolean): String {
+        val type = if (login) {
+            ""","type":"me.proton.core.challenge.data.frame.ChallengeFrame.Device""""
+        } else ""
+        return """{"Payload":{"vpn-android-v4-challenge-0":{"appLang":"en","timezone":"UTC",""" +
+            """"deviceName":0,"regionCode":"US","timezoneOffset":0,"isJailbreak":false,""" +
+            """"preferredContentSize":"1.0","storageCapacity":128.0,"isDarkmodeOn":false,""" +
+            """"keyboards":[],"v":"2.0.7"$type}}}"""
+    }
+
+    private suspend fun guestCall(
+        method: String,
+        path: String,
+        body: String?,
+        verification: Pair<String, String>?,
+    ): JsonObject {
+        val headers = mutableMapOf(
+            "x-pm-appversion" to "android-vpn@$GUEST_VERSION+apk",
+            "Accept" to "application/vnd.protonmail.v1+json",
+            "User-Agent" to "ProtonVPN/$GUEST_VERSION (Android 15; google Pixel 8)",
+            "Content-Type" to "application/json;charset=utf-8",
+            "x-pm-locale" to "en",
+        )
+        if (guestUid.isNotBlank()) {
+            headers["x-pm-uid"] = guestUid
+            headers["Authorization"] = "Bearer $guestToken"
+        }
+        if (verification != null) {
+            headers["x-pm-human-verification-token"] = verification.first
+            headers["x-pm-human-verification-token-type"] = verification.second
+        }
+        val response = try {
+            httpJson(method, "$GUEST_BASE/$path", headers, body)
+        } catch (e: Exception) {
+            throw ProtonException(ProtonError.NETWORK, e.message.orEmpty())
+        }
+        val parsed = runCatching { Json.parseToJsonElement(response.body) as? JsonObject }.getOrNull()
+        val code = parsed?.int("Code") ?: 0
+        if (code == 9001 && parsed != null) {
+            val details = parsed["Details"] as? JsonObject
+            val challenge = details?.str("HumanVerificationToken").orEmpty()
+            val methods = (details?.get("HumanVerificationMethods") as? JsonArray)
+                .orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            if (challenge.isNotBlank() && methods.isNotEmpty()) {
+                throw ProtonVerificationException(challenge, methods)
+            }
+        }
+        if (response.code !in 200..299 || parsed == null || code != 1000) {
+            val message = parsed?.str("Error").orEmpty()
+            throw ProtonException(
+                if (code == 10200) ProtonError.GUEST_DISABLED else ProtonError.CONFIG,
+                message.ifBlank { "HTTP ${response.code} code $code" },
+            )
+        }
+        return parsed
+    }
+
+    private suspend fun fetchWithAuth(uid: String, token: String): ProtonResult {
+        guestUid = uid; guestToken = token
+        val vpn = guestCall("GET", "vpn/v2", null, null)
+        val maxTier = (vpn["VPN"] as? JsonObject)?.int("MaxTier") ?: 0
+        val logicals = guestCall(
+            "GET",
+            "vpn/v2/logicals?WithEntriesForProtocols=WireGuardUDP&WithState=true",
+            null, null,
+        )
+        return buildEntries(logicals, maxTier) { body ->
+            guestCall("POST", "vpn/v1/certificate", body, null)
+        }
+    }
 
     /**
      * Fetches every server the signed-in account may use and registers
@@ -102,6 +205,17 @@ class ProtonApi {
             call("GET", "vpn/v2/clientconfig", uid, cookies, userAgent, null)["FeatureFlags"] as? JsonObject
         }.getOrNull()
         val logicals = call("GET", "vpn/v1/logicals?WithIpV6=1", uid, cookies, userAgent, null)
+        return buildEntries(logicals, maxTier, flags) { body ->
+            call("POST", "vpn/v1/certificate", uid, cookies, userAgent, body)
+        }
+    }
+
+    private suspend fun buildEntries(
+        logicals: JsonObject,
+        maxTier: Int,
+        flags: JsonObject? = null,
+        register: suspend (String) -> JsonObject,
+    ): ProtonResult {
         val picks = pickServers(logicals, maxTier)
         if (picks.isEmpty()) throw ProtonException(ProtonError.NO_SERVERS)
 
@@ -123,8 +237,7 @@ class ProtonApi {
             append(parts.joinToString(","))
             append('}')
         }
-        call(
-            "POST", "vpn/v1/certificate", uid, cookies, userAgent,
+        register(
             """{"ClientPublicKey":"${Base64.encode(edPublic)}","Mode":"persistent",""" +
                 """"DeviceName":"ZedSecure","Features":$features}""",
         )
@@ -269,8 +382,9 @@ class ProtonApi {
 
     companion object {
         const val SIGN_IN_URL = "https://account.protonvpn.com/downloads#wireguard-configuration"
-        const val SIGN_UP_URL = "https://account.protonvpn.com/signup?from=mobile"
         private const val BASE = "https://account.protonvpn.com"
+        private const val GUEST_BASE = "https://vpn-api.proton.me"
+        private const val GUEST_VERSION = "5.20.74.0"
         private const val CLIENT_ID = "web-vpn-settings"
         private const val CLIENT_VERSION = "5.0.421.0"
         private const val WG_PORT = 51820

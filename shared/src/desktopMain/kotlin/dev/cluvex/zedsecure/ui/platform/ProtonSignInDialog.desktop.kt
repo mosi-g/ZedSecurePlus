@@ -25,3 +25,21 @@ actual fun ProtonSignInDialog(
         },
     )
 }
+
+@Composable
+actual fun ProtonVerifyDialog(
+    challenge: String,
+    methods: List<String>,
+    title: String,
+    body: String,
+    closeLabel: String,
+    onSolved: (token: String, type: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(body) },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(closeLabel) } },
+    )
+}
