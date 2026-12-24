@@ -594,7 +594,8 @@
     <string name="psiphon_country_pick">Choose egress country</string>
     <string name="action_search">Search</string>
     <string name="psiphon_mode">Mode</string>
-    <string name="psiphon_cdn_auto_hint">CDN auto is on: built-in Fastly/Akamai edges and the core CDN scan run by themselves. The fields below are optional extras.</string>
+    <string name="psiphon_cdn_auto_hint">CDN auto is on: built-in Fastly/Akamai edges and the core CDN scan run by themselves, no manual IP/SNI needed.</string>
+    <string name="psiphon_cdn_required_hint">Enter at least one valid CDN IP or SNI hostname.</string>
     <string name="psiphon_cdn_ips">CDN IPs (one per line)</string>
     <string name="psiphon_cdn_sni">CDN SNI hostnames (one per line)</string>
     <string name="dns_tunnel_add_title">Add DNS tunnel</string>

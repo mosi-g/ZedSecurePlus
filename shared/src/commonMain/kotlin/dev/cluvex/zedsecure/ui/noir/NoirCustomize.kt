@@ -74,6 +74,7 @@ import dev.cluvex.zedsecure.domain.model.NoirGround
 import dev.cluvex.zedsecure.domain.model.NoirHero
 import dev.cluvex.zedsecure.domain.model.NoirNumbers
 import dev.cluvex.zedsecure.domain.model.NoirPrefs
+import dev.cluvex.zedsecure.domain.model.ThemeMode
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
 import dev.cluvex.zedsecure.ui.glass.GlassIcons
@@ -135,6 +136,10 @@ internal fun NoirCustomizePage(
             key = "colour",
             title = stringResource(Res.string.noir_customize_colour),
             words = listOf(
+                stringResource(Res.string.onb_theme_title),
+                stringResource(Res.string.settings_theme_system),
+                stringResource(Res.string.settings_theme_light),
+                stringResource(Res.string.settings_theme_dark),
                 stringResource(Res.string.noir_customize_accent),
                 stringResource(Res.string.noir_customize_custom_colour),
                 stringResource(Res.string.noir_customize_ground),
@@ -145,7 +150,7 @@ internal fun NoirCustomizePage(
                 stringResource(Res.string.noir_customize_glow_strength),
                 stringResource(Res.string.noir_customize_flag_glow),
             ) + NoirAccent.entries.map { noirSettingsAccentName(it) },
-        ) { NoirCustomizeColour(p, set) },
+        ) { NoirCustomizeColour(settings, p, set, onUpdate) },
         NoirCustomizeSection(
             key = "shape",
             title = stringResource(Res.string.noir_customize_shape),
@@ -454,8 +459,29 @@ private fun RowScope.NoirCustomizeOption(
 }
 
 @Composable
-private fun NoirCustomizeColour(p: NoirPrefs, set: NoirCustomizeSet) {
+private fun NoirCustomizeColour(
+    settings: AppSettings,
+    p: NoirPrefs,
+    set: NoirCustomizeSet,
+    onUpdate: ((AppSettings) -> AppSettings) -> Unit,
+) {
     var picking by rememberSaveable { mutableStateOf(false) }
+    // Explicit Light/Dark (or follow the system): drives ThemeMode, which the
+    // Noir palette reads as its dark flag, so light Noir is reachable here
+    // even when the system itself is in the opposite mode.
+    NoirCustomizePanel {
+        NoirCustomizeLabel(stringResource(Res.string.onb_theme_title))
+        Spacer(Modifier.height(12.dp))
+        NoirSegmented(
+            options = listOf(
+                ThemeMode.System to stringResource(Res.string.settings_theme_system),
+                ThemeMode.Light to stringResource(Res.string.settings_theme_light),
+                ThemeMode.Dark to stringResource(Res.string.settings_theme_dark),
+            ),
+            selected = settings.themeMode,
+            onSelect = { mode -> onUpdate { it.copy(themeMode = mode) } },
+        )
+    }
     NoirCustomizePanel {
         NoirCustomizeGlowPreview(p)
         Spacer(Modifier.height(18.dp))

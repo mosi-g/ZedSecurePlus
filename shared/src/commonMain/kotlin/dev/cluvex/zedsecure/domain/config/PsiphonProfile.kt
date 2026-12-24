@@ -29,10 +29,11 @@ data class PsiphonProfile(
 
 object PsiphonConfigBuilder {
     const val MODE_AUTO = "auto"
+    const val MODE_CDN_AUTO = "cdn-auto"
     const val MODE_CDN = "cdn"
     const val MODE_DIRECT = "direct"
 
-    val MODES = listOf(MODE_AUTO, MODE_CDN, MODE_DIRECT)
+    val MODES = listOf(MODE_AUTO, MODE_CDN_AUTO, MODE_CDN, MODE_DIRECT)
 
     private val CDN_PROTOCOLS = listOf(
         "FRONTED-MEEK-CDN-OSSH",
@@ -66,11 +67,27 @@ object PsiphonConfigBuilder {
             "31PgWQFTEPICV7GCvgVlPRxnofqKSjgTWI4mxDhBpVcATvaoBl1L/6WLbFvBsoAUBItWwctO2xal" +
             "KxF5szhGm8lccoc5MZr8kfE0uxMgsxz4er68iCID+rsCAQM="
 
+    // Unknown/legacy values fall back to auto, so profiles saved before
+    // cdn-auto existed (auto/cdn/direct) keep parsing unchanged.
     fun mode(raw: String): String = when (raw.trim()) {
+        MODE_CDN_AUTO -> MODE_CDN_AUTO
         MODE_CDN -> MODE_CDN
         MODE_DIRECT -> MODE_DIRECT
         else -> MODE_AUTO
     }
+
+    /**
+     * Manual CDN mode is the only mode that needs user input: at least one
+     * valid CDN IP or SNI hostname. Every other mode is always valid
+     * (cdn-auto uses the built-in edges and ignores the manual fields).
+     */
+    fun isValid(rawMode: String, cdnIps: String, cdnSni: String): Boolean =
+        mode(rawMode) != MODE_CDN ||
+            ipCandidates(cdnIps).isNotEmpty() ||
+            sniCandidates(cdnSni).isNotEmpty()
+
+    fun isValid(profile: PsiphonProfile): Boolean =
+        isValid(profile.mode, profile.cdnIps, profile.cdnSni)
 
     @OptIn(ExperimentalEncodingApi::class)
     fun build(profile: PsiphonProfile, dataDirPath: String, socksPort: Int, httpPort: Int): String {
@@ -97,10 +114,18 @@ object PsiphonConfigBuilder {
             put("InproxyTunnelProtocolPreferProbability", 0.0)
             put("InproxyTunnelProtocolSelectionProbability", 0.0)
 
-            putCdnFronting(profile)
-
             when (mode(profile.mode)) {
+                MODE_CDN_AUTO -> {
+                    // Auto protocol selection, but every fronted-meek dial
+                    // is forced through the built-in CDN edges/scan. Any
+                    // manual IP/SNI left on the profile is ignored.
+                    putCdnFronting(profile, includeUserFields = false)
+                    putJsonArray("LimitTunnelProtocols") { NON_INPROXY_PROTOCOLS.forEach { add(it) } }
+                }
                 MODE_CDN -> {
+                    // CDN protocols only, fronted via the user's own
+                    // SNI/IP (required; see isValid).
+                    putCdnFronting(profile, includeUserFields = true)
                     putJsonArray("LimitTunnelProtocols") { CDN_PROTOCOLS.forEach { add(it) } }
                     put("DisableTactics", true)
                 }
@@ -108,6 +133,7 @@ object PsiphonConfigBuilder {
                     putJsonArray("LimitTunnelProtocols") { NON_INPROXY_PROTOCOLS.forEach { add(it) } }
                     put("DisableTactics", true)
                 }
+                // Auto: Psiphon picks the protocol, no forced CDN fronting.
                 else -> putJsonArray("LimitTunnelProtocols") { NON_INPROXY_PROTOCOLS.forEach { add(it) } }
             }
         }
@@ -133,13 +159,14 @@ object PsiphonConfigBuilder {
             else -> NON_INPROXY_PROTOCOLS
         }.filter { it.contains("QUIC") }
 
-    // CDN "auto" fronting, modelled on Shir o Khorshid (GPL-3.0,
+    // CDN fronting, modelled on Shir o Khorshid (GPL-3.0,
     // shirokhorshid/shirokhorshid-android TunnelManager.putCdnFrontingConfig):
-    // in auto mode Psiphon itself picks the protocol, while every fronted-meek
-    // dial is rewritten to a CDN edge that is hard to block (Fastly via
-    // pypi.org, plus built-in Akamai edge IPs) with a safe SNI, and the core
-    // scans CDN candidates using its built-in spec. User-supplied IPs/SNI are
-    // optional extras on top of the built-in spec, never a requirement.
+    // every fronted-meek dial is rewritten to a CDN edge that is hard to
+    // block (Fastly via pypi.org, plus built-in Akamai edge IPs) with a safe
+    // SNI, and the core scans CDN candidates using its built-in spec.
+    // cdn-auto uses only those built-in edges/scan (includeUserFields=false,
+    // manual fields ignored); manual cdn mode layers the user's required
+    // IPs/SNI on top.
     private val CDN_EDGE_IPS = listOf(
         "23.215.0.206", "23.215.0.203", "23.212.250.91", "23.212.250.78",
         "23.12.147.13", "23.12.147.29", "23.73.207.8", "23.73.207.15",
@@ -157,13 +184,13 @@ object PsiphonConfigBuilder {
         "a.akamaihd.net", "a.akamaihd-staging.net", "www.akamai.com",
     )
 
-    private fun JsonObjectBuilder.putCdnFronting(profile: PsiphonProfile) {
-        val addresses = ipCandidates(profile.cdnIps)
-        val serverNames = sniCandidates(profile.cdnSni)
+    private fun JsonObjectBuilder.putCdnFronting(profile: PsiphonProfile, includeUserFields: Boolean) {
+        val addresses = if (includeUserFields) ipCandidates(profile.cdnIps) else emptyList()
+        val serverNames = if (includeUserFields) sniCandidates(profile.cdnSni) else emptyList()
         val edgeSni = serverNames.firstOrNull()
 
-        // Built-in CDN scan always on (this is the "auto" part); a custom
-        // spec is added only when the user supplied candidate IPs.
+        // Built-in CDN scan always on; a custom spec is added only when
+        // the user supplied candidate IPs (manual cdn mode).
         put("FrontedMeekCDNScanUseBuiltInSpec", true)
         if (addresses.isNotEmpty()) {
             put("FrontedMeekCDNScanSpec", buildJsonObject {

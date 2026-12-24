@@ -315,11 +315,13 @@ class MainActivity : ComponentActivity() {
             val noirBars = settings.appDesign == dev.cluvex.zedsecure.domain.model.AppDesign.Noir
             val systemDark = isSystemInDarkTheme()
             var noirBarsApplied by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
-            androidx.compose.runtime.LaunchedEffect(noirBars, systemDark) {
+            androidx.compose.runtime.LaunchedEffect(noirBars, systemDark, dark) {
                 if (noirBars || noirBarsApplied) {
                     val bars = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
-                    bars.isAppearanceLightStatusBars = !noirBars && !systemDark
-                    bars.isAppearanceLightNavigationBars = !noirBars && !systemDark
+                    // Noir follows the explicit Light/Dark choice, not just the system.
+                    val lightBars = if (noirBars) !dark else !systemDark
+                    bars.isAppearanceLightStatusBars = lightBars
+                    bars.isAppearanceLightNavigationBars = lightBars
                     noirBarsApplied = noirBars
                 }
             }

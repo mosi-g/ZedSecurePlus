@@ -587,7 +587,8 @@
     <string name="psiphon_country_pick">انتخاب کشور خروج</string>
     <string name="action_search">جستجو</string>
     <string name="psiphon_mode">حالت</string>
-    <string name="psiphon_cdn_auto_hint">CDN خودکار روشن است: لبه‌های داخلی Fastly و Akamai و اسکن CDN هسته خودشان کار می‌کنند. فیلدهای زیر اختیاری‌اند.</string>
+    <string name="psiphon_cdn_auto_hint">CDN خودکار روشن است: لبه‌های داخلی Fastly و Akamai و اسکن CDN هسته خودشان کار می‌کنند و نیازی به IP یا SNI دستی نیست.</string>
+    <string name="psiphon_cdn_required_hint">حداقل یک IP یا نام SNI معتبر برای CDN وارد کنید.</string>
     <string name="psiphon_cdn_ips">IPهای CDN (هر خط یکی)</string>
     <string name="psiphon_cdn_sni">نام‌های SNI مربوط به CDN (هر خط یکی)</string>
     <string name="dns_tunnel_add_title">افزودن تونل DNS</string>

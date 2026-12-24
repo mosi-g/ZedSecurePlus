@@ -42,9 +42,14 @@ fun PsiphonSheet(
 ) {
     var name by remember { mutableStateOf(initialName) }
     var country by remember { mutableStateOf(initial?.country ?: "") }
-    var mode by remember { mutableStateOf(initial?.mode ?: PsiphonConfigBuilder.MODE_AUTO) }
+    // Normalize so legacy/unknown saved modes land on a picker option.
+    var mode by remember {
+        mutableStateOf(PsiphonConfigBuilder.mode(initial?.mode ?: PsiphonConfigBuilder.MODE_AUTO))
+    }
     var cdnIps by remember { mutableStateOf(initial?.cdnIps ?: "") }
     var cdnSni by remember { mutableStateOf(initial?.cdnSni ?: "") }
+    // Only manual cdn mode needs user input; cdn-auto/auto/direct always save.
+    val isValid = PsiphonConfigBuilder.isValid(mode, cdnIps, cdnSni)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -82,19 +87,24 @@ fun PsiphonSheet(
                 selected = mode,
                 onSelect = { mode = it },
             )
-            if (mode != PsiphonConfigBuilder.MODE_DIRECT) {
-                // CDN auto: built-in Fastly/Akamai edges + core CDN scan run
-                // on their own; the fields below are optional extras.
+            if (mode == PsiphonConfigBuilder.MODE_CDN_AUTO) {
+                // Built-in Fastly/Akamai edges + core CDN scan run on their
+                // own; no manual fields in this mode.
                 Text(
                     stringResource(Res.string.psiphon_cdn_auto_hint),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            if (mode == PsiphonConfigBuilder.MODE_CDN) {
+                // Manual CDN: the user's own IP/SNI are required (at least
+                // one valid entry across the two fields).
                 OutlinedTextField(
                     value = cdnIps,
                     onValueChange = { cdnIps = it },
                     label = { Text(stringResource(Res.string.psiphon_cdn_ips)) },
                     minLines = 2,
+                    isError = !isValid,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -102,11 +112,20 @@ fun PsiphonSheet(
                     onValueChange = { cdnSni = it },
                     label = { Text(stringResource(Res.string.psiphon_cdn_sni)) },
                     minLines = 2,
+                    isError = !isValid,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (!isValid) {
+                    Text(
+                        stringResource(Res.string.psiphon_cdn_required_hint),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
 
             Button(
+                enabled = isValid,
                 onClick = {
                     onSave(
                         name.trim(),

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -30,18 +29,15 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
@@ -57,7 +53,6 @@ import dev.cluvex.zedsecure.ui.noir.NoirSettingsDesignPreview
 import dev.cluvex.zedsecure.ui.noir.NoirType
 import dev.cluvex.zedsecure.ui.noir.noirPress
 import dev.cluvex.zedsecure.ui.noir.rememberNoirHaptics
-import dev.cluvex.zedsecure.ui.theme.ZedGradients
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -105,40 +100,6 @@ fun AppDesignPicker(selected: AppDesign, onSelect: (AppDesign) -> Unit) {
                     ) { NoirSettingsDesignPreview() }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun PixelPreview() {
-    val cs = MaterialTheme.colorScheme
-    Column(
-        Modifier.fillMaxSize().padding(7.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(Modifier.fillMaxWidth().height(10.dp).padding(horizontal = 6.dp)) {
-            Box(Modifier.size(width = 26.dp, height = 8.dp).clip(CircleShape).background(cs.surfaceContainerHigh))
-        }
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .clip(RoundedCornerShape(16.dp))
-                .background(cs.surfaceContainer),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Box(
-                Modifier.size(42.dp).clip(MaterialShapes.Cookie12Sided.toShape()).background(cs.primary),
-            )
-            Spacer(Modifier.height(6.dp))
-            Box(Modifier.size(width = 40.dp, height = 5.dp).clip(CircleShape).background(cs.onSurface.copy(alpha = 0.7f)))
-        }
-        Box(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(7.dp)).background(cs.surfaceContainerHigh))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Box(Modifier.weight(1f).height(12.dp).clip(RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 2.dp, bottomEnd = 2.dp)).background(cs.surfaceContainerHigh))
-            Box(Modifier.weight(1f).height(12.dp).clip(RoundedCornerShape(topStart = 2.dp, bottomStart = 2.dp, topEnd = 6.dp, bottomEnd = 6.dp)).background(cs.surfaceContainerHigh))
         }
     }
 }
@@ -197,41 +158,6 @@ private fun DesignCard(
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             color = if (selected) cs.primary else cs.onSurfaceVariant,
         )
-    }
-}
-
-@Composable
-private fun BentoPreviewCard() {
-    Box(Modifier.fillMaxSize().background(dev.cluvex.zedsecure.ui.bento.Bento.colors.ground)) {
-        dev.cluvex.zedsecure.ui.bento.BentoDesignPreview()
-    }
-}
-
-@Composable
-private fun OldPreview() {
-    val cs = MaterialTheme.colorScheme
-    Column(
-        Modifier.fillMaxSize().padding(10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        Spacer(Modifier.height(4.dp))
-        Box(
-            Modifier
-                .size(62.dp)
-                .clip(MaterialShapes.Cookie9Sided.toShape())
-                .background(ZedGradients.idle),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("Z", color = Color.White, style = MaterialTheme.typography.titleLargeEmphasized)
-        }
-        Spacer(Modifier.height(2.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Box(Modifier.weight(1f).height(26.dp).clip(RoundedCornerShape(7.dp)).background(cs.surfaceContainerHighest))
-            Box(Modifier.weight(1f).height(26.dp).clip(RoundedCornerShape(7.dp)).background(cs.surfaceContainerHighest))
-        }
-        Box(Modifier.fillMaxWidth().height(18.dp).clip(RoundedCornerShape(7.dp)).background(cs.primaryContainer))
-        Box(Modifier.fillMaxWidth().height(18.dp).clip(RoundedCornerShape(9.dp)).background(cs.primary))
     }
 }
 

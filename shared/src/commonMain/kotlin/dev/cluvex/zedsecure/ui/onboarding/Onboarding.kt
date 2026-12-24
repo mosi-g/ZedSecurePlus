@@ -39,12 +39,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -64,7 +63,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.cluvex.zedsecure.domain.model.AppLanguage
 import dev.cluvex.zedsecure.domain.model.AppSettings
-import dev.cluvex.zedsecure.domain.model.BentoConnect
 import dev.cluvex.zedsecure.domain.model.RoutingPresets
 import dev.cluvex.zedsecure.domain.model.RulesetItem
 import dev.cluvex.zedsecure.domain.model.ThemeMode
@@ -72,17 +70,22 @@ import dev.cluvex.zedsecure.platform.isoCountries
 import dev.cluvex.zedsecure.platform.systemRegion
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
-import dev.cluvex.zedsecure.ui.bento.Bento
-import dev.cluvex.zedsecure.ui.bento.BentoBadge
-import dev.cluvex.zedsecure.ui.bento.BentoCard
-import dev.cluvex.zedsecure.ui.bento.BentoCaption
-import dev.cluvex.zedsecure.ui.bento.BentoFlag
-import dev.cluvex.zedsecure.ui.bento.BentoPill
-import dev.cluvex.zedsecure.ui.bento.BentoSearchField
-import dev.cluvex.zedsecure.ui.bento.BentoShapes
-import dev.cluvex.zedsecure.ui.bento.BentoType
-import dev.cluvex.zedsecure.ui.bento.PalettePicker
 import dev.cluvex.zedsecure.ui.components.MorphingBlob
+import dev.cluvex.zedsecure.ui.noir.Noir
+import dev.cluvex.zedsecure.ui.noir.NoirBadge
+import dev.cluvex.zedsecure.ui.noir.NoirButton
+import dev.cluvex.zedsecure.ui.noir.NoirButtonKind
+import dev.cluvex.zedsecure.ui.noir.NoirCard
+import dev.cluvex.zedsecure.ui.noir.NoirEyebrow
+import dev.cluvex.zedsecure.ui.noir.NoirFlag
+import dev.cluvex.zedsecure.ui.noir.NoirPalette
+import dev.cluvex.zedsecure.ui.noir.NoirSearchField
+import dev.cluvex.zedsecure.ui.noir.NoirSegmented
+import dev.cluvex.zedsecure.ui.noir.NoirSettingsSwatch
+import dev.cluvex.zedsecure.ui.noir.NoirShapes
+import dev.cluvex.zedsecure.ui.noir.NoirSwitch
+import dev.cluvex.zedsecure.ui.noir.NoirType
+import dev.cluvex.zedsecure.ui.noir.noirSettingsAccentName
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -133,7 +136,7 @@ fun OnboardingFlow(
     onFinish: () -> Unit,
     replay: Boolean = false,
 ) {
-    val c = Bento.colors
+    val c = Noir.colors
     var step by rememberSaveable { mutableIntStateOf(0) }
     var region by rememberSaveable { mutableStateOf(settings.regionCode) }
     var picked by rememberSaveable { mutableStateOf(settings.regionCode.isNotBlank()) }
@@ -181,8 +184,8 @@ fun OnboardingFlow(
                 if (step < LAST_STEP) {
                     Text(
                         stringResource(Res.string.onb_skip_tour),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = c.muted,
+                        style = NoirType.label(14.sp),
+                        color = c.text2,
                         modifier = Modifier
                             .clip(RoundedCornerShape(16.dp))
                             .clickable(role = Role.Button, onClick = onFinish)
@@ -261,11 +264,11 @@ fun OnboardingFlow(
 
 @Composable
 private fun StepTrail(current: Int, total: Int, modifier: Modifier) {
-    val c = Bento.colors
+    val c = Noir.colors
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         repeat(total) { i ->
             val width by animateDpAsState(if (i == current) 34.dp else 10.dp, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow), label = "trail-width")
-            val color by animateColorAsState(if (i <= current) c.lime else c.surface2, label = "trail-color")
+            val color by animateColorAsState(if (i <= current) c.accent else c.raised2, label = "trail-color")
             Box(Modifier.height(10.dp).width(width).clip(RoundedCornerShape(5.dp)).background(color))
         }
     }
@@ -273,73 +276,50 @@ private fun StepTrail(current: Int, total: Int, modifier: Modifier) {
 
 @Composable
 private fun FlowButton(label: String, primary: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
-    val c = Bento.colors
-    val container by animateColorAsState(
-        when {
-            !enabled -> c.surface2
-            primary -> c.lime
-            else -> c.surface
-        },
-        label = "flow-button-bg",
+    NoirButton(
+        text = label,
+        onClick = onClick,
+        kind = if (primary) NoirButtonKind.Accent else NoirButtonKind.Secondary,
+        enabled = enabled,
+        height = 54.dp,
     )
-    Box(
-        Modifier
-            .heightIn(min = 54.dp)
-            .clip(RoundedCornerShape(27.dp))
-            .background(container)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 26.dp, vertical = 15.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.titleMedium,
-            color = when {
-                !enabled -> c.muted
-                primary -> c.onLime
-                else -> c.ink
-            },
-        )
-    }
 }
 
 @Composable
 private fun StepTitle(title: String, body: String) {
-    val c = Bento.colors
+    val c = Noir.colors
     Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = BentoType.title(34.sp), color = c.ink)
-        Text(body, style = BentoType.body().copy(fontSize = 15.sp, lineHeight = 22.sp), color = c.muted)
+        Text(title, style = NoirType.hero(34.sp), color = c.text)
+        Text(body, style = NoirType.body(15.sp), color = c.text2)
     }
 }
 
 @Composable
 private fun WelcomeStep(settings: AppSettings, onLanguage: (AppLanguage) -> Unit) {
-    val c = Bento.colors
+    val c = Noir.colors
     Column(
         Modifier.fillMaxSize().appVerticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        BentoCard(
-            tone = c.stageTone,
-            shape = BentoShapes.card(),
-            motif = MaterialShapes.Flower,
-            motifSize = 220.dp,
+        NoirCard(
+            color = c.chalk,
+            outline = null,
             contentPadding = PaddingValues(22.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             MorphingBlob(
                 progress = 0.35f,
-                brush = androidx.compose.ui.graphics.SolidColor(c.lime),
+                brush = androidx.compose.ui.graphics.SolidColor(c.accent),
                 startShape = MaterialShapes.Cookie9Sided,
                 endShape = MaterialShapes.SoftBurst,
                 modifier = Modifier.size(76.dp),
             ) {
-                Icon(painterResource(Res.drawable.ic_zed_glyph), contentDescription = null, tint = c.onLime, modifier = Modifier.size(34.dp))
+                Icon(painterResource(Res.drawable.ic_zed_glyph), contentDescription = null, tint = c.onAccent, modifier = Modifier.size(34.dp))
             }
-            Text(stringResource(Res.string.app_name), style = BentoType.title(40.sp), color = c.onStage)
-            Text(stringResource(Res.string.onb_welcome_body), style = BentoType.body().copy(fontSize = 15.sp, lineHeight = 22.sp), color = c.onStage.copy(alpha = 0.88f))
+            Text(stringResource(Res.string.app_name), style = NoirType.hero(40.sp), color = c.onChalk)
+            Text(stringResource(Res.string.onb_welcome_body), style = NoirType.body(15.sp), color = c.onChalk.copy(alpha = 0.88f))
         }
-        BentoCaption(stringResource(Res.string.onb_lang_title))
+        NoirEyebrow(stringResource(Res.string.onb_lang_title))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 2) {
             listOf(
                 AppLanguage.System to stringResource(Res.string.settings_language_system),
@@ -360,20 +340,21 @@ private fun WelcomeStep(settings: AppSettings, onLanguage: (AppLanguage) -> Unit
 
 @Composable
 private fun ChoiceTile(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val c = Bento.colors
-    val container by animateColorAsState(if (selected) c.lime else c.surface, label = "choice-bg")
-    val content by animateColorAsState(if (selected) c.onLime else c.ink, label = "choice-fg")
+    val c = Noir.colors
+    val container by animateColorAsState(if (selected) c.accent else c.raised, label = "choice-bg")
+    val content by animateColorAsState(if (selected) c.onAccent else c.text, label = "choice-fg")
     Box(
         modifier
             .heightIn(min = 58.dp)
-            .clip(BentoShapes.small())
+            .clip(NoirShapes.small())
             .background(container)
+            .border(1.dp, if (selected) c.accent else c.line, NoirShapes.small())
             .semantics { this.selected = selected }
             .clickable(role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Text(label, style = MaterialTheme.typography.titleMedium, color = content, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(label, style = NoirType.label(16.sp), color = content, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -389,7 +370,7 @@ private fun regionSourceLabel(source: RegionSource): String = stringResource(
 
 @Composable
 private fun RegionStep(region: String, detectedBy: RegionSource?, guesses: List<RegionGuess>, onPick: (String) -> Unit) {
-    val c = Bento.colors
+    val c = Noir.colors
     var query by rememberSaveable { mutableStateOf("") }
     val all = remember { isoCountries() }
     val named = remember(all) { all.map { it to dev.cluvex.zedsecure.ui.servers.countryName(it) }.sortedBy { it.second.lowercase() } }
@@ -401,35 +382,36 @@ private fun RegionStep(region: String, detectedBy: RegionSource?, guesses: List<
         if (region.isBlank()) {
             Text(
                 stringResource(Res.string.onb_region_needed),
-                style = BentoType.body(),
-                color = c.lime,
+                style = NoirType.body(14.sp),
+                color = c.accent,
                 modifier = Modifier.padding(horizontal = 20.dp),
             )
             Spacer(Modifier.height(10.dp))
         } else {
-            BentoCard(
-                tone = c.stageTone,
+            NoirCard(
                 modifier = Modifier.padding(horizontal = 20.dp),
-                shape = BentoShapes.small(),
+                shape = NoirShapes.small(),
+                color = c.chalk,
+                outline = null,
                 contentPadding = PaddingValues(14.dp),
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    BentoFlag(region, size = 46.dp, corner = 15.dp)
+                    NoirFlag(region, size = 46.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
                             detectedBy?.let { stringResource(Res.string.onb_region_detected, regionSourceLabel(it)) }
                                 ?: stringResource(Res.string.onb_region_picked),
-                            style = BentoType.caption(),
-                            color = c.onStage.copy(alpha = 0.8f),
+                            style = NoirType.caption(12.sp),
+                            color = c.onChalk.copy(alpha = 0.8f),
                         )
-                        Text(dev.cluvex.zedsecure.ui.servers.countryName(region), style = BentoType.title(22.sp), color = c.onStage, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(dev.cluvex.zedsecure.ui.servers.countryName(region), style = NoirType.title(22.sp), color = c.onChalk, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (detectedBy != null) {
-                            Text(stringResource(Res.string.onb_region_change_hint), style = BentoType.body().copy(fontSize = 12.5.sp), color = c.onStage.copy(alpha = 0.75f))
+                            Text(stringResource(Res.string.onb_region_change_hint), style = NoirType.body(12.5.sp), color = c.onChalk.copy(alpha = 0.75f))
                         }
                     }
-                    BentoPill(region, c.lime, c.onLime, numeric = true)
+                    NoirBadge(region, color = c.onAccent, container = c.accent)
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -445,23 +427,24 @@ private fun RegionStep(region: String, detectedBy: RegionSource?, guesses: List<
                     Row(
                         Modifier
                             .clip(RoundedCornerShape(18.dp))
-                            .background(c.surface)
+                            .background(c.raised)
+                            .border(1.dp, c.line, RoundedCornerShape(18.dp))
                             .clickable(role = Role.Button) { onPick(guess.code) }
                             .padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        BentoFlag(guess.code, size = 26.dp, corner = 9.dp)
+                        NoirFlag(guess.code, size = 26.dp)
                         Spacer(Modifier.width(8.dp))
                         Column {
-                            Text(dev.cluvex.zedsecure.ui.servers.countryName(guess.code), style = MaterialTheme.typography.labelLarge, color = c.ink, maxLines = 1)
-                            Text(regionSourceLabel(guess.source), style = MaterialTheme.typography.labelSmall, color = c.muted, maxLines = 1)
+                            Text(dev.cluvex.zedsecure.ui.servers.countryName(guess.code), style = NoirType.label(14.sp), color = c.text, maxLines = 1)
+                            Text(regionSourceLabel(guess.source), style = NoirType.caption(11.sp), color = c.text2, maxLines = 1)
                         }
                     }
                 }
             }
             Spacer(Modifier.height(10.dp))
         }
-        BentoSearchField(query, { query = it }, stringResource(Res.string.onb_region_search), Modifier.padding(horizontal = 20.dp))
+        NoirSearchField(query, { query = it }, stringResource(Res.string.onb_region_search), Modifier.padding(horizontal = 20.dp), clearLabel = stringResource(Res.string.action_clear))
         Spacer(Modifier.height(8.dp))
         val list = rememberLazyListState()
         LazyColumn(
@@ -475,17 +458,18 @@ private fun RegionStep(region: String, detectedBy: RegionSource?, guesses: List<
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(BentoShapes.small())
-                        .background(if (active) c.selected else c.surface)
+                        .clip(NoirShapes.small())
+                        .background(if (active) c.raised3 else c.raised)
+                        .border(1.dp, if (active) c.accent else c.line, NoirShapes.small())
                         .semantics { selected = active }
                         .clickable(role = Role.RadioButton) { onPick(code) }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    BentoFlag(code, size = 34.dp, corner = 11.dp)
+                    NoirFlag(code, size = 34.dp)
                     Spacer(Modifier.width(12.dp))
-                    Text(name, style = MaterialTheme.typography.bodyLarge, color = c.ink, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(code, style = BentoType.number(13.sp), color = c.muted)
+                    Text(name, style = NoirType.body(15.sp), color = c.text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(code, style = NoirType.mono(13.sp), color = c.text2)
                 }
             }
         }
@@ -510,7 +494,7 @@ private fun RulesStep(
     proxyAll: Boolean,
     onProxyAll: (Boolean) -> Unit,
 ) {
-    val c = Bento.colors
+    val c = Noir.colors
     val country = if (region.isBlank()) "" else dev.cluvex.zedsecure.ui.servers.countryName(region)
     Column(
         Modifier.fillMaxSize().appVerticalScroll(rememberScrollState()),
@@ -543,16 +527,16 @@ private fun RulesStep(
             RuleSwitch(stringResource(Res.string.onb_rules_quic), stringResource(Res.string.onb_rules_quic_sum), blockQuic, live, onBlockQuic)
             RuleSwitch(stringResource(Res.string.onb_rules_torrent), stringResource(Res.string.onb_rules_torrent_sum), directTorrent && !proxyAll, live && !proxyAll, onDirectTorrent)
             if (live) {
-                BentoCard(tone = c.surfaceTone, shape = BentoShapes.small(), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(Res.string.onb_rules_preview, preview.size), style = BentoType.caption(), color = c.muted)
+                NoirCard(shape = NoirShapes.small(), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(Res.string.onb_rules_preview, preview.size), style = NoirType.caption(12.sp), color = c.text2)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         preview.forEach { rule ->
-                            val (bg, fg) = when (rule.outboundTag) {
-                                RulesetItem.OUTBOUND_BLOCK -> c.pink.container to c.pink.content
-                                RulesetItem.OUTBOUND_DIRECT -> c.cyan.container to c.cyan.content
-                                else -> c.violet.container to c.violet.content
+                            val fg = when (rule.outboundTag) {
+                                RulesetItem.OUTBOUND_BLOCK -> c.bad
+                                RulesetItem.OUTBOUND_DIRECT -> c.good
+                                else -> c.accent
                             }
-                            BentoPill(rule.remarks, bg, fg)
+                            NoirBadge(rule.remarks, color = fg, container = fg.copy(alpha = 0.16f))
                         }
                     }
                 }
@@ -571,31 +555,27 @@ private fun RuleSwitch(
     onChange: (Boolean) -> Unit,
     flag: String? = null,
 ) {
-    val c = Bento.colors
+    val c = Noir.colors
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(BentoShapes.small())
-            .background(c.surface)
+            .clip(NoirShapes.small())
+            .background(c.raised)
+            .border(1.dp, c.line, NoirShapes.small())
             .clickable(enabled = enabled, role = Role.Switch) { onChange(!checked) }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (flag != null) {
-            BentoFlag(flag, size = 36.dp, corner = 12.dp)
+            NoirFlag(flag, size = 36.dp)
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLargeEmphasized, color = if (enabled) c.ink else c.muted)
-            Text(summary, style = BentoType.body().copy(fontSize = 12.5.sp), color = c.muted)
+            Text(title, style = NoirType.label(16.sp), color = if (enabled) c.text else c.text2)
+            Text(summary, style = NoirType.body(12.5.sp), color = c.text2)
         }
         Spacer(Modifier.width(8.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = onChange,
-            enabled = enabled,
-            colors = SwitchDefaults.colors(checkedTrackColor = c.lime, checkedThumbColor = c.onLime),
-        )
+        NoirSwitch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }
 
@@ -607,33 +587,34 @@ private fun LookStep(settings: AppSettings, onUpdate: ((AppSettings) -> AppSetti
     ) {
         StepTitle(stringResource(Res.string.onb_look_title), stringResource(Res.string.onb_look_body))
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            BentoCaption(stringResource(Res.string.onb_theme_title))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
+            NoirEyebrow(stringResource(Res.string.onb_theme_title))
+            NoirSegmented(
+                options = listOf(
                     ThemeMode.System to stringResource(Res.string.settings_theme_system),
                     ThemeMode.Light to stringResource(Res.string.settings_theme_light),
                     ThemeMode.Dark to stringResource(Res.string.settings_theme_dark),
-                ).forEach { (mode, label) ->
-                    ChoiceTile(label, settings.themeMode == mode, Modifier.weight(1f)) { onUpdate { it.copy(themeMode = mode) } }
-                }
-            }
-        }
-        Box(Modifier.padding(horizontal = 20.dp).clip(RoundedCornerShape(22.dp))) {
-            PalettePicker(settings, settings.bento.palette) { palette -> onUpdate { it.copy(bento = it.bento.copy(palette = palette)) } }
+                ),
+                selected = settings.themeMode,
+                onSelect = { mode -> onUpdate { it.copy(themeMode = mode) } },
+            )
         }
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            BentoCaption(stringResource(Res.string.bento_connect_title))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 3) {
-                listOf(
-                    BentoConnect.Slide to stringResource(Res.string.bento_connect_slide),
-                    BentoConnect.Morph to stringResource(Res.string.bento_connect_morph),
-                    BentoConnect.Rail to stringResource(Res.string.bento_connect_rail),
-                    BentoConnect.Hold to stringResource(Res.string.bento_connect_hold),
-                    BentoConnect.Tile to stringResource(Res.string.bento_connect_tile),
-                    BentoConnect.Button to stringResource(Res.string.bento_connect_button),
-                ).forEach { (style, label) ->
-                    ChoiceTile(label, settings.bento.connect == style, Modifier.weight(1f)) {
-                        onUpdate { it.copy(bento = it.bento.copy(connect = style)) }
+            NoirEyebrow(stringResource(Res.string.noir_customize_accent))
+            NoirCard(contentPadding = PaddingValues(14.dp)) {
+                FlowRow(
+                    Modifier.fillMaxWidth().selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    NoirPalette.accents.forEach { (accent, color) ->
+                        NoirSettingsSwatch(
+                            color = color,
+                            selected = settings.noir.accent == accent,
+                            label = noirSettingsAccentName(accent),
+                            onClick = { onUpdate { it.copy(noir = it.noir.copy(accent = accent)) } },
+                            modifier = Modifier.size(48.dp),
+                            dot = 30.dp,
+                        )
                     }
                 }
             }
@@ -644,45 +625,42 @@ private fun LookStep(settings: AppSettings, onUpdate: ((AppSettings) -> AppSetti
 
 @Composable
 private fun ReadyStep(region: String, applyRules: Boolean, rules: Int) {
-    val c = Bento.colors
+    val c = Noir.colors
     Column(
         Modifier.fillMaxSize().appVerticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        BentoCard(
-            tone = c.limeTone,
-            shape = BentoShapes.card(),
-            motif = MaterialShapes.Sunny,
-            motifSize = 210.dp,
+        NoirCard(
+            color = c.accent,
+            outline = null,
             contentPadding = PaddingValues(22.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            BentoBadge(
-                shape = MaterialShapes.Cookie6Sided,
-                container = c.onLime,
-                content = c.lime,
-                icon = Res.drawable.ic_check,
-                size = 58.dp,
-            )
-            Text(stringResource(Res.string.onb_ready_title), style = BentoType.title(34.sp), color = c.onLime)
-            Text(stringResource(Res.string.onb_tour_body), style = BentoType.body().copy(fontSize = 15.sp, lineHeight = 22.sp), color = c.onLime.copy(alpha = 0.85f))
+            Box(
+                Modifier.size(58.dp).clip(CircleShape).background(c.onAccent),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(painterResource(Res.drawable.ic_check), contentDescription = null, tint = c.accent, modifier = Modifier.size(28.dp))
+            }
+            Text(stringResource(Res.string.onb_ready_title), style = NoirType.hero(34.sp), color = c.onAccent)
+            Text(stringResource(Res.string.onb_tour_body), style = NoirType.body(15.sp), color = c.onAccent.copy(alpha = 0.85f))
         }
         if (region.isNotBlank()) {
-            BentoCard(tone = c.surfaceTone, shape = BentoShapes.small(), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+            NoirCard(shape = NoirShapes.small(), contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    BentoFlag(region, size = 40.dp, corner = 13.dp)
+                    NoirFlag(region, size = 40.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(dev.cluvex.zedsecure.ui.servers.countryName(region), style = MaterialTheme.typography.titleMedium, color = c.ink)
+                        Text(dev.cluvex.zedsecure.ui.servers.countryName(region), style = NoirType.label(16.sp), color = c.text)
                         Text(
                             if (applyRules) stringResource(Res.string.onb_ready_rules, rules) else stringResource(Res.string.onb_ready_kept),
-                            style = BentoType.body(),
-                            color = c.muted,
+                            style = NoirType.body(14.sp),
+                            color = c.text2,
                         )
                     }
                 }
             }
         }
-        Text(stringResource(Res.string.onb_tour_note), style = BentoType.body(), color = c.muted)
+        Text(stringResource(Res.string.onb_tour_note), style = NoirType.body(14.sp), color = c.text2)
     }
 }
