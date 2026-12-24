@@ -297,6 +297,17 @@ class MainActivity : ComponentActivity() {
         dev.cluvex.zedsecure.platform.LanternServersFile.register(
             java.io.File(filesDir, "lantern/servers.json").absolutePath,
         )
+        // The Lantern sheet's fetch-servers button: connect the core
+        // on its own to fetch its list, then install the subscription
+        // from it right away — no Save, no prior connection needed.
+        dev.cluvex.zedsecure.platform.LanternFetch.fetch = {
+            withContext(Dispatchers.IO) {
+                dev.cluvex.zedsecure.core.LanternController.fetchServers(this@MainActivity)
+            }
+        }
+        dev.cluvex.zedsecure.platform.LanternFetch.install = { selectedTag ->
+            configRepository.installLanternSubscription(selectedTag = selectedTag).serverCount
+        }
         dev.cluvex.zedsecure.core.Ikev2CertBridgeAndroid.install(this)
         dev.cluvex.zedsecure.core.CertImportAndroid.installer = ::installCredential
         dev.cluvex.zedsecure.core.CertImportAndroid.install()

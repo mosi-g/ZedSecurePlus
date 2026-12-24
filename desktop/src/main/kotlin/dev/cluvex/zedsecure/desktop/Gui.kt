@@ -31,6 +31,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberTrayState
 import androidx.compose.ui.window.rememberWindowState
 import coil3.ImageLoader
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.svg.SvgDecoder
@@ -593,6 +594,44 @@ internal fun wireDesktopServices(
     }
     dev.cluvex.zedsecure.data.net.PingService.probeOptions = {
         dev.cluvex.zedsecure.domain.config.XrayJsonBuilder.BuildOptions(useSystemCa = desktopSettings.settings.value.useSystemCa)
+    }
+    // Over-Aether ping probes run their own short-lived Aether carrier
+    // (desktop had none, so those profiles always failed the ping): a
+    // free local port (never the running tunnel's) and its own config
+    // directory under the private work dir, seeded from the main
+    // connection's saved Aether state so no fresh WARP registration is
+    // needed, without writing into the live tunnel's config. Null when
+    // Aether is not bundled here or the carrier never comes up;
+    // PingService then fails those profiles instead of probing direct.
+    dev.cluvex.zedsecure.data.net.PingService.aetherCarrierStarter = { settings ->
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val dir = java.io.File(
+                dev.cluvex.zedsecure.desktop.core.PrivateDirs.work, "aether-ping",
+            ).apply { mkdirs() }
+            val engine = dev.cluvex.zedsecure.desktop.core.DesktopAether(dir)
+            val saved = java.io.File(
+                dev.cluvex.zedsecure.desktop.core.PrivateDirs.work, "aether",
+            )
+            saved.listFiles()?.filter { it.isFile }?.forEach {
+                runCatching { it.copyTo(java.io.File(engine.directory, it.name), overwrite = true) }
+            }
+            val port = dev.cluvex.zedsecure.core.LocalPortPicker.pick(
+                dev.cluvex.zedsecure.domain.config.LocalPorts.AETHER,
+            )
+            val args = dev.cluvex.zedsecure.domain.config.AetherCommand.build(
+                settings, port, engine.configPath,
+            )
+            if (engine.start(args, port, settings.readyBudgetMs).isSuccess &&
+                kotlinx.coroutines.currentCoroutineContext().isActive
+            ) {
+                dev.cluvex.zedsecure.data.net.PingService.CarrierHandle(port) { engine.stop() }
+            } else {
+                // Failed to come up, or the ping was cancelled while it
+                // was starting: never leave the carrier process behind.
+                engine.stop()
+                null
+            }
+        }
     }
 
     dev.cluvex.zedsecure.domain.config.RoutingMigration

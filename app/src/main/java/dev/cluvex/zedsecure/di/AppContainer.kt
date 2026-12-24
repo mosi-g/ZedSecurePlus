@@ -70,6 +70,19 @@ class AppContainer(context: Context) {
                     )
                     val configDir = java.io.File(appContext.cacheDir, "aether-ping").apply { mkdirs() }
                     val configPath = java.io.File(configDir, "aether-$port.toml").absolutePath
+                    // Reuse the main connection's saved Aether state
+                    // (filesDir/aether, incl. its WARP registration):
+                    // a fresh config here would force a new WARP
+                    // registration on every ping, which fails on a
+                    // filtered network. The copy keeps the ping carrier
+                    // from writing into the live tunnel's own config.
+                    val saved = java.io.File(appContext.filesDir, "aether")
+                    saved.listFiles()?.filter { it.isFile }?.forEach {
+                        runCatching { it.copyTo(java.io.File(configDir, it.name), overwrite = true) }
+                    }
+                    java.io.File(saved, "aether.toml").takeIf { it.isFile }?.let {
+                        runCatching { it.copyTo(java.io.File(configPath), overwrite = true) }
+                    }
                     val arguments = dev.cluvex.zedsecure.domain.config.AetherCommand.build(
                         settings, port, configPath,
                     )

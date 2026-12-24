@@ -98,13 +98,20 @@ private fun modeOf(initialMode: String?, initialMeta: WindscribeMeta?): Windscri
  * profiles are shown. The password lives only in this sheet's state
  * until the session is established and is never stored.
  *
+ * Servers install automatically as soon as a login or fetch
+ * completes (like Proton) — there is no Save step to wait for; the
+ * sheet stays open showing the account, the installed summary and
+ * the server list, and Direct / Over-Aether changes apply to the
+ * installed subscription immediately.
+ *
  * With [existingSubId] this is the "Check account" sheet: it opens
  * and stays open on the account details (from the saved session,
  * revalidated in place) and the Direct / Over-Aether settings,
  * which apply immediately. It does not fetch the server catalog on
- * open — that is the explicit "Fetch servers again" button, and
- * the refresh icon on the subscription card re-fetches and updates
- * the configs without opening this sheet at all.
+ * open — that is the explicit "Fetch servers again" button (which
+ * then installs automatically), and the refresh icon on the
+ * subscription card re-fetches and updates the configs without
+ * opening this sheet at all.
  *
  * Edit wiring: pass [initialMeta] (WindscribeMeta.parse(profile.note)),
  * [replaceId] = the existing profile id, and optionally
@@ -213,6 +220,7 @@ private fun WindscribePanel(
     var testTotal by remember { mutableStateOf(0) }
     var testJob by remember { mutableStateOf<Job?>(null) }
     var installedSummary by remember { mutableStateOf<String?>(null) }
+    var installedSubId by remember { mutableStateOf<String?>(null) }
 
     // Installed account opened via "Check account" / Accounts.
     val checkAccount = existingSubId != null
@@ -248,6 +256,42 @@ private fun WindscribePanel(
         }
     }
 
+    /** Provision + install every protocol per server, right now. */
+    suspend fun install(active: WindscribeSession, loaded: WindscribeCatalog) {
+        busy = WindscribeBusy.SAVE
+        error = null
+        try {
+            val entries = api.provisionAll(active, loaded)
+            val sub = repository.installWindscribeSubscription(
+                username = active.username,
+                premium = active.premium,
+                overAether = mode == WindscribeMode.OVER_AETHER,
+                entries = entries,
+                trafficUsedBytes = active.trafficUsedBytes,
+                trafficMaxBytes = active.trafficMaxBytes,
+                existingSubId = installedSubId ?: existingSubId,
+                // Persisted sealed so the next refresh needs no login.
+                session = active,
+                aetherProfileId = aetherProfileId,
+            )
+            installedSubId = sub.id
+            val byProtocol = entries.groupingBy { it.protocol }.eachCount()
+                .entries.joinToString(", ") { "${it.key} ×${it.value}" }
+            installedSummary = getString(Res.string.windscribe_installed, entries.size, byProtocol)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if ((e as? WindscribeException)?.error == WindscribeError.AUTH) {
+                repository.clearWindscribeSession(existingSubId)
+                session = null
+                catalog = null
+            }
+            fail(e)
+        } finally {
+            busy = WindscribeBusy.NONE
+        }
+    }
+
     suspend fun loadCatalog(active: WindscribeSession) {
         busy = WindscribeBusy.SERVERS
         try {
@@ -258,6 +302,10 @@ private fun WindscribePanel(
             selectedKey = loaded.servers.firstOrNull { it.hostname == initialMeta?.hostname }?.key()
                 ?: loaded.servers.firstOrNull()?.key()
             error = null
+            // Auto-add, like Proton: a completed login/fetch installs
+            // every protocol per server at once instead of waiting
+            // for a Save tap. The sheet stays open on the summary.
+            install(active, loaded)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -279,9 +327,10 @@ private fun WindscribePanel(
     fun applyMode(newMode: WindscribeMode, newAetherProfileId: String) {
         mode = newMode
         aetherProfileId = newAetherProfileId
-        if (existingSubId != null) {
+        val targetSubId = installedSubId ?: existingSubId
+        if (targetSubId != null) {
             repository.setWindscribeOverAether(
-                existingSubId,
+                targetSubId,
                 newMode == WindscribeMode.OVER_AETHER,
                 newAetherProfileId,
             )
@@ -411,6 +460,8 @@ private fun WindscribePanel(
         session = null
         catalog = null
         selectedKey = null
+        installedSummary = null
+        installedSubId = null
         pings.clear()
         sortFastest = false
         search = ""
@@ -446,44 +497,12 @@ private fun WindscribePanel(
         }
     }
 
+    /** Manual retry, only reachable when the automatic install failed. */
     fun save() {
         val active = session ?: return
         val loaded = catalog ?: return
         if (working) return
-        busy = WindscribeBusy.SAVE
-        error = null
-        scope.launch {
-            try {
-                val entries = api.provisionAll(active, loaded)
-                repository.installWindscribeSubscription(
-                    username = active.username,
-                    premium = active.premium,
-                    overAether = mode == WindscribeMode.OVER_AETHER,
-                    entries = entries,
-                    trafficUsedBytes = active.trafficUsedBytes,
-                    trafficMaxBytes = active.trafficMaxBytes,
-                    existingSubId = existingSubId,
-                    // Persisted sealed so the next refresh needs no login.
-                    session = active,
-                    aetherProfileId = aetherProfileId,
-                )
-                val byProtocol = entries.groupingBy { it.protocol }.eachCount()
-                    .entries.joinToString(", ") { "${it.key} ×${it.value}" }
-                installedSummary = getString(Res.string.windscribe_installed, entries.size, byProtocol)
-                busy = WindscribeBusy.NONE
-            } catch (e: CancellationException) {
-                busy = WindscribeBusy.NONE
-                throw e
-            } catch (e: Exception) {
-                busy = WindscribeBusy.NONE
-                if ((e as? WindscribeException)?.error == WindscribeError.AUTH) {
-                    repository.clearWindscribeSession(existingSubId)
-                    session = null
-                    catalog = null
-                }
-                fail(e)
-            }
-        }
+        scope.launch { install(active, loaded) }
     }
 
     val summary = initialSummary ?: initialMeta?.let { meta ->
@@ -590,9 +609,10 @@ private fun WindscribePanel(
             ModePicker(mode, { applyMode(it, aetherProfileId) }, aetherProfiles, aetherProfileId) { applyMode(mode, it) }
             if (activeCatalog == null) {
                 // Check-account mode lands here on open: fetching the
-                // server list is this explicit button, never automatic.
-                // After a failed load the same button retries with the
-                // live session instead of a fresh login.
+                // server list is this explicit button (the fetch then
+                // installs automatically). After a failed load the
+                // same button retries with the live session instead of
+                // a fresh login.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = { scope.launch { loadCatalog(activeSession) } },
@@ -683,9 +703,10 @@ private fun WindscribePanel(
                         onSelect = { selectedKey = it.key() },
                     )
                 }
-                // Saving installs every protocol per server
-                // (WireGuard, OpenVPN UDP/TCP, IKEv2, Stealth,
-                // WStunnel); the summary after saving lists the counts.
+                // Every protocol per server (WireGuard, OpenVPN
+                // UDP/TCP, IKEv2, Stealth, WStunnel) installed
+                // automatically on login/fetch; the summary below
+                // lists the counts.
                 TextButton(onClick = { resetAccount() }, enabled = !working) {
                     Text(stringResource(Res.string.windscribe_other_account))
                 }

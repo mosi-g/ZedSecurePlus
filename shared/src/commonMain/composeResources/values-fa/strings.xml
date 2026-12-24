@@ -609,6 +609,12 @@
     <string name="lantern_real_error">تأخیر واقعی خطا</string>
     <string name="lantern_real_na">تأخیر واقعی —</string>
     <string name="lantern_selected_gone">قبلاً انتخاب شده؛ در فهرست فعلی نیست</string>
+    <string name="lantern_fetch_servers">گرفتن سرورها</string>
+    <string name="lantern_fetching">در حال اتصال به Lantern و گرفتن سرورها…</string>
+    <string name="lantern_fetch_hint">خودش به Lantern وصل می‌شود، فهرست سرورها را می‌گیرد و همه را همان لحظه به اشتراک Lantern اضافه می‌کند؛ نیازی به ذخیره یا اتصال قبلی نیست.</string>
+    <string name="lantern_fetch_failed">Lantern نتوانست فهرست سرورها را بگیرد. اتصال را بررسی کن و دوباره بزن؛ «خودکار» همچنان کار می‌کند.</string>
+    <string name="lantern_fetch_unavailable">گرفتن سرورها در این پلتفرم هنوز در دسترس نیست.</string>
+    <string name="lantern_installed">%1$d سرور Lantern به اشتراک اضافه شد. از لیست سرورها هرکدام را انتخاب کن.</string>
     <string name="windscribe_add_title">افزودن Windscribe</string>
     <string name="windscribe_added">Windscribe اضافه شد</string>
     <string name="windscribe_hint">یک بار وارد شو (حساب رایگان هم کار می‌کند). حسابت به‌صورت یک سابسکریپشن ذخیره می‌شود و همه سرورها و پروتکل‌هایی که حسابت اجازه دارد به‌صورت کانفیگ داخلش می‌آیند؛ بعداً از لیست ساب‌ها رفرشش کن. رمزت فقط برای خود Windscribe فرستاده می‌شود و ذخیره نمی‌شود.</string>

@@ -218,6 +218,9 @@ object PingService {
 
         val customPermits = Semaphore(minOf(realPermits, CUSTOM_PROBE_CONCURRENCY))
         val geoPermits = Semaphore(GEO_CONCURRENCY)
+        val udpPermits = Semaphore(8)
+        // Dozens of simultaneous handshakes would choke the Aether tunnel.
+        val carrierPermits = Semaphore(4)
 
         val targets = profiles.filterNot { p ->
             val real = p.unsealed()
@@ -232,8 +235,14 @@ object PingService {
             coroutineScope {
                 batch.map { profile ->
                     launch(Dispatchers.IO) {
-                        val heavy = useRealDelay || profile.isProxyChain
-                        val pool = if (heavy && profile.isCustom) customPermits else permits
+                        val udp = isUdpOnly(profile)
+                        val heavy = useRealDelay || profile.isProxyChain || udp
+                        val pool = when {
+                            carrierPort != null -> carrierPermits
+                            heavy && profile.isCustom -> customPermits
+                            udp -> udpPermits
+                            else -> permits
+                        }
                         val ms = pool.withPermit {
                             when {
                                 // No carrier, no probe: an over-Aether profile
@@ -256,7 +265,7 @@ object PingService {
                         // No country lookup for carrier profiles: it
                         // resolves the server host direct, outside the
                         // carrier the profile is meant to travel through.
-                        if (detectCountry && carrierPort == null && latency > 0 && profile.countryCode == null) {
+                        if (detectCountry && carrierPort == null && profile.countryCode == null) {
                             geoScope.launch {
                                 val country = geoPermits.withPermit { GeoLookup.countryOf(profile.address) }
                                 if (country != null) onResult(profile.id, latency, country)
@@ -311,10 +320,26 @@ object PingService {
 
             runCatching { profile.unsealed().toXrayConfigJson(options = probeOptions(), forSpeedtest = true) }.getOrElse { return -1L }
         }
+        val limit = if (carrierPort != null) 15_000L else PROBE_TIMEOUT_MS
         val started = currentTimeMillis()
-        val first = probeWithTimeout(profile, config, url)
+        val first = probeWithTimeout(profile, config, url, limit)
         if (first >= 0 || currentTimeMillis() - started > QUICK_FAILURE_MS) return first
-        return probeWithTimeout(profile, config, url)
+        return probeWithTimeout(profile, config, url, limit)
+    }
+
+    /** UDP-only servers (WireGuard etc.) cannot be TCP-pinged: they must
+     * go through the real-delay probe even in TCP-ping mode. */
+    private fun isUdpOnly(profile: VpnProfile): Boolean {
+        val p = profile.unsealed()
+        (p.source as? dev.cluvex.zedsecure.domain.config.ProfileSource.SingBox)?.let {
+            return dev.cluvex.zedsecure.domain.config.SingBoxJson.servers(it.json)
+                .firstOrNull()?.udp == true
+        }
+        (p.source as? dev.cluvex.zedsecure.domain.config.ProfileSource.SingBoxConfig)?.let {
+            return dev.cluvex.zedsecure.domain.config.SingBoxJson.servers(it.json)
+                .firstOrNull()?.udp == true
+        }
+        return !p.isSystemIkev2 && p.protocol.uppercase() in UDP_OUTBOUND_PROTOCOLS
     }
 
     fun shouldPrecheck(profile: VpnProfile): Boolean {
@@ -331,12 +356,17 @@ object PingService {
             return !server.udp && !src.json.contains("\"detour\"")
         }
         if (profile.isSingBoxConfig) return false
-        return profile.protocol !in UDP_OUTBOUND_PROTOCOLS
+        return profile.protocol.uppercase() !in UDP_OUTBOUND_PROTOCOLS
     }
 
     private val UDP_OUTBOUND_PROTOCOLS = setOf("WIREGUARD", "AMNEZIAWG", "HYSTERIA", "MASQUE", "IKEV2")
 
-    private suspend fun probeWithTimeout(profile: VpnProfile, config: String, url: String): Long =
+    private suspend fun probeWithTimeout(
+        profile: VpnProfile,
+        config: String,
+        url: String,
+        timeoutMs: Long = PROBE_TIMEOUT_MS,
+    ): Long =
         withContext(Dispatchers.IO) {
             val job = async(Dispatchers.IO) {
                 runCatching { CoreProbe.measureOutboundDelay(config, url) }
@@ -345,7 +375,7 @@ object PingService {
                         -1L
                     }
             }
-            withTimeoutOrNull(PROBE_TIMEOUT_MS) { job.await() } ?: run {
+            withTimeoutOrNull(timeoutMs) { job.await() } ?: run {
                 job.cancel()
                 LogBus.append("W/PingService real delay timed out for ${profile.name}")
                 -1L

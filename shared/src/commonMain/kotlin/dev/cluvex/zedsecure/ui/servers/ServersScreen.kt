@@ -1279,13 +1279,44 @@ fun ServersScreen(
                     val onPingTcp: () -> Unit = {
                         scope.launch(kotlinx.coroutines.Dispatchers.Default) {
                             repository.clearPings(listOf(profile.id), persist = false)
-                            val ms = PingService.tcpPing(profile.address, profile.port)
-                            val cc = if (ms > 0 && detectServerLocation) GeoLookup.countryOf(profile.address) else null
-                            repository.setPing(profile.id, if (ms > 0) ms.toInt() else PingService.FAILED_PING, cc)
+                            if (profile.unsealed().let { it.isManagedTunnel && !it.isSingBoxConfig }) {
+                                val ms = PingService.tcpPing(profile.address, profile.port)
+                                repository.setPing(
+                                    profile.id,
+                                    if (ms > 0) ms.toInt() else PingService.FAILED_PING,
+                                )
+                            } else {
+                                // Through measureAll so UDP-only servers get a
+                                // real-delay probe and over-Aether profiles go
+                                // through the carrier instead of direct TCP.
+                                PingService.measureAll(
+                                    profiles = listOf(profile),
+                                    useRealDelay = false,
+                                    chainConfig = repository::chainProbeConfig,
+                                    carrierFor = repository::overAetherCarrierSettings,
+                                    detectCountry = detectServerLocation,
+                                    onResult = { id, ms, cc -> repository.setPing(id, ms, cc) },
+                                )
+                            }
                         }
                     }
                     val onPingReal: () -> Unit = {
-                        scope.launch(kotlinx.coroutines.Dispatchers.Default) {
+                        if (profile.isLantern) {
+                            // No Xray config to real-delay through; the
+                            // coordinator uses radiance's measured round trip.
+                            PingCoordinator.start(
+                                profiles = listOf(profile),
+                                useRealDelay = true,
+                                concurrency = 1,
+                                delayUrl = delayTestUrl,
+                                chainConfig = repository::chainProbeConfig,
+                                carrierFor = repository::overAetherCarrierSettings,
+                                clearPings = { repository.clearPings(it, persist = false) },
+                                detectCountry = detectServerLocation,
+                                onResult = { id, ms, cc -> repository.setPing(id, ms, cc) },
+                                flush = { repository.flushProfiles() },
+                            )
+                        } else scope.launch(kotlinx.coroutines.Dispatchers.Default) {
                             repository.clearPings(listOf(profile.id), persist = false)
                             val ms = PingService.realDelay(
                                 profile,
@@ -1312,7 +1343,7 @@ fun ServersScreen(
                             } else {
                                 typeLabel
                             },
-                            country = if (detectServerLocation) dev.cluvex.zedsecure.domain.config.ProfileCountry.of(profile) else null,
+                            country = dev.cluvex.zedsecure.domain.config.ProfileCountry.of(profile),
                             subscription = subscriptionName,
                             active = profile.id == activeId,
                             connection = noirConnection,
@@ -1355,7 +1386,7 @@ fun ServersScreen(
                             } else {
                                 typeLabel
                             },
-                            country = if (detectServerLocation) dev.cluvex.zedsecure.domain.config.ProfileCountry.of(profile) else null,
+                            country = dev.cluvex.zedsecure.domain.config.ProfileCountry.of(profile),
                             pingMs = profile.lastPingMs,
                             active = profile.id == activeId,
                             selecting = selecting,
@@ -1390,7 +1421,7 @@ fun ServersScreen(
                             } else {
                                 typeLabel
                             },
-                            country = if (detectServerLocation) dev.cluvex.zedsecure.domain.config.ProfileCountry.of(profile) else null,
+                            country = dev.cluvex.zedsecure.domain.config.ProfileCountry.of(profile),
                             pingMs = profile.lastPingMs,
                             showPing = personalization.showServerPing,
                             active = profile.id == activeId,

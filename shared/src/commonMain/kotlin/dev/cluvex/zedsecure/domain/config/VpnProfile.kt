@@ -575,12 +575,18 @@ data class VpnProfile(
             name: String,
             serverTag: String = "",
             serverLabel: String = "",
+            // The pinned server's dial endpoint from radiance's
+            // servers.json, when known: it is what a TCP ping of this
+            // profile connects to (Auto has no single endpoint and
+            // keeps the placeholder).
+            address: String = "lantern",
+            port: Int = 0,
         ): VpnProfile = VpnProfile(
             id = id,
             name = name.ifBlank { "Lantern" },
             protocol = "LANTERN",
-            address = "lantern",
-            port = 0,
+            address = address.ifBlank { "lantern" },
+            port = port.takeIf { it in 1..65535 } ?: 0,
             transportLabel = if (serverTag.isBlank() || serverLabel.isBlank()) {
                 "Lantern"
             } else {

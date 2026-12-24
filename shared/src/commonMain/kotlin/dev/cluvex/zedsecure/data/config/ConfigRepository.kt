@@ -895,6 +895,8 @@ class ConfigRepository(private val store: KeyValueStore) {
         if (profile.isProxyChain) {
             return runCatching {
                 buildChainConfig(profile, XrayJsonBuilder.BuildOptions(), forSpeedtest = true)
+            }.onFailure {
+                dev.cluvex.zedsecure.core.LogBus.append("W/Ping chain: ${it.message}")
             }.getOrNull()
         }
         val shape = runCatching { aetherShape(profile.unsealed()) }.getOrNull() ?: return null
@@ -907,6 +909,8 @@ class ConfigRepository(private val store: KeyValueStore) {
                 forSpeedtest = true,
             )
             XrayJsonBuilder.withCarrierProxy(config, port)
+        }.onFailure {
+            dev.cluvex.zedsecure.core.LogBus.append("W/Ping over-Aether: ${it.message}")
         }.getOrNull()
     }
 
@@ -1173,12 +1177,21 @@ class ConfigRepository(private val store: KeyValueStore) {
         id: String? = null,
     ): VpnProfile {
         val existing = id?.let { profile(it) }
+        // The pinned server's endpoint, so a TCP ping of this profile
+        // dials the real server instead of the "lantern" placeholder.
+        val pinned = serverTag.takeIf { it.isNotBlank() }?.let { tag ->
+            dev.cluvex.zedsecure.domain.config.LanternServers.parse(
+                runCatching { dev.cluvex.zedsecure.platform.lanternServersJson() }.getOrNull(),
+            ).firstOrNull { it.tag == tag }
+        }
         val profile = VpnProfile.fromLantern(
             id = existing?.id ?: newId(),
             addedAt = existing?.addedAt ?: currentTimeMillis(),
             name = name,
             serverTag = serverTag,
             serverLabel = serverLabel,
+            address = pinned?.host ?: existing?.address?.takeIf { serverTag.isNotBlank() } ?: "lantern",
+            port = pinned?.port ?: existing?.port?.takeIf { serverTag.isNotBlank() } ?: 0,
         ).let { carryOver(existing, it) }
         _profiles.value = if (existing != null) {
             _profiles.value.map { if (it.id == profile.id) profile else it }
@@ -1561,10 +1574,15 @@ class ConfigRepository(private val store: KeyValueStore) {
                     name = "Lantern · ${server.label}",
                     serverTag = server.tag,
                     serverLabel = server.label,
+                    address = server.host ?: "lantern",
+                    port = server.port ?: 0,
                 ).copy(
                     subscriptionId = subId,
                     countryCode = server.countryCode?.takeIf { it.length == 2 },
-                    lastPingMs = old?.lastPingMs,
+                    // Seed a fresh pin with radiance's own measured
+                    // round trip; a ping the user ran stays theirs.
+                    lastPingMs = old?.lastPingMs ?: server.realMs
+                        ?: if (server.realFailed) -1 else null,
                     bytesDown = old?.bytesDown ?: 0,
                     bytesUp = old?.bytesUp ?: 0,
                 )

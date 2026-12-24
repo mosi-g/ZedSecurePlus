@@ -2280,7 +2280,29 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
         dialerProxy: String?,
     ): JsonObject? {
         val settings = outbound["settings"] as? JsonObject ?: return null
-        if ((settings["awg"] as? JsonObject)?.isNotEmpty() == true) return null
+        // AmneziaWG obfuscation cannot be carried into the plain
+        // sing-box WireGuard endpoint. Over a carrier it is also
+        // unnecessary — but only drop it when it is plain-compatible:
+        // junk packets (jc/jmin/jmax) plus the identity defaults
+        // (s1/s2 = 0, h1..h4 = 1..4) leave the wire format plain
+        // WireGuard. Anything else (padding, magic headers, special
+        // junk, ...) changes the protocol and stays unconvertible.
+        val awg = settings["awg"] as? JsonObject
+        if (awg != null && awg.isNotEmpty()) {
+            val plainCompatible = carrierPort != null && awg.all { (k, v) ->
+                val value = (v as? JsonPrimitive)?.content
+                when (AwgConfig.canonicalKey(k)) {
+                    "jc", "jmin", "jmax" -> true
+                    "s1", "s2" -> value == "0"
+                    "h1" -> value == "1"
+                    "h2" -> value == "2"
+                    "h3" -> value == "3"
+                    "h4" -> value == "4"
+                    else -> false
+                }
+            }
+            if (!plainCompatible) return null
+        }
         val secretKey = (settings["secretKey"] as? JsonPrimitive)?.content?.trim().orEmpty()
         if (secretKey.isEmpty()) return null
         val peers = (settings["peers"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
@@ -2296,7 +2318,11 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
             put("type", "wireguard")
             put("tag", CARRIER_WG_TAG)
             val mtu = (settings["mtu"] as? JsonPrimitive)?.content?.toIntOrNull() ?: DEFAULT_WIREGUARD_MTU
-            put("mtu", minOf(mtu, DEFAULT_WIREGUARD_MTU))
+            // Over a carrier (WARP, MTU ~1280) this WireGuard rides
+            // inside another tunnel: its own 60-80 byte overhead no
+            // longer fits at 1280 — the handshake passes but data
+            // stalls. Cap at 1200 so inner packets fit the carrier.
+            put("mtu", minOf(mtu, if (carrierPort != null) 1200 else DEFAULT_WIREGUARD_MTU))
             putJsonArray("address") {
                 strings("address", settings).ifEmpty { listOf("172.16.0.2/32") }
                     .forEach { add(prefixed(it)) }
@@ -2391,7 +2417,15 @@ private fun statsPolicy(slowUpstream: Boolean = false) = buildJsonObject {
         fun patched(items: List<JsonObject>): JsonArray = buildJsonArray {
             items.forEach { item ->
                 if (tagOf(item) in targets) {
-                    add(JsonObject(item + ("detour" to JsonPrimitive(CARRIER_SOCKS_TAG))))
+                    var next = item + ("detour" to JsonPrimitive(CARRIER_SOCKS_TAG))
+                    // Same carrier MTU cap as wireguardSingBoxOutbound:
+                    // WireGuard inside the WARP carrier must leave room
+                    // for its own overhead or data stalls after handshake.
+                    if ((item["type"] as? JsonPrimitive)?.content == "wireguard") {
+                        val m = (item["mtu"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 1280
+                        next = next + ("mtu" to JsonPrimitive(minOf(m, 1200)))
+                    }
+                    add(JsonObject(next))
                 } else {
                     add(item)
                 }

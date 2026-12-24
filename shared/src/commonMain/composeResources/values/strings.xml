@@ -616,6 +616,12 @@
     <string name="lantern_real_error">Real delay error</string>
     <string name="lantern_real_na">Real delay —</string>
     <string name="lantern_selected_gone">Selected earlier; not in the current list</string>
+    <string name="lantern_fetch_servers">Fetch servers</string>
+    <string name="lantern_fetching">Connecting to Lantern and fetching servers…</string>
+    <string name="lantern_fetch_hint">Connects Lantern on its own, fetches its server list and adds every server to the Lantern subscription right away — no need to save or connect first.</string>
+    <string name="lantern_fetch_failed">Lantern could not fetch its server list. Check the connection and try again; Auto still works.</string>
+    <string name="lantern_fetch_unavailable">Fetching servers is not available on this platform yet.</string>
+    <string name="lantern_installed">Added %1$d Lantern servers to the subscription. Pick any of them in the server list.</string>
     <string name="windscribe_add_title">Add Windscribe</string>
     <string name="windscribe_added">Windscribe added</string>
     <string name="proton_add_title">Proton VPN</string>

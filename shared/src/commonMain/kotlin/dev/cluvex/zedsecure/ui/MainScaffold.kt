@@ -384,7 +384,7 @@ fun MainScaffold(
                         dev.cluvex.zedsecure.ui.bento.BentoActiveServer(
                             name = homeName ?: p.name,
                             detail = homeDetail ?: p.transportLabel.removeSuffix(" · sing-box"),
-                            country = if (settings.detectServerLocation) dev.cluvex.zedsecure.domain.config.ProfileCountry.of(p) else null,
+                            country = dev.cluvex.zedsecure.domain.config.ProfileCountry.of(p),
                             engine = autoSession
                                 ?.takeIf { p.isAutoSelect && it.profileId == p.id }
                                 ?.selectedProfileId
@@ -397,7 +397,7 @@ fun MainScaffold(
                                 ?.let { id -> subscriptions.firstOrNull { it.id == id } },
                         )
                     },
-                    bentoPicks = androidx.compose.runtime.remember(profiles, activeId, settings.detectServerLocation) {
+                    bentoPicks = androidx.compose.runtime.remember(profiles, activeId) {
                         profiles
                             .filter { !it.isLocked && it.id != activeId && (it.lastPingMs ?: 0) > 0 }
                             .sortedBy { it.lastPingMs }
@@ -407,7 +407,7 @@ fun MainScaffold(
                                     id = it.id,
                                     name = it.name,
                                     detail = it.transportLabel.removeSuffix(" · sing-box"),
-                                    country = if (settings.detectServerLocation) dev.cluvex.zedsecure.domain.config.ProfileCountry.of(it) else null,
+                                    country = dev.cluvex.zedsecure.domain.config.ProfileCountry.of(it),
                                     pingMs = it.lastPingMs,
                                 )
                             }
@@ -630,7 +630,7 @@ fun MainScaffold(
                     p.name
                 }
             },
-            serverCountry = activeProfile?.takeIf { settings.detectServerLocation }?.let {
+            serverCountry = activeProfile?.let {
                 dev.cluvex.zedsecure.domain.config.ProfileCountry.of(it)
             },
             exitGeneration = exitGeneration,

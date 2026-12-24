@@ -30,19 +30,32 @@ object GeoLookup {
             failures[host]?.let { if (now - it < FAILURE_TTL_MS) return null }
         }
 
-        val ip = withTimeoutOrNull(RESOLVE_TIMEOUT_MS) { resolveHostAddress(host) }
-            ?: return null.also { rememberFailure(host) }
+        var ip = withTimeoutOrNull(RESOLVE_TIMEOUT_MS) { resolveHostAddress(host) }
+        if (ip == null || dev.cluvex.zedsecure.domain.config.DnsGuard.isPoisoned(ip)) {
+            ip = dev.cluvex.zedsecure.domain.config.DnsGuard.lookup(host)
+        }
+        if (ip == null) return null.also { rememberFailure(host) }
 
-        val tunnel = VpnManager.activeSocksPort.takeIf { VpnManager.status.value.state == ConnectionState.Connected }
-        val body = runCatching {
-            httpGetViaSocks("https://api.ip.sb/geoip/$ip", socksPort = tunnel, connectTimeoutMs = 6_000, readTimeoutMs = 6_000)
-        }.getOrNull() ?: return null.also { rememberFailure(host) }
-
-        val code = runCatching {
-            val obj = json.parseToJsonElement(body).jsonObject
-            obj["country_code"]?.jsonPrimitive?.content
-                ?: obj["countryCode"]?.jsonPrimitive?.content
-        }.getOrNull()?.takeIf { it.length == 2 }?.uppercase()
+        val tunnel = VpnManager.activeSocksPort.takeIf {
+            VpnManager.status.value.state == ConnectionState.Connected
+        }
+        var code: String? = null
+        for (url in listOf(
+            "https://api.ip.sb/geoip/$ip",
+            "https://ipwho.is/$ip",
+            "https://ipinfo.io/$ip/json",
+        )) {
+            code = runCatching {
+                val body = httpGetViaSocks(
+                    url, socksPort = tunnel,
+                    connectTimeoutMs = 6_000, readTimeoutMs = 6_000,
+                )
+                val obj = json.parseToJsonElement(body).jsonObject
+                (obj["country_code"] ?: obj["countryCode"] ?: obj["country"])
+                    ?.jsonPrimitive?.content
+            }.getOrNull()?.takeIf { it.length == 2 }?.uppercase()
+            if (code != null) break
+        }
 
         if (code != null) cacheLock.withLock { cache[host] = code } else rememberFailure(host)
         return code

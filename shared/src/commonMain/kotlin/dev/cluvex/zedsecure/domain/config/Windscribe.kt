@@ -27,16 +27,24 @@ import kotlinx.serialization.json.contentOrNull
  *                          -> { session_auth_hash, is_premium, alc, ... }
  *   GET  Inventory/locations, Inventory/servers   (Bearer session hash)
  *   GET  PortMap?version=6                        (protocol ports)
- *   GET  ServerCredentials                        -> { username, password }
+ *   GET  ServerCredentials?type=openvpn|ikev2     -> { username, password }
+ *        (separate pairs per protocol, both base64-encoded)
+ *   GET  ServerConfigs?ovpn_version=2.6           -> base64 OpenVPN
+ *        template (CA + tls-auth inside, no remote)
  *   POST WgConfigs/init    wg_pubkey, device_id
  *                          -> { config: { PresharedKey, HashedCIDR, ... } }
  *
  * The Session reply does NOT carry the OpenVPN/IKEv2 service
  * credentials; the official clients fetch them separately from
- * ServerCredentials after login and use that one pair for OpenVPN
- * (UDP/TCP, Stealth, WStunnel) and IKEv2 alike. Gating those
- * protocols on credentials inside the Session reply therefore
- * installed WireGuard only — [provisionAll] now fetches them.
+ * ServerCredentials (one pair per protocol type, base64-encoded) and
+ * the OpenVPN template — CA and tls-auth included — from
+ * ServerConfigs. The inventory's `ovpn_x509` is NOT that CA: it is
+ * the server certificate name to pin with `verify-x509-name`
+ * (e.g. `bos-87.windscribe.dev`). Treating it as a CA bundle made
+ * CA validation fail for every datacenter, which silently skipped
+ * OpenVPN, Stealth and WStunnel and left only the unconditional
+ * WireGuard and IKEv2 entries — [provisionAll] now fetches the
+ * template and credentials the way the official clients do.
  *
  * Every call also carries platform/app_version/time and
  * client_auth_hash = md5(sharedKey + time), as wsnet's addAuthQueryItems
@@ -78,10 +86,11 @@ data class WindscribeServer(
     val wgPublicKey: String,
     val load: Int?,
     /**
-     * Raw OpenVPN CA bundle (datacenter ovpn_x509) when the inventory
-     * carried it; normalized/validated in provisionAll, never used raw.
+     * Datacenter ovpn_x509: the OpenVPN server certificate name to
+     * pin with `verify-x509-name <name> name` — a hostname, not a CA
+     * bundle. The CA itself comes from ServerConfigs.
      */
-    val ovpnCa: String = "",
+    val ovpnX509: String = "",
 )
 
 sealed interface WindscribeLogin {
@@ -392,12 +401,20 @@ class WindscribeApi {
 
     /**
      * The OpenVPN/IKEv2 service credentials, fetched exactly as the
-     * official clients do after login: GET ServerCredentials with the
-     * session hash. This pair is not in the Session reply, which is
-     * why gating on Session fields installed WireGuard only.
+     * official clients do after login (wsnet serverCredentials):
+     * GET ServerCredentials?type=openvpn|ikev2 with the session hash.
+     * Each protocol has its own pair — the untyped call returns the
+     * browser-extension proxy pair, which the VPN gateways reject —
+     * and both fields arrive base64-encoded, so they are decoded
+     * before use. Neither pair is in the Session reply.
      */
-    suspend fun fetchServerCredentials(session: WindscribeSession): Pair<String, String> {
-        val data = call("GET", "ServerCredentials", emptyList(), session.authHash)
+    suspend fun fetchServerCredentials(
+        session: WindscribeSession,
+        type: String,
+    ): Pair<String, String> {
+        val data = call(
+            "GET", "ServerCredentials", listOf("type" to type), session.authHash,
+        )
         val username = listOf("username", "ovpn_username", "user")
             .firstNotNullOfOrNull { data.str(it).takeIf { v -> v.isNotBlank() } }
         val password = listOf("password", "ovpn_password", "pass")
@@ -405,7 +422,61 @@ class WindscribeApi {
         if (username == null || password == null) {
             throw WindscribeException(WindscribeError.CONFIG)
         }
-        return username to password
+        return decodeCredential(username) to decodeCredential(password)
+    }
+
+    /** ServerCredentials fields are base64; a value that is not stays as-is. */
+    private fun decodeCredential(raw: String): String {
+        val compact = raw.filterNot { it.isWhitespace() }
+        val padded = compact + "=".repeat((4 - compact.length % 4) % 4)
+        val decoded = runCatching {
+            Base64.decode(padded).decodeToString()
+        }.getOrNull()
+        return decoded?.takeIf { it.isNotBlank() && it.all { c -> c.code in 33..126 } } ?: raw
+    }
+
+    /**
+     * The OpenVPN template every OpenVPN-family profile is built
+     * from, fetched as the official clients do (wsnet serverConfigs):
+     * GET ServerConfigs?ovpn_version=… returns the template
+     * base64-encoded — CA and tls-auth inline, no remote — and the
+     * client inserts `remote <ip> <port> <proto>` plus
+     * `verify-x509-name <ovpn_x509> name` per server. This template
+     * is the only source of the CA; the inventory carries none.
+     */
+    suspend fun fetchOpenVpnTemplate(session: WindscribeSession): String {
+        val body = callRaw(
+            "GET", "ServerConfigs",
+            listOf("ovpn_version" to OVPN_VERSION), session.authHash,
+        )
+        val template = decodeServerConfig(body)
+            ?: throw WindscribeException(WindscribeError.CONFIG)
+        if ("BEGIN CERTIFICATE" !in template) {
+            throw WindscribeException(WindscribeError.CONFIG)
+        }
+        return template
+    }
+
+    /**
+     * ServerConfigs answers either the bare base64 template or a JSON
+     * envelope carrying it in `data`; accept both, and a template
+     * that arrives already decoded.
+     */
+    internal fun decodeServerConfig(body: String): String? {
+        val trimmed = body.trim()
+        val candidate = if (trimmed.startsWith("{")) {
+            val root = runCatching { Json.parseToJsonElement(trimmed) as? JsonObject }
+                .getOrNull() ?: return null
+            (root["data"] as? JsonPrimitive)?.contentOrNull?.trim() ?: return null
+        } else {
+            trimmed.removeSurrounding("\"")
+        }
+        if (candidate.isBlank()) return null
+        if ("BEGIN CERTIFICATE" in candidate) return candidate
+        val compact = candidate.filterNot { it.isWhitespace() }
+        val padded = compact + "=".repeat((4 - compact.length % 4) % 4)
+        return runCatching { Base64.decode(padded).decodeToString() }
+            .getOrNull()?.takeIf { it.isNotBlank() }
     }
 
     private fun parseSession(
@@ -523,19 +594,37 @@ class WindscribeApi {
      * Every config this account may use, for the subscription install:
      * one WireGuard key is registered once and reused for every server
      * (peer key differs per datacenter), plus OpenVPN UDP, OpenVPN TCP,
-     * IKEv2, Stealth and WStunnel per server. Their service credentials
-     * come from ServerCredentials (fetched here, as the official
-     * clients do — the Session reply does not carry them), so all six
-     * protocols install for every catalog server; the OpenVPN-family
-     * entries additionally need the datacenter CA from the inventory.
-     * A credential failure is thrown, never silently downgraded to
-     * WireGuard-only. Only catalog servers are used, and the catalog
-     * is already account-filtered (free account -> free locations only).
+     * IKEv2, Stealth and WStunnel per server. The OpenVPN family is
+     * built from the ServerConfigs template (CA + tls-auth) with the
+     * datacenter's ovpn_x509 pinned as verify-x509-name, and the
+     * service credentials are fetched per protocol type — all exactly
+     * as the official clients do, so all six protocols install for
+     * every catalog server. A credential/template failure is thrown,
+     * never silently downgraded to WireGuard/IKEv2 only. Only catalog
+     * servers are used, and the catalog is already account-filtered
+     * (free account -> free locations only).
      */
     suspend fun provisionAll(
         session: WindscribeSession,
         catalog: WindscribeCatalog,
     ): List<WindscribeEntry> {
+        // Fetched fresh every install: pairs stored by older builds
+        // may be the untyped proxy pair, still base64-encoded.
+        val (ovpnUser, ovpnPass) = fetchServerCredentials(session, "openvpn")
+        val (ikeUser, ikePass) = fetchServerCredentials(session, "ikev2")
+        val template = fetchOpenVpnTemplate(session)
+        // Prove the template converts before registering a WireGuard
+        // key or installing anything: a template sing-box cannot use
+        // must fail the whole install loudly, not drop four protocols.
+        val probe = catalog.servers.firstOrNull()
+            ?: throw WindscribeException(WindscribeError.NO_SERVERS)
+        runCatching {
+            OvpnConfig.toSingBoxFragment(
+                ovpnText(template, "udp", probe.ip2.ifBlank { probe.hostname }, 443, probe.ovpnX509),
+                name = "Windscribe", username = ovpnUser, password = ovpnPass,
+            )
+        }.getOrElse { throw WindscribeException(WindscribeError.CONFIG, cause = it) }
+
         val keys = WireGuardKeys.generate()
         val init = call(
             "POST", "WgConfigs/init",
@@ -555,19 +644,6 @@ class WindscribeApi {
         val allowedIps = config.str("AllowedIPs")
             .split(',').map { it.trim() }.filter { it.isNotEmpty() }
             .ifEmpty { listOf("0.0.0.0/0") }
-        // Service credentials for OpenVPN/IKEv2/Stealth/WStunnel. The
-        // Session reply almost never carries them, so fetch them from
-        // ServerCredentials like the official clients; only skip the
-        // call when a previous fetch already filled every field.
-        val sessionCredsComplete = listOf(
-            session.ovpnUsername, session.ovpnPassword,
-            session.ikev2Username, session.ikev2Password,
-        ).all { !it.isNullOrBlank() }
-        val fetchedCreds = if (sessionCredsComplete) null else fetchServerCredentials(session)
-        val ovpnUser = session.ovpnUsername?.takeIf { it.isNotBlank() } ?: fetchedCreds!!.first
-        val ovpnPass = session.ovpnPassword?.takeIf { it.isNotBlank() } ?: fetchedCreds!!.second
-        val ikeUser = session.ikev2Username?.takeIf { it.isNotBlank() } ?: fetchedCreds!!.first
-        val ikePass = session.ikev2Password?.takeIf { it.isNotBlank() } ?: fetchedCreds!!.second
         val ovpnPorts = catalog.protocols
         fun portFor(vararg names: String, fallback: Int): Int =
             ovpnPorts.firstOrNull { p -> names.any { p.name.equals(it, true) } }
@@ -575,50 +651,10 @@ class WindscribeApi {
                     names.any { p.name.equals(it, true) }
                 }?.ports?.firstOrNull() ?: fallback
 
-        // The inventory's ovpn_x509 bundle is not a clean CA PEM: it
-        // can carry literal \\n escapes, extra text and an OpenVPN
-        // static key, all of which sing-box rejects as an "invalid
-        // certificate authority bundle". Normalize + validate it once
-        // per distinct bundle (datacenters share theirs across nodes);
-        // a bundle with no real certificate yields null and the
-        // OpenVPN-family entries for that server are skipped rather
-        // than installed broken. The static key, when present, is the
-        // tls-auth key (client direction 1).
-        val caCache = mutableMapOf<String, Pair<String?, String?>>()
-        fun caBundle(raw: String): Pair<String?, String?> = caCache.getOrPut(raw) {
-            CertFiles.normalizeCaPem(raw) to CertFiles.extractOpenVpnStaticKey(raw)
-        }
-        fun ovpnText(network: String, host: String, port: Int, caPem: String, staticKey: String?): String =
-            buildString {
-                appendLine("client")
-                appendLine("dev tun")
-                appendLine("proto $network")
-                appendLine("remote $host $port")
-                appendLine("resolv-retry infinite")
-                appendLine("nobind")
-                appendLine("persist-key")
-                appendLine("persist-tun")
-                appendLine("remote-cert-tls server")
-                appendLine("auth SHA512")
-                appendLine("cipher AES-256-GCM")
-                appendLine("data-ciphers AES-256-GCM:AES-128-GCM")
-                appendLine("auth-user-pass")
-                if (staticKey != null) appendLine("key-direction 1")
-                appendLine("<ca>")
-                append(caPem)
-                appendLine("</ca>")
-                if (staticKey != null) {
-                    appendLine("<tls-auth>")
-                    append(staticKey)
-                    appendLine("</tls-auth>")
-                }
-            }
-
         val out = mutableListOf<WindscribeEntry>()
         for (server in catalog.servers) {
             val place = listOf(server.countryCode, server.city, server.nick)
                 .filter { it.isNotBlank() }.distinct().joinToString(" · ")
-            val (caPem, staticKey) = caBundle(server.ovpnCa)
             out += WindscribeEntry(
                 server = server,
                 protocol = WindscribeMeta.PROTOCOL_WIREGUARD,
@@ -638,60 +674,56 @@ class WindscribeApi {
                     allowedIps = allowedIps,
                 ),
             )
-            if (caPem != null) {
-                // ip2 is the node's OpenVPN address (udpIp/tcpIp in the
-                // official client); the hostname may resolve elsewhere.
-                val ovpnHost = server.ip2.ifBlank { server.hostname }
-                for ((label, network, port) in listOf(
-                    Triple(WindscribeMeta.PROTOCOL_OPENVPN_UDP, "udp", portFor("udp", "openvpn udp", fallback = 443)),
-                    Triple(WindscribeMeta.PROTOCOL_OPENVPN_TCP, "tcp", portFor("tcp", "openvpn tcp", fallback = 443)),
-                )) {
-                    out += WindscribeEntry(
-                        server = server,
-                        protocol = label,
-                        name = "Windscribe $place · $label",
-                        ovpnText = ovpnText(network, ovpnHost, port, caPem, staticKey),
-                        ovpnUsername = ovpnUser,
-                        ovpnPassword = ovpnPass,
-                    )
-                }
+            // ip2 is the node's OpenVPN address (udpIp/tcpIp in the
+            // official client); the hostname may resolve elsewhere.
+            val ovpnHost = server.ip2.ifBlank { server.hostname }
+            for ((label, network, port) in listOf(
+                Triple(WindscribeMeta.PROTOCOL_OPENVPN_UDP, "udp", portFor("udp", "openvpn udp", fallback = 443)),
+                Triple(WindscribeMeta.PROTOCOL_OPENVPN_TCP, "tcp", portFor("tcp", "openvpn tcp", fallback = 443)),
+            )) {
+                out += WindscribeEntry(
+                    server = server,
+                    protocol = label,
+                    name = "Windscribe $place · $label",
+                    ovpnText = ovpnText(template, network, ovpnHost, port, server.ovpnX509),
+                    ovpnUsername = ovpnUser,
+                    ovpnPassword = ovpnPass,
+                )
             }
             // WStunnel + Stealth: OpenVPN TCP through Windscribe's own
             // wstunnel proxy core, exactly as the official client does
             // (ProxyTunnelManager): WStunnel dials wss://<ip>:443/tcp/
             // 127.0.0.1/1194, Stealth dials https://<ip3>:443, and the
             // OpenVPN inside connects to the local proxy port.
-            if (caPem != null) {
-                val localOvpn =
-                    ovpnText("tcp", "127.0.0.1", WsTunnelProfile.LOCAL_PORT, caPem, staticKey)
-                for ((label, mode, host) in listOf(
-                    Triple(WindscribeMeta.PROTOCOL_WSTUNNEL, WsTunnelProfile.MODE_WSTUNNEL, server.ip),
-                    Triple(WindscribeMeta.PROTOCOL_STEALTH, WsTunnelProfile.MODE_STEALTH, server.ip3),
-                )) {
-                    if (host.isBlank()) continue
-                    val fragment = runCatching {
-                        OvpnConfig.toSingBoxFragment(
-                            localOvpn, name = "Windscribe $place · $label",
-                            username = ovpnUser, password = ovpnPass,
-                        )
-                    }.getOrNull() ?: continue
-                    out += WindscribeEntry(
-                        server = server,
-                        protocol = label,
-                        name = "Windscribe $place · $label",
-                        wsTunnel = WsTunnelProfile(
-                            mode = mode,
-                            serverHost = host,
-                            serverPort = 443,
-                            ovpnFragment = fragment,
-                        ),
-                    )
-                }
+            val localOvpn = ovpnText(
+                template, "tcp", "127.0.0.1", WsTunnelProfile.LOCAL_PORT, server.ovpnX509,
+            )
+            for ((label, mode, host) in listOf(
+                Triple(WindscribeMeta.PROTOCOL_WSTUNNEL, WsTunnelProfile.MODE_WSTUNNEL, server.ip),
+                Triple(WindscribeMeta.PROTOCOL_STEALTH, WsTunnelProfile.MODE_STEALTH, server.ip3),
+            )) {
+                if (host.isBlank()) continue
+                val fragment = OvpnConfig.toSingBoxFragment(
+                    localOvpn, name = "Windscribe $place · $label",
+                    username = ovpnUser, password = ovpnPass,
+                )
+                out += WindscribeEntry(
+                    server = server,
+                    protocol = label,
+                    name = "Windscribe $place · $label",
+                    wsTunnel = WsTunnelProfile(
+                        mode = mode,
+                        serverHost = host,
+                        serverPort = 443,
+                        ovpnFragment = fragment,
+                    ),
+                )
             }
             // IKEv2 dials the node's ikev2Ip and identifies it by
-            // hostname, same service pair; the normalized CA rides
-            // along when the bundle had a valid one, and the entry is
-            // still installed without it (system trust) when it did not.
+            // hostname, with its own service pair. No CA is pinned:
+            // the IKEv2 gateway presents a publicly trusted
+            // certificate (the official client pins none either), and
+            // the OpenVPN template CA is a different trust root.
             out += WindscribeEntry(
                 server = server,
                 protocol = WindscribeMeta.PROTOCOL_IKEV2,
@@ -699,13 +731,63 @@ class WindscribeApi {
                 ikev2 = Ikev2Profile(
                     server = server.ip.ifBlank { server.hostname },
                     remoteId = server.hostname,
-                    caCertPem = caPem.orEmpty(),
+                    caCertPem = "",
                     username = ikeUser,
                     password = Ikev2Profile.sealPassword(ikePass),
                 ),
             )
         }
         return out
+    }
+
+    /**
+     * One OpenVPN profile from the ServerConfigs [template]: the
+     * template's own remote/proto/auth lines (it carries none, but a
+     * tailored reply might) and anything that would run a script or
+     * open a management socket are dropped outside inline blocks,
+     * then this server's remote, protocol and x509 name pin are
+     * added — the same assembly the official client performs.
+     */
+    internal fun ovpnText(
+        template: String,
+        network: String,
+        host: String,
+        port: Int,
+        x509Name: String,
+    ): String {
+        val dropped = setOf(
+            "remote", "proto", "port", "verify-x509-name", "auth-user-pass",
+            "management", "management-client", "management-query-passwords",
+            "management-hold", "script-security", "up", "down", "route-up",
+            "route-pre-down", "plugin", "setenv", "auth-user-pass-verify",
+            "tls-verify", "client-connect", "client-disconnect",
+        )
+        val kept = mutableListOf<String>()
+        var inBlock = false
+        for (raw in template.lineSequence()) {
+            val line = raw.trim()
+            when {
+                line.startsWith("<") && line.endsWith(">") && !line.startsWith("</") -> {
+                    inBlock = true
+                    kept += line
+                }
+                line.startsWith("</") -> {
+                    inBlock = false
+                    kept += line
+                }
+                inBlock -> kept += raw.trimEnd()
+                line.isEmpty() || line.startsWith("#") || line.startsWith(";") -> Unit
+                line.substringBefore(' ').substringBefore('\t').lowercase() in dropped -> Unit
+                else -> kept += line
+            }
+        }
+        return buildString {
+            kept.forEach { appendLine(it) }
+            appendLine("proto $network")
+            appendLine("remote $host $port")
+            if (x509Name.isNotBlank()) appendLine("verify-x509-name $x509Name name")
+            appendLine("auth-user-pass")
+        }
     }
 
     /**
@@ -759,12 +841,31 @@ class WindscribeApi {
         fields: List<Pair<String, String>>,
         bearer: String?,
     ): JsonObject {
+        val body = callRaw(method, endpoint, fields, bearer)
+        val root = runCatching { Json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+            ?: throw IllegalStateException("Windscribe $endpoint: unreadable reply")
+        return root["data"] as? JsonObject
+            ?: throw WindscribeException(WindscribeError.CONFIG)
+    }
+
+    /**
+     * One API call returning the raw body, for ServerConfigs, whose
+     * reply is the base64 template rather than the usual data
+     * envelope (wsnet marks it ignore-JSON-parse). A JSON error
+     * envelope is still surfaced as the typed exception.
+     */
+    private suspend fun callRaw(
+        method: String,
+        endpoint: String,
+        fields: List<Pair<String, String>>,
+        bearer: String?,
+    ): String {
         var lastFailure: Exception? = null
         for (candidate in listOf(host) + HOSTS.filter { it != host }) {
             try {
-                val data = callOn(candidate, method, endpoint, fields, bearer)
+                val body = callOn(candidate, method, endpoint, fields, bearer)
                 host = candidate
-                return data
+                return body
             } catch (e: WindscribeException) {
                 // A typed API answer (auth, captcha, ...) is final: the
                 // same credentials must not be replayed on the backup host.
@@ -782,7 +883,7 @@ class WindscribeApi {
         endpoint: String,
         fields: List<Pair<String, String>>,
         bearer: String?,
-    ): JsonObject {
+    ): String {
         val time = (currentTimeMillis() / 1000).toString()
         val params = fields.filter { it.second.isNotEmpty() }.sortedBy { it.first } + listOf(
             "time" to time,
@@ -808,11 +909,12 @@ class WindscribeApi {
             readTimeoutMs = 30_000,
         )
         val root = runCatching { Json.parseToJsonElement(response.body) as? JsonObject }.getOrNull()
-            ?: throw IllegalStateException("Windscribe $endpoint: unreadable reply (HTTP ${response.code})")
-        val errorCode = root.int("errorCode")
+        val errorCode = root?.int("errorCode") ?: 0
         if (errorCode != 0) throw WindscribeException(errorOf(errorCode), errorCode)
-        return root["data"] as? JsonObject
-            ?: throw WindscribeException(WindscribeError.CONFIG)
+        if (response.body.isBlank()) {
+            throw IllegalStateException("Windscribe $endpoint: empty reply (HTTP ${response.code})")
+        }
+        return response.body
     }
 
     private fun errorOf(code: Int): WindscribeError = when (code) {
@@ -833,6 +935,10 @@ class WindscribeApi {
         private const val SESSION_TYPE_ID = "4"
         private const val USER_AGENT = "Windscribe/$APP_VERSION ($PLATFORM)"
         private const val WG_PORT = 443
+        // Sent as ovpn_version on ServerConfigs; the server tailors
+        // the returned template to it (official clients send their
+        // bundled OpenVPN version).
+        private const val OVPN_VERSION = "2.6"
         private const val TUNNEL_DNS = "10.255.255.1"
         private val HOSTS = listOf("api.windscribe.com", "api.totallyacdn.com")
 
@@ -895,14 +1001,9 @@ class WindscribeApi {
                     ip3 = ip3,
                     wgPublicKey = pubkey,
                     load = node.str("net_load").toIntOrNull(),
-                    // Datacenter CA for the OpenVPN family; accept the
-                    // spellings the clients have used, at either level,
-                    // so a renamed field cannot silently drop OpenVPN,
-                    // Stealth and WStunnel for the whole catalog.
-                    ovpnCa = listOf(
-                        dc.str("ovpn_x509"), dc.str("ovpn_ca"), dc.str("ca"),
-                        location.str("ovpn_x509"), location.str("ovpn_ca"),
-                    ).firstOrNull { it.isNotBlank() }.orEmpty(),
+                    // The datacenter's OpenVPN certificate name
+                    // (verify-x509-name pin), not a CA bundle.
+                    ovpnX509 = dc.str("ovpn_x509"),
                 )
             }
             return out

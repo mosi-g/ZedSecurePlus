@@ -43,7 +43,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.cluvex.zedsecure.data.net.PingService
+import dev.cluvex.zedsecure.domain.config.LanternServerInfo
+import dev.cluvex.zedsecure.domain.config.LanternServers
 import dev.cluvex.zedsecure.domain.config.ProfileSource
+import dev.cluvex.zedsecure.platform.LanternFetch
 import dev.cluvex.zedsecure.platform.lanternServersJson
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
@@ -55,56 +58,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.doubleOrNull
 import org.jetbrains.compose.resources.stringResource
-
-/**
- * One server radiance has fetched for Lantern, as it appears in the
- * core's own `servers.json`. [realMs] is not a probe of ours: radiance's
- * auto-select group URL-tests every member on its background probe cycle
- * and flushes the last successful RTT to that file while connected, so
- * it is a real exchange through that server, measured by Lantern.
- */
-private data class LanternServerEntry(
-    val tag: String,
-    val type: String,
-    val host: String?,
-    val port: Int?,
-    val city: String?,
-    val country: String?,
-    val countryCode: String?,
-    val realMs: Int?,
-    val realFailed: Boolean,
-) {
-    /** «Frankfurt · Germany», or the tag when the config carries no location. */
-    val label: String
-        get() = listOfNotNull(city, country).distinct().joinToString(" · ").ifBlank { tag }
-
-    /** The dial address, bracketed when the host is IPv6. */
-    val endpoint: String
-        get() {
-            val h = host ?: return ""
-            val p = port ?: return h
-            return when {
-                h.startsWith("[") -> "$h:$p"
-                h.contains(':') -> "[$h]:$p"
-                else -> "$h:$p"
-            }
-        }
-
-    /** WireGuard, Hysteria2 and TUIC speak UDP/QUIC, so a TCP probe would fail on a healthy server. */
-    val udpOnly: Boolean
-        get() {
-            val t = type.lowercase()
-            return t == "wireguard" || t.startsWith("hysteria") || t == "tuic" || t == "quic"
-        }
-}
 
 /** This sheet's own TCP result for one row; the real-delay figure lives on the entry. */
 private data class LanternRowProbe(
@@ -118,8 +72,9 @@ private data class LanternRowProbe(
 
 /**
  * Lantern edit sheet: profile name, Auto vs one pinned radiance server,
- * and a Test-all TCP probe over the list the core fetched into
- * `servers.json` (empty until the first connect — Auto still saves).
+ * a Fetch-servers button that connects the core on its own, fetches
+ * its list and installs the subscription immediately (no Save or prior
+ * connection needed), and a Test-all TCP probe over that list.
  * Save returns (name, serverTag, serverLabel); a blank tag is Auto.
  */
 @Composable
@@ -174,13 +129,18 @@ private fun LanternPanel(
     var name by remember { mutableStateOf(initialName) }
     var selectedTag by remember { mutableStateOf(initial?.serverTag.orEmpty()) }
     var selectedLabel by remember { mutableStateOf(initial?.serverLabel.orEmpty()) }
-    var servers by remember { mutableStateOf<List<LanternServerEntry>>(emptyList()) }
+    var servers by remember { mutableStateOf<List<LanternServerInfo>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
     var probes by remember { mutableStateOf<Map<String, LanternRowProbe>>(emptyMap()) }
     var testing by remember { mutableStateOf(false) }
+    var fetching by remember { mutableStateOf(false) }
+    var fetchError by remember {
+        mutableStateOf<org.jetbrains.compose.resources.StringResource?>(null)
+    }
+    var installedCount by remember { mutableStateOf<Int?>(null) }
 
     suspend fun refresh() {
-        servers = withContext(Dispatchers.IO) { parseLanternServers(lanternServersJson()) }
+        servers = withContext(Dispatchers.IO) { LanternServers.parse(lanternServersJson()) }
         loaded = true
     }
 
@@ -215,6 +175,48 @@ private fun LanternPanel(
                 refresh()
             } finally {
                 testing = false
+            }
+        }
+    }
+
+    /**
+     * Fetch servers: connect the Lantern core on its own, let it fetch
+     * its list, and install the subscription from that list at once —
+     * the servers are added without waiting for Save (Save still
+     * applies a name/pin change afterwards). The sheet stays open so
+     * the fetched list can be tested and pinned.
+     */
+    fun fetchServers() {
+        if (fetching || testing) return
+        val fetch = LanternFetch.fetch
+        if (fetch == null) {
+            fetchError = Res.string.lantern_fetch_unavailable
+            return
+        }
+        fetching = true
+        fetchError = null
+        installedCount = null
+        scope.launch {
+            try {
+                val ok = fetch()
+                refresh()
+                if (ok && servers.isNotEmpty()) {
+                    // Adding/checking the account installs the fetched
+                    // servers at once; editing one standalone profile
+                    // only refreshes the list it picks from.
+                    if (initial == null) {
+                        installedCount = LanternFetch.install?.invoke(selectedTag)
+                            ?: servers.size
+                    }
+                } else {
+                    fetchError = Res.string.lantern_fetch_failed
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fetchError = Res.string.lantern_fetch_failed
+            } finally {
+                fetching = false
             }
         }
     }
@@ -290,6 +292,57 @@ private fun LanternPanel(
         }
 
         val noir = dev.cluvex.zedsecure.ui.noir.Noir.active
+        if (noir) {
+            dev.cluvex.zedsecure.ui.noir.NoirButton(
+                text = stringResource(
+                    if (fetching) Res.string.lantern_fetching else Res.string.lantern_fetch_servers,
+                ),
+                onClick = { fetchServers() },
+                kind = dev.cluvex.zedsecure.ui.noir.NoirButtonKind.Accent,
+                enabled = !fetching && !testing,
+                busy = fetching,
+                height = 48.dp,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            Button(
+                onClick = { fetchServers() },
+                enabled = !fetching && !testing,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                if (fetching) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.size(8.dp))
+                }
+                Text(
+                    stringResource(
+                        if (fetching) Res.string.lantern_fetching else Res.string.lantern_fetch_servers,
+                    ),
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+        Text(
+            stringResource(Res.string.lantern_fetch_hint),
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        installedCount?.let { count ->
+            Text(
+                stringResource(Res.string.lantern_installed, count),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        fetchError?.let { error ->
+            Text(
+                stringResource(error),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+
         if (noir) {
             dev.cluvex.zedsecure.ui.noir.NoirButton(
                 text = stringResource(if (testing) Res.string.lantern_testing else Res.string.lantern_test_all),
@@ -461,7 +514,7 @@ private fun LanternOptionRow(
 
 /** «TCP 120ms · Real delay 480ms», or the failures in the sheet's error colour. */
 @Composable
-private fun lanternProbeText(server: LanternServerEntry, probe: LanternRowProbe?): String {
+private fun lanternProbeText(server: LanternServerInfo, probe: LanternRowProbe?): String {
     if (probe?.running == true) return stringResource(Res.string.lantern_testing)
     val tcp = when {
         probe == null || !probe.tested || probe.skipped -> stringResource(Res.string.lantern_tcp_na)
@@ -481,7 +534,7 @@ private fun lanternProbeText(server: LanternServerEntry, probe: LanternRowProbe?
  * answers "is this endpoint reachable right now", not "does Lantern's
  * protocol work" — the real per-server round trip is radiance's own.
  */
-private suspend fun probeLanternServer(server: LanternServerEntry): LanternRowProbe {
+private suspend fun probeLanternServer(server: LanternServerInfo): LanternRowProbe {
     val host = server.host?.trim()?.takeIf { it.isNotEmpty() }
         ?: return LanternRowProbe(tested = true, skipped = true)
     val port = server.port?.takeIf { it in 1..65535 }
@@ -490,79 +543,3 @@ private suspend fun probeLanternServer(server: LanternServerEntry): LanternRowPr
     val ms = PingService.tcpPing(host, port, timeoutMs = 3_000)
     return LanternRowProbe(tested = true, tcpMs = ms.takeIf { it >= 0 })
 }
-
-/**
- * Parses radiance's `servers.json`: a bare array of `Server` objects,
- * each carrying a sing-box outbound (or endpoint) plus its `location`
- * and `selection_history`. A wrapper object with a `servers` array is
- * accepted too, in case that shape changes.
- */
-private fun parseLanternServers(raw: String?): List<LanternServerEntry> {
-    val text = raw?.takeIf { it.isNotBlank() } ?: return emptyList()
-    val root = runCatching { Json.parseToJsonElement(text) }.getOrNull() ?: return emptyList()
-    val array = when (root) {
-        is JsonArray -> root
-        is JsonObject -> root["servers"] as? JsonArray ?: return emptyList()
-        else -> return emptyList()
-    }
-    val out = ArrayList<LanternServerEntry>(array.size)
-    for (element in array) {
-        val obj = element as? JsonObject ?: continue
-        val tag = obj.text("tag") ?: continue
-        val location = obj["location"] as? JsonObject
-        val options = (obj["outbound"] as? JsonObject) ?: (obj["endpoint"] as? JsonObject)
-        val (host, port) = lanternEndpointOf(options)
-        val history = obj["selection_history"] as? JsonObject
-        val storedMs = history?.number("last_success_delay_ms") ?: 0
-        val failures = history?.number("consecutive_failures") ?: 0
-        val demoted = (history?.get("hard_demoted") as? JsonPrimitive)?.booleanOrNull == true
-        val tested = history != null && (storedMs > 0 || failures > 0 || demoted)
-        out += LanternServerEntry(
-            tag = tag,
-            type = obj.text("type").orEmpty(),
-            host = host,
-            port = port,
-            city = location?.text("city"),
-            country = location?.text("country"),
-            countryCode = location?.text("country_code"),
-            realMs = storedMs.takeIf { it > 0 },
-            realFailed = tested && (failures > 0 || demoted),
-        )
-    }
-    // One stable order: by location, then tag. Latency is shown per row
-    // but never reorders it, so a history flush cannot make the list
-    // jump while it is being read.
-    return out.sortedWith(
-        compareBy<LanternServerEntry>(
-            { it.country.orEmpty().lowercase() },
-            { it.city.orEmpty().lowercase() },
-            { it.tag.lowercase() },
-        ),
-    )
-}
-
-/** `server`/`server_port` covers every outbound; `peers` covers sing-box endpoints. */
-private fun lanternEndpointOf(options: JsonObject?): Pair<String?, Int?> {
-    if (options == null) return null to null
-    options.text("server")?.let { return it to options.port("server_port") }
-    options.text("address")?.let { return it to options.port("port") }
-    val peers = options["peers"] as? JsonArray ?: return null to null
-    for (element in peers) {
-        val peer = element as? JsonObject ?: continue
-        val address = peer.text("address") ?: (peer["address"] as? JsonArray)?.let { list ->
-            list.firstNotNullOfOrNull { item ->
-                (item as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-            }
-        } ?: continue
-        return address to peer.port("port")
-    }
-    return null to null
-}
-
-private fun JsonObject.text(name: String): String? =
-    (this[name] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-
-private fun JsonObject.number(name: String): Int =
-    ((this[name] as? JsonPrimitive)?.doubleOrNull ?: 0.0).toInt().coerceAtLeast(0)
-
-private fun JsonObject.port(name: String): Int? = number(name).takeIf { it in 1..65535 }

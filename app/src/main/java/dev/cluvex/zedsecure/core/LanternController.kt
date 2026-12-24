@@ -232,5 +232,66 @@ class LanternController(context: Context) {
 
         fun isSupported(context: Context): Boolean =
             binary(context).let { it.isFile && it.canExecute() }
+
+        /**
+         * Connects the core on its own (Auto) just to fetch its server
+         * list, for the Lantern sheet's fetch-servers button: no saved
+         * profile and no VPN connection needed first. Blocking — call
+         * it off the main thread. True when `servers.json` afterwards
+         * holds at least one server.
+         *
+         * When a Lantern tunnel is already up its core owns the config
+         * dir and is fetching already, so this only waits for its list
+         * instead of starting a second core on top of it.
+         */
+        fun fetchServers(context: Context): Boolean {
+            val appContext = context.applicationContext
+            val listFile = File(appContext.filesDir, "lantern/servers.json")
+            fun fetched(): Boolean = runCatching {
+                dev.cluvex.zedsecure.domain.config.LanternServers
+                    .parse(listFile.takeIf { it.isFile }?.readText()).isNotEmpty()
+            }.getOrDefault(false)
+
+            if (dev.cluvex.zedsecure.core.VpnManager.activeKind.value ==
+                dev.cluvex.zedsecure.core.VpnManager.KIND_LANTERN
+            ) {
+                val end = System.currentTimeMillis() + READY_BUDGET_MS
+                while (System.currentTimeMillis() < end) {
+                    if (fetched()) return true
+                    runCatching { Thread.sleep(POLL_MS) }
+                }
+                return fetched()
+            }
+            if (!isSupported(appContext)) return false
+            val controller = LanternController(appContext)
+            val port = LocalPortPicker.pick(
+                dev.cluvex.zedsecure.domain.config.LocalPorts.LANTERN,
+            )
+            val httpPort = LocalPortPicker.pick(
+                dev.cluvex.zedsecure.domain.config.LocalPorts.LANTERN_HTTP, setOf(port),
+            )
+            try {
+                if (!controller.start(port, httpPort, serverTag = "")) return false
+                val end = System.currentTimeMillis() + READY_BUDGET_MS
+                while (System.currentTimeMillis() < end) {
+                    if (fetched()) {
+                        // The list is in; give the tunnel a short
+                        // chance to prove itself too, so radiance
+                        // flushes real per-server delays into the
+                        // file, but never hold the button hostage to
+                        // a slow first connect.
+                        controller.awaitReady(budgetMs = FETCH_READY_GRACE_MS)
+                        return true
+                    }
+                    if (!controller.isRunning) break
+                    runCatching { Thread.sleep(POLL_MS) }
+                }
+                return fetched()
+            } finally {
+                controller.stop()
+            }
+        }
+
+        private const val FETCH_READY_GRACE_MS = 20_000L
     }
 }
