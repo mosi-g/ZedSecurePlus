@@ -314,3 +314,67 @@ OpenVPN TCP) and talks to only over a local TCP port and its command
 line. It is not linked into the app. The corresponding source is the
 pinned commit above; the full license text is in that repository's
 LICENSE file.
+
+Soar
+----
+Source: https://github.com/getlantern/soar (commit pinned in
+tools/get-cores.sh)
+License: Apache-2.0
+
+Built in CI with our wrapper (native/dnscore/soar) and shipped as
+`libsoar.so` in `app/src/main/jniLibs/arm64-v8a/` on Android: a
+standalone executable the app runs as a separate process (the Soar
+DNS-tunnel engine behind a local SOCKS5 port) and talks to only over
+that port and its command line. It is not linked into the app. The
+corresponding source is the pinned commit above; the full license
+text is in that repository's LICENSE file.
+
+CottenDNS
+---------
+Source: https://github.com/WhiteDNS/CottenDNS (commit pinned in
+tools/get-cores.sh)
+License: MIT
+
+Built in CI with our wrapper (native/dnscore/cotten) and shipped as
+`libcottedns.so` in `app/src/main/jniLibs/arm64-v8a/` on Android: a
+standalone executable the app runs as a separate process (the
+CottenDNS engine, a MasterDnsVPN/StormDNS derivative, serving a local
+SOCKS5 port) and talks to only over that port and its command line.
+It is not linked into the app. The corresponding source is the
+pinned commit above; the full license text is in that repository's
+LICENSE file.
+
+slipstream-rust
+---------------
+Source: https://github.com/Mygod/slipstream-rust (commit pinned in
+tools/get-cores.sh), with its picoquic/picotls submodule
+(https://github.com/Mygod/slipstream-picoquic) and a vendored
+OpenSSL build
+License: Apache-2.0 (slipstream-rust); picoquic and picotls under
+their own permissive licenses; OpenSSL under Apache-2.0
+
+The unmodified `slipstream-client` is built in CI and shipped as
+`libslipstream-client.so` in `app/src/main/jniLibs/arm64-v8a/` on
+Android, supervised by our Go shim `libslipstream.so`
+(native/dnscore/slipstream). Both are standalone executables the app
+runs as separate processes and talks to only over a local TCP port
+and their command lines. Neither is linked into the app. The
+corresponding source is the pinned commit above; the full license
+texts are in those repositories' LICENSE files.
+
+NoizDNS
+-------
+Source: https://github.com/anonvector/noizdns (commit pinned in
+tools/get-cores.sh), with the sibling dnstt fork it builds against,
+https://github.com/anonvector/dnstt (also pinned)
+License: AGPL-3.0
+
+Built in CI with our wrapper (native/dnscore/noiz) and shipped as
+`libnoizdns.so` in `app/src/main/jniLibs/arm64-v8a/` on Android: a
+standalone executable the app runs as a separate process (the
+NoizDNS engine serving a local SOCKS5 port) and talks to only over
+that port and its command line. It is not linked into the app. This
+core is best-effort in CI: when the upstream cannot be fetched, the
+build ships without it and the app reports NoizDNS unavailable. The
+corresponding source is the pinned commits above; the full license
+text is in that repository's LICENSE file.

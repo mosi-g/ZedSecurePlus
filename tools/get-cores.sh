@@ -307,6 +307,235 @@ build_wstunnel() {
   ls -lh "$dest/libwstunnel.so"
 }
 
+# --- Rakhsh (mosi VPN core) ----------------------------------------------
+# librakhsh_jni.so is built from the vendored sources in native/rakhsh,
+# native/rakhsh-jni and native/shabdiz (copied from mosi-vpn-android-v2)
+# with cargo-ndk. arm64-v8a only, like Lantern; other ABIs ship without
+# it and the app reports the Rakhsh core unavailable there.
+build_rakhsh() {
+  local jni=$1 dest="$1/arm64-v8a"
+  mkdir -p "$dest"
+  local abi
+  for abi in armeabi-v7a x86 x86_64; do
+    rm -f "$jni/$abi/librakhsh_jni.so"
+  done
+  local cached="$CACHE/rakhsh"
+  mkdir -p "$cached"
+  local key
+  key=$(find "$ROOT/native/rakhsh" "$ROOT/native/rakhsh-jni" "$ROOT/native/shabdiz" \
+      \( -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \) -type f \
+      | sort | xargs cat | if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi \
+      | awk '{print $1}')
+  if [ -s "$cached/librakhsh_jni.so" ] && [ -f "$cached/stamp" ] && [ "$(cat "$cached/stamp")" = "$key" ]; then
+    cp "$cached/librakhsh_jni.so" "$dest/librakhsh_jni.so"
+    echo "rakhsh: reusing cached librakhsh_jni.so"
+    return 0
+  fi
+  command -v cargo >/dev/null 2>&1 || {
+    echo "rakhsh: cargo is required to build librakhsh_jni.so (install Rust)" >&2
+    exit 1
+  }
+  if command -v rustup >/dev/null 2>&1; then
+    rustup target add aarch64-linux-android >/dev/null 2>&1 || true
+  fi
+  if ! cargo ndk --version >/dev/null 2>&1; then
+    echo "rakhsh: installing cargo-ndk 3.5.4"
+    cargo install cargo-ndk --version 3.5.4 --locked
+  fi
+  local ndk
+  ndk=$(find_ndk) || {
+    echo "rakhsh: cargo-ndk needs an Android NDK, none found (set ANDROID_NDK_HOME)" >&2
+    exit 1
+  }
+  echo "rakhsh: building librakhsh_jni.so (arm64-v8a) with NDK $ndk"
+  rm -rf "$cached/jniLibs"
+  mkdir -p "$cached/jniLibs"
+  (cd "$ROOT/native/rakhsh-jni" && \
+    ANDROID_NDK_HOME="$ndk" CARGO_TARGET_DIR="$cached/target" \
+    cargo ndk -t arm64-v8a --platform 24 -o "$cached/jniLibs" \
+      build --release --locked)
+  local out="$cached/jniLibs/arm64-v8a/librakhsh_jni.so"
+  [ -s "$out" ] || { echo "rakhsh: $out was not produced" >&2; exit 1; }
+  cp "$out" "$cached/librakhsh_jni.so"
+  chmod 644 "$cached/librakhsh_jni.so"
+  cp "$cached/librakhsh_jni.so" "$dest/librakhsh_jni.so"
+  printf '%s' "$key" > "$cached/stamp"
+  ls -lh "$dest/librakhsh_jni.so"
+}
+
+# --- Native DNS cores (dnscore) ------------------------------------------
+# Process cores for the DNS-tunnel engines zeddns does not cover:
+# soar, cottendns and slipstream are hard builds (a failure fails this
+# script, so a release never silently loses a core); noizdns is
+# best-effort with a loud warning because its upstream has not always
+# been fetchable -- the app then reports NoizDNS unavailable. Wrappers
+# and the argument contract live in native/dnscore/ (see its README).
+# arm64-v8a only, like Lantern/wstunnel. All commits pinned by SHA.
+SOAR_COMMIT=8e947a7733796954418fbc0027d6f81ea8ec71fb
+COTTENDNS_COMMIT=ac8e86ed83a5006ab320468daaebe759d9574da6
+SLIPSTREAM_COMMIT=7de506b222c83ae97a19a618e33fe26899af1bd5
+NOIZDNS_COMMIT=f76c585093c7c31e9be6c10a1b425be033eb4938
+# noizdns's go.mod replaces dnstt with a sibling ../dnstt checkout.
+NOIZDNS_DNSTT_COMMIT=fcb87c37a1b36ef7cde08918deafd13fd5ebe6ff
+
+fetch_pinned() {
+  local repo=$1 commit=$2 dest=$3
+  rm -rf "$dest"
+  mkdir -p "$dest"
+  git -C "$dest" init -q || return 1
+  git -C "$dest" remote add origin "https://github.com/$repo.git" || return 1
+  git -C "$dest" fetch -q --depth 1 origin "$commit" || return 1
+  git -C "$dest" checkout -q --detach FETCH_HEAD || return 1
+}
+
+# build_go_dnscore <jni> <engine> <lib> <repo> <commit> <wrapper> <cmd>
+# Copies the wrapper into the pinned checkout as cmd/<cmd>/main.go and
+# builds it CGO-free for android/arm64. Extra args, when present, are a
+# sibling checkout: <repo> <commit> <dirname beside the main checkout>.
+build_go_dnscore() {
+  local jni=$1 engine=$2 lib=$3 repo=$4 commit=$5 wrapper=$6 cmd=$7
+  local dest="$jni/arm64-v8a"
+  mkdir -p "$dest"
+  local abi
+  for abi in armeabi-v7a x86 x86_64; do
+    rm -f "$jni/$abi/$lib"
+  done
+  local cached="$CACHE/dnscore/$engine/$commit"
+  local key
+  key="$(digest "$wrapper")"
+  if [ $# -ge 10 ]; then key="$key-$9"; fi
+  if [ -s "$cached/$lib" ] && [ -f "$cached/stamp" ] && [ "$(cat "$cached/stamp")" = "$key" ]; then
+    cp "$cached/$lib" "$dest/$lib"
+    echo "$engine: reusing cached $lib for $repo $commit"
+    return 0
+  fi
+  local go
+  go=$(go_bin) || return 1
+  echo "$engine: building $repo $commit with $("$go" version)"
+  local work="$CACHE/dnscore/$engine/work" src="$CACHE/dnscore/$engine/work/src"
+  fetch_pinned "$repo" "$commit" "$src" || return 1
+  if [ $# -ge 10 ]; then
+    fetch_pinned "$8" "$9" "$work/${10}" || return 1
+  fi
+  mkdir -p "$src/cmd/$cmd" "$cached" || return 1
+  cp "$wrapper" "$src/cmd/$cmd/main.go" || return 1
+  local out="$cached/$lib"
+  rm -f "$out"
+  export GOPATH="$CACHE/dnscore/$engine/gopath" GOCACHE="$CACHE/dnscore/$engine/gocache"
+  export GOTMPDIR="$CACHE/dnscore/$engine/gotmp"
+  mkdir -p "$GOTMPDIR" || return 1
+  export GOTOOLCHAIN=local GOFLAGS=-mod=mod
+  export GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" GOSUMDB="${GOSUMDB:-off}"
+  (cd "$src" && CGO_ENABLED=0 GOOS=android GOARCH=arm64 "$go" build \
+        -ldflags="-s -w" -o "$out" "./cmd/$cmd") || return 1
+  [ -s "$out" ] || { echo "$engine: build produced no $lib" >&2; return 1; }
+  chmod 644 "$out"
+  cp "$out" "$dest/$lib" || return 1
+  printf '%s' "$key" > "$cached/stamp"
+  ls -lh "$dest/$lib"
+}
+
+# Slipstream ships two files: the Go shim (libslipstream.so, speaks the
+# dnscore contract and forwards to the client) and the unmodified Rust
+# client (libslipstream-client.so). Hard build: missing cargo/rustup,
+# NDK, cmake or perl fails loudly instead of shipping without it.
+build_slipstream() {
+  local jni=$1 dest="$1/arm64-v8a"
+  mkdir -p "$dest"
+  local abi
+  for abi in armeabi-v7a x86 x86_64; do
+    rm -f "$jni/$abi/libslipstream.so" "$jni/$abi/libslipstream-client.so"
+  done
+  local cached="$CACHE/dnscore/slipstream/$SLIPSTREAM_COMMIT"
+  local key
+  key="$(digest "$ROOT/native/dnscore/slipstream/main.go")"
+  if [ -s "$cached/libslipstream.so" ] && [ -s "$cached/libslipstream-client.so" ] &&
+     [ -f "$cached/stamp" ] && [ "$(cat "$cached/stamp")" = "$key" ]; then
+    cp "$cached/libslipstream.so" "$cached/libslipstream-client.so" "$dest/"
+    echo "slipstream: reusing cached cores for Mygod/slipstream-rust $SLIPSTREAM_COMMIT"
+    return 0
+  fi
+  local ndk
+  ndk=$(find_ndk) || { echo "slipstream: needs an Android NDK, none found (set ANDROID_NDK_HOME)" >&2; return 1; }
+  local tool
+  for tool in cmake perl; do
+    command -v "$tool" >/dev/null 2>&1 || {
+      echo "slipstream: $tool is required (picoquic/openssl-vendored build) and missing" >&2
+      return 1
+    }
+  done
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "slipstream: cargo missing; installing rustup (minimal, stable)"
+    curl -fsSL --retry 3 https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable || return 1
+    export PATH="$HOME/.cargo/bin:$PATH"
+  fi
+  command -v cargo >/dev/null 2>&1 || { echo "slipstream: cargo still missing after rustup install" >&2; return 1; }
+  if command -v rustup >/dev/null 2>&1; then
+    rustup target add aarch64-linux-android || return 1
+  fi
+  local go
+  go=$(go_bin) || return 1
+  echo "slipstream: building Mygod/slipstream-rust $SLIPSTREAM_COMMIT with $(cargo --version)"
+  local work="$CACHE/dnscore/slipstream/work" src="$CACHE/dnscore/slipstream/work/src"
+  fetch_pinned Mygod/slipstream-rust "$SLIPSTREAM_COMMIT" "$src" || return 1
+  # picoquic (+ picotls) is a submodule; the upstream build.rs drives
+  # its cmake build for Android from ANDROID_NDK_HOME/ABI/PLATFORM.
+  git -C "$src" submodule update --init --recursive vendor/picoquic || return 1
+  mkdir -p "$cached" || return 1
+  local prebuilt cc cxx ar
+  prebuilt=$(ls -d "$ndk"/toolchains/llvm/prebuilt/* | head -1)
+  # API 24 is the app's minSdk.
+  cc="$prebuilt/bin/aarch64-linux-android24-clang"
+  cxx="$prebuilt/bin/aarch64-linux-android24-clang++"
+  ar="$prebuilt/bin/llvm-ar"
+  [ -x "$cc" ] || { echo "slipstream: $cc is missing" >&2; return 1; }
+  rm -f "$cached/libslipstream.so" "$cached/libslipstream-client.so"
+  export GOPATH="$CACHE/dnscore/slipstream/gopath" GOCACHE="$CACHE/dnscore/slipstream/gocache"
+  export GOTMPDIR="$CACHE/dnscore/slipstream/gotmp"
+  mkdir -p "$GOTMPDIR" || return 1
+  export GOTOOLCHAIN=local
+  (cd "$ROOT/native/dnscore/slipstream" && CGO_ENABLED=0 GOOS=android GOARCH=arm64 \
+        "$go" build -ldflags="-s -w" -o "$cached/libslipstream.so" main.go) || return 1
+  ANDROID_NDK_HOME="$ndk" ANDROID_ABI=arm64-v8a ANDROID_PLATFORM=android-24 \
+  CC_aarch64_linux_android="$cc" CXX_aarch64_linux_android="$cxx" \
+  AR_aarch64_linux_android="$ar" RANLIB_aarch64_linux_android="$prebuilt/bin/llvm-ranlib" \
+  CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$cc" \
+  RUST_ANDROID_GRADLE_CC="$cc" RUST_ANDROID_GRADLE_AR="$ar" \
+  CARGO_TARGET_DIR="$work/target" \
+    cargo build --manifest-path "$src/Cargo.toml" -p slipstream-client \
+      --release --target aarch64-linux-android \
+      --features openssl-vendored,picoquic-minimal-build || return 1
+  local client="$work/target/aarch64-linux-android/release/slipstream-client"
+  [ -s "$client" ] || { echo "slipstream: cargo produced no slipstream-client binary" >&2; return 1; }
+  cp "$client" "$cached/libslipstream-client.so" || return 1
+  if [ -x "$prebuilt/bin/llvm-strip" ]; then
+    "$prebuilt/bin/llvm-strip" "$cached/libslipstream-client.so" || true
+  fi
+  chmod 644 "$cached/libslipstream.so" "$cached/libslipstream-client.so"
+  cp "$cached/libslipstream.so" "$cached/libslipstream-client.so" "$dest/" || return 1
+  printf '%s' "$key" > "$cached/stamp"
+  ls -lh "$dest/libslipstream.so" "$dest/libslipstream-client.so"
+}
+
+build_dnscore() {
+  local jni=$1
+  build_go_dnscore "$jni" soar libsoar.so getlantern/soar "$SOAR_COMMIT" \
+    "$ROOT/native/dnscore/soar/main.go" zedsoar
+  build_go_dnscore "$jni" cottendns libcottedns.so WhiteDNS/CottenDNS "$COTTENDNS_COMMIT" \
+    "$ROOT/native/dnscore/cotten/main.go" zedcotten
+  build_slipstream "$jni"
+  # Best-effort, deliberately last: a fetch/build failure here must not
+  # take the whole cores build down, but it must never be silent --
+  # the app reports NoizDNS unavailable when the core is absent.
+  if ! build_go_dnscore "$jni" noizdns libnoizdns.so anonvector/noizdns "$NOIZDNS_COMMIT" \
+      "$ROOT/native/dnscore/noiz/main.go" zednoiz \
+      anonvector/dnstt "$NOIZDNS_DNSTT_COMMIT" dnstt; then
+    echo "::warning::noizdns core could not be built (anonvector/noizdns $NOIZDNS_COMMIT);" >&2
+    echo "::warning::shipping WITHOUT libnoizdns.so -- the app will report NoizDNS unavailable" >&2
+    rm -f "$jni/arm64-v8a/libnoizdns.so"
+  fi
+}
+
 case "$TARGET" in
   ios)
     dest="$ROOT/ios/Frameworks"
@@ -338,6 +567,8 @@ case "$TARGET" in
     cp -r "$CACHE/zeptun-android/jniLibs/." "$jni/"
     build_lantern "$jni"
     build_wstunnel "$jni"
+    build_dnscore "$jni"
+    build_rakhsh "$jni"
     find "$jni" -name '*.so' -exec chmod +x {} +
     mkdir -p "$ROOT/app/geo"
     for dat in geoip.dat geosite.dat; do

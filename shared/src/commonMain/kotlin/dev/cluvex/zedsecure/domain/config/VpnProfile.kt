@@ -441,11 +441,11 @@ data class VpnProfile(
             name: String,
         ): VpnProfile = VpnProfile(
             id = id,
-            name = name.ifBlank { if (settings.isVaydns) "VayDNS" else "DNSTT" },
+            name = name.ifBlank { settings.engineLabel },
             protocol = settings.engine.uppercase(),
             address = settings.domain,
             port = 0,
-            transportLabel = if (settings.isVaydns) "VayDNS" else "DNSTT",
+            transportLabel = settings.engineLabel,
             source = ProfileSource.DnsTunnel(settings),
             addedAt = addedAt,
         )
@@ -692,7 +692,7 @@ data class VpnProfile(
             is ProfileSource.Tor -> "Tor"
             is ProfileSource.Lantern -> ENGINE_LANTERN
             is ProfileSource.Psiphon -> "Psiphon"
-            is ProfileSource.DnsTunnel -> if (src.settings.isVaydns) "VayDNS" else "DNSTT"
+            is ProfileSource.DnsTunnel -> src.settings.engineLabel
             is ProfileSource.MasterDns -> "MasterDNS"
             is ProfileSource.Ssh -> "SSH"
             is ProfileSource.OpenConnect -> "OpenConnect"
@@ -723,6 +723,13 @@ data class VpnProfile(
                 return SniSpoofLink.parse(text)?.second?.let { ProfileSource.SniSpoof(it) }
             }
             if (AetherLink.handles(text)) return AetherLink.parse(text)?.second?.let { ProfileSource.Aether(it) }
+            if (DnsTunnelLink.handles(text)) {
+                return when (val parsed = DnsTunnelLink.parse(text)) {
+                    is DnsTunnelLink.Parsed.Tunnel -> ProfileSource.DnsTunnel(parsed.settings)
+                    is DnsTunnelLink.Parsed.Master -> ProfileSource.MasterDns(parsed.settings)
+                    null -> null
+                }
+            }
             when (SingBoxJson.shapeOf(text)) {
                 SingBoxJson.Shape.FullConfig -> return ProfileSource.SingBoxConfig(text)
                 SingBoxJson.Shape.None -> Unit
@@ -775,6 +782,21 @@ data class VpnProfile(
             subscriptionId: String = "",
             name: String? = null,
         ): VpnProfile {
+            if (DnsTunnelLink.handles(link)) {
+                val parsed = DnsTunnelLink.parse(link)
+                    ?: throw ConfigParseException("Invalid DNS tunnel link")
+                val profile = when (parsed) {
+                    is DnsTunnelLink.Parsed.Tunnel -> fromDnsTunnel(
+                        parsed.settings, id, addedAt,
+                        name?.takeIf { it.isNotBlank() } ?: parsed.name,
+                    )
+                    is DnsTunnelLink.Parsed.Master -> fromMasterDns(
+                        parsed.settings, id, addedAt,
+                        name?.takeIf { it.isNotBlank() } ?: parsed.name,
+                    )
+                }
+                return profile.copy(isLocked = locked, subscriptionId = subscriptionId)
+            }
             if (AetherLink.handles(link)) {
                 val (linkName, settings) = AetherLink.parse(link) ?: throw ConfigParseException("Invalid Aether link")
                 return fromAether(settings, id, addedAt, name?.takeIf { it.isNotBlank() } ?: linkName, subscriptionId)

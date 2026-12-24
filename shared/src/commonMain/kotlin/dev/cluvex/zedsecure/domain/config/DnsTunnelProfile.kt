@@ -58,6 +58,13 @@ data class DnsTunnelProfile(
     val forwardDnsThroughSsh: Boolean = false,
 ) {
     val isVaydns: Boolean get() = engine == ENGINE_VAYDNS
+    val isNoizDns: Boolean get() = engine == ENGINE_NOIZDNS
+    val isSlipstream: Boolean get() = engine == ENGINE_SLIPSTREAM
+    val isSoar: Boolean get() = engine == ENGINE_SOAR
+    val isCottenDns: Boolean get() = engine == ENGINE_COTTENDNS
+
+    /** Display label for [engine] (DNSTT, VayDNS, NoizDNS, ...). */
+    val engineLabel: String get() = labelOf(engine)
 
     fun dnsAddress(): String {
         val list = resolvers.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
@@ -87,6 +94,33 @@ data class DnsTunnelProfile(
     companion object {
         const val ENGINE_DNSTT = "dnstt"
         const val ENGINE_VAYDNS = "vaydns"
+        const val ENGINE_NOIZDNS = "noizdns"
+        const val ENGINE_SLIPSTREAM = "slipstream"
+        const val ENGINE_SOAR = "soar"
+        const val ENGINE_COTTENDNS = "cottendns"
+
+        /** Every engine the manual picker offers, value to display label.
+         *  MasterDNS is not here: it has its own profile type and sheet.
+         *  DoH is not an engine either — it is a DNS transport below. */
+        val ENGINES = listOf(
+            ENGINE_DNSTT to "DNSTT",
+            ENGINE_VAYDNS to "VayDNS",
+            ENGINE_NOIZDNS to "NoizDNS",
+            ENGINE_SLIPSTREAM to "Slipstream",
+            ENGINE_SOAR to "Soar",
+            ENGINE_COTTENDNS to "CottenDNS",
+        )
+
+        fun labelOf(engine: String): String = when (engine.trim().lowercase()) {
+            ENGINE_DNSTT, "" -> "DNSTT"
+            ENGINE_VAYDNS, "vay" -> "VayDNS"
+            ENGINE_NOIZDNS, "noiz" -> "NoizDNS"
+            ENGINE_SLIPSTREAM, "slip" -> "Slipstream"
+            ENGINE_SOAR -> "Soar"
+            ENGINE_COTTENDNS, "cotten", "cottondns", "cotton" -> "CottenDNS"
+            "masterdns", "master" -> "MasterDNS"
+            else -> engine.trim().uppercase()
+        }
 
         const val AUTH_PASSWORD = "password"
         const val AUTH_KEY = "key"

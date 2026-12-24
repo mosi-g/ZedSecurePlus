@@ -1,6 +1,8 @@
 package dev.cluvex.zedsecure.domain.config
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.io.encoding.Base64
@@ -51,7 +53,8 @@ object ConfigParser {
 
     fun isSupportedLink(link: String): Boolean {
         val scheme = link.trim().substringBefore("://", "").lowercase()
-        return Protocol.fromScheme(scheme) != null || SingBoxLinks.handles(link) || AetherLink.handles(link)
+        return Protocol.fromScheme(scheme) != null || SingBoxLinks.handles(link) || AetherLink.handles(link) ||
+            DnsTunnelLink.handles(link)
     }
 
     private fun parseVless(link: String): ServerConfig {
@@ -654,4 +657,238 @@ object ConfigParser {
 
     private fun kotlinx.serialization.json.JsonPrimitive.contentOrNull(): String? =
         if (this.isString) this.content else this.content.ifBlank { null }
+}
+
+/**
+ * DNS-tunnel share links from other apps:
+ *  - `slipnet://<base64>` — pipe-delimited `v|tunnelType|name|domain|resolvers|...`
+ *    with the DNSTT public key at field index 10 (v >= 1).
+ *  - `soar://`, `cottendns://`, `masterdns://<base64url JSON>` — whitedns.profile
+ *    v1 payloads; the exact nesting varies, so fields are hunted defensively
+ *    through nested objects.
+ * DoH in either format is a transport, not an engine: it lands on
+ * [DnsTunnelProfile.TRANSPORT_DOH] with the DoH URL filled in.
+ */
+object DnsTunnelLink {
+    val SCHEMES = setOf("slipnet", "soar", "cottendns", "masterdns")
+
+    sealed interface Parsed {
+        val name: String
+
+        data class Tunnel(override val name: String, val settings: DnsTunnelProfile) : Parsed
+        data class Master(override val name: String, val settings: MasterDnsProfile) : Parsed
+    }
+
+    fun handles(link: String): Boolean =
+        link.trim().substringBefore("://", "").lowercase() in SCHEMES
+
+    fun parse(link: String): Parsed? {
+        val trimmed = link.trim()
+        val scheme = trimmed.substringBefore("://", "").lowercase()
+        if (scheme !in SCHEMES) return null
+        val rest = trimmed.substringAfter("://")
+        val fragment = rest.substringAfter('#', "").takeIf { it.isNotEmpty() }
+            ?.let { ConfigParser.percentDecode(it).trim() }?.takeIf { it.isNotEmpty() }
+        val payload = rest.substringBefore('#').substringBefore('?').trim()
+        if (payload.isEmpty()) return null
+        return runCatching {
+            if (scheme == "slipnet") parseSlipnet(payload, fragment)
+            else parseWhiteDns(scheme, payload, fragment)
+        }.getOrNull()
+    }
+
+    // ---- slipnet:// -------------------------------------------------------
+
+    private fun parseSlipnet(payload: String, fragment: String?): Parsed? {
+        val decoded = ConfigParser.decodeBase64Utf8(ConfigParser.percentDecode(payload))
+        val fields = decoded.split('|')
+        if (fields.size < 4) return null
+        val version = fields[0].trim().toIntOrNull() ?: return null
+        if (version < 1) return null
+        val tunnelType = fields[1].trim().lowercase()
+        val name = fields[2].trim().ifBlank { fragment.orEmpty() }
+        val domain = fields[3].trim()
+        if (domain.isBlank()) return null
+        val resolvers = splitResolvers(fields.getOrNull(4).orEmpty())
+        // Field 10 is the DNSTT public key; if it is blank, fall back to any
+        // later field that looks like a hex key.
+        val publicKey = fields.getOrNull(10)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fields.drop(5).firstOrNull { it.trim().let { f -> f.length >= 32 && f.all { c -> c.isHex() } } }
+                ?.trim().orEmpty()
+
+        if ("master" in tunnelType) {
+            return Parsed.Master(
+                name = name.ifBlank { "MasterDNS" },
+                settings = MasterDnsProfile(
+                    domains = domain,
+                    encryptionKey = publicKey,
+                    resolvers = resolvers.joinToString("\n"),
+                ),
+            )
+        }
+        val engine = when {
+            "noiz" in tunnelType -> DnsTunnelProfile.ENGINE_NOIZDNS
+            "cott" in tunnelType -> DnsTunnelProfile.ENGINE_COTTENDNS
+            "soar" in tunnelType -> DnsTunnelProfile.ENGINE_SOAR
+            "vay" in tunnelType -> DnsTunnelProfile.ENGINE_VAYDNS
+            "slip" in tunnelType -> DnsTunnelProfile.ENGINE_SLIPSTREAM
+            "dnstt" in tunnelType -> DnsTunnelProfile.ENGINE_DNSTT
+            // slipnet is Slipstream's own format; an unrecognised type is
+            // most likely its native engine (possibly spelled differently).
+            else -> DnsTunnelProfile.ENGINE_SLIPSTREAM
+        }
+        val dohUrl = resolvers.firstOrNull { it.startsWith("http", ignoreCase = true) }.orEmpty()
+        val isDoh = "doh" in tunnelType || dohUrl.isNotEmpty()
+        return Parsed.Tunnel(
+            name = name.ifBlank { DnsTunnelProfile.labelOf(engine) },
+            settings = DnsTunnelProfile(
+                engine = engine,
+                domain = domain,
+                publicKey = publicKey,
+                dnsTransport = if (isDoh) DnsTunnelProfile.TRANSPORT_DOH else DnsTunnelProfile.TRANSPORT_UDP,
+                resolvers = resolvers.filterNot { it.startsWith("http", ignoreCase = true) }.joinToString(","),
+                dohUrl = dohUrl,
+            ),
+        )
+    }
+
+    // ---- soar:// cottendns:// masterdns:// (whitedns.profile v1) ----------
+
+    private fun parseWhiteDns(scheme: String, payload: String, fragment: String?): Parsed? {
+        val text = ConfigParser.percentDecode(payload).trim()
+        val jsonText = if (text.startsWith("{")) text else ConfigParser.decodeBase64Utf8(text)
+        val root = Json { ignoreUnknownKeys = true; isLenient = true }.parseToJsonElement(jsonText)
+        val objects = collectObjects(root)
+        if (objects.isEmpty()) return null
+
+        val domains = stringListOf(objects, "domains", "domain", "tunneldomain", "serverdomain", "hostname", "host")
+        if (domains.isEmpty()) return null
+        val resolvers = stringListOf(
+            objects, "resolvers", "resolver", "dnsservers", "dnsserver", "nameservers", "nameserver", "dns",
+        )
+        val name = stringOf(objects, "name", "remark", "remarks", "title", "profilename")
+            ?.ifBlank { null } ?: fragment
+        val dohUrl = stringOf(objects, "dohurl", "dohserver", "doh")
+            ?.takeIf { it.startsWith("http", ignoreCase = true) }
+            ?: resolvers.firstOrNull { it.startsWith("http", ignoreCase = true) }.orEmpty()
+        val transportText = stringOf(objects, "transport", "dnstransport", "mode", "protocol").orEmpty().lowercase()
+        val isDoh = "doh" in transportText || dohUrl.isNotEmpty()
+        val plainResolvers = resolvers.filterNot { it.startsWith("http", ignoreCase = true) }
+
+        if (scheme == "masterdns") {
+            val key = stringOf(
+                objects, "encryptionkey", "enckey", "encryptionpassword", "password", "secret",
+                "publickey", "key",
+            ).orEmpty()
+            return Parsed.Master(
+                name = name?.ifBlank { null } ?: "MasterDNS",
+                settings = MasterDnsProfile(
+                    domains = domains.joinToString(","),
+                    encryptionKey = key,
+                    encryptionMethod = encryptionMethodOf(objects),
+                    resolvers = plainResolvers.joinToString("\n"),
+                ),
+            )
+        }
+        val engine = if (scheme == "soar") DnsTunnelProfile.ENGINE_SOAR else DnsTunnelProfile.ENGINE_COTTENDNS
+        val publicKey = stringOf(
+            objects, "publickey", "dnsttpublickey", "serverpublickey", "pubkey",
+            "encryptionkey", "enckey", "key",
+        ).orEmpty()
+        return Parsed.Tunnel(
+            name = name?.ifBlank { null } ?: DnsTunnelProfile.labelOf(engine),
+            settings = DnsTunnelProfile(
+                engine = engine,
+                domain = domains.first(),
+                publicKey = publicKey,
+                dnsTransport = if (isDoh) DnsTunnelProfile.TRANSPORT_DOH else DnsTunnelProfile.TRANSPORT_UDP,
+                resolvers = plainResolvers.joinToString(","),
+                dohUrl = dohUrl,
+            ),
+        )
+    }
+
+    private fun encryptionMethodOf(objects: List<JsonObject>): Int {
+        val raw = stringOf(objects, "encryptionmethod", "encryption", "method", "cipher") ?: return MasterDnsProfile.ENC_XOR
+        raw.trim().toIntOrNull()?.let { return it.coerceIn(MasterDnsProfile.ENC_NONE, MasterDnsProfile.ENC_AES256) }
+        val t = raw.lowercase()
+        return when {
+            "none" in t -> MasterDnsProfile.ENC_NONE
+            "chacha" in t -> MasterDnsProfile.ENC_CHACHA20
+            "aes" in t && "192" in t -> MasterDnsProfile.ENC_AES192
+            "aes" in t && "256" in t -> MasterDnsProfile.ENC_AES256
+            "aes" in t -> MasterDnsProfile.ENC_AES128
+            else -> MasterDnsProfile.ENC_XOR
+        }
+    }
+
+    /** All JSON objects in the payload, shallowest first, so top-level fields
+     *  win over same-named fields buried in nested profile/config objects. */
+    private fun collectObjects(root: JsonElement): List<JsonObject> {
+        val out = mutableListOf<JsonObject>()
+        val queue = ArrayDeque<JsonElement>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            when (val el = queue.removeFirst()) {
+                is JsonObject -> {
+                    out += el
+                    el.values.forEach { queue.add(it) }
+                }
+                is JsonArray -> el.forEach { queue.add(it) }
+                else -> Unit
+            }
+        }
+        return out
+    }
+
+    private fun normKey(key: String): String = key.lowercase().filter { it.isLetterOrDigit() }
+
+    private fun valueOf(objects: List<JsonObject>, vararg keys: String): JsonElement? {
+        for (key in keys) {
+            for (obj in objects) {
+                for ((k, v) in obj) if (normKey(k) == key) return v
+            }
+        }
+        return null
+    }
+
+    private fun stringOf(objects: List<JsonObject>, vararg keys: String): String? {
+        for (key in keys) {
+            val v = valueOf(objects, key) as? kotlinx.serialization.json.JsonPrimitive ?: continue
+            v.content.trim().takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        return null
+    }
+
+    /** A field that may be a string ("a, b"), an array of strings, or an
+     *  array of objects carrying the value under address/ip/host/url/value. */
+    private fun stringListOf(objects: List<JsonObject>, vararg keys: String): List<String> {
+        for (key in keys) {
+            val found = stringListValue(valueOf(objects, key))
+            if (found.isNotEmpty()) return found
+        }
+        return emptyList()
+    }
+
+    private fun stringListValue(value: JsonElement?): List<String> {
+        if (value == null) return emptyList()
+        return when (value) {
+            is JsonArray -> value.flatMap { item ->
+                when (item) {
+                    is JsonObject -> listOfNotNull(
+                        stringOf(listOf(item), "address", "ip", "host", "hostname", "url", "value", "domain", "name"),
+                    )
+                    is kotlinx.serialization.json.JsonPrimitive -> splitResolvers(item.content)
+                    else -> emptyList()
+                }
+            }
+            is kotlinx.serialization.json.JsonPrimitive -> splitResolvers(value.content)
+            else -> emptyList()
+        }.distinct()
+    }
+
+    private fun splitResolvers(raw: String): List<String> =
+        raw.split(',', ';', '\n', ' ', '\t').map { it.trim() }.filter { it.isNotEmpty() }
+
+    private fun Char.isHex(): Boolean = this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
 }

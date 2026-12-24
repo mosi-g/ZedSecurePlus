@@ -610,8 +610,9 @@ class WindscribeApi {
     ): List<WindscribeEntry> {
         // Fetched fresh every install: pairs stored by older builds
         // may be the untyped proxy pair, still base64-encoded.
+        // Only WireGuard + OpenVPN-over-WS-tunnel are provisioned
+        // (user request): no IKEv2/OpenVPN-UDP/TCP/Stealth fetch.
         val (ovpnUser, ovpnPass) = fetchServerCredentials(session, "openvpn")
-        val (ikeUser, ikePass) = fetchServerCredentials(session, "ikev2")
         val template = fetchOpenVpnTemplate(session)
         // Prove the template converts before registering a WireGuard
         // key or installing anything: a template sing-box cannot use
@@ -674,22 +675,6 @@ class WindscribeApi {
                     allowedIps = allowedIps,
                 ),
             )
-            // ip2 is the node's OpenVPN address (udpIp/tcpIp in the
-            // official client); the hostname may resolve elsewhere.
-            val ovpnHost = server.ip2.ifBlank { server.hostname }
-            for ((label, network, port) in listOf(
-                Triple(WindscribeMeta.PROTOCOL_OPENVPN_UDP, "udp", portFor("udp", "openvpn udp", fallback = 443)),
-                Triple(WindscribeMeta.PROTOCOL_OPENVPN_TCP, "tcp", portFor("tcp", "openvpn tcp", fallback = 443)),
-            )) {
-                out += WindscribeEntry(
-                    server = server,
-                    protocol = label,
-                    name = "Windscribe $place · $label",
-                    ovpnText = ovpnText(template, network, ovpnHost, port, server.ovpnX509),
-                    ovpnUsername = ovpnUser,
-                    ovpnPassword = ovpnPass,
-                )
-            }
             // WStunnel + Stealth: OpenVPN TCP through Windscribe's own
             // wstunnel proxy core, exactly as the official client does
             // (ProxyTunnelManager): WStunnel dials wss://<ip>:443/tcp/
@@ -700,7 +685,6 @@ class WindscribeApi {
             )
             for ((label, mode, host) in listOf(
                 Triple(WindscribeMeta.PROTOCOL_WSTUNNEL, WsTunnelProfile.MODE_WSTUNNEL, server.ip),
-                Triple(WindscribeMeta.PROTOCOL_STEALTH, WsTunnelProfile.MODE_STEALTH, server.ip3),
             )) {
                 if (host.isBlank()) continue
                 val fragment = OvpnConfig.toSingBoxFragment(
@@ -719,23 +703,6 @@ class WindscribeApi {
                     ),
                 )
             }
-            // IKEv2 dials the node's ikev2Ip and identifies it by
-            // hostname, with its own service pair. No CA is pinned:
-            // the IKEv2 gateway presents a publicly trusted
-            // certificate (the official client pins none either), and
-            // the OpenVPN template CA is a different trust root.
-            out += WindscribeEntry(
-                server = server,
-                protocol = WindscribeMeta.PROTOCOL_IKEV2,
-                name = "Windscribe $place · IKEv2",
-                ikev2 = Ikev2Profile(
-                    server = server.ip.ifBlank { server.hostname },
-                    remoteId = server.hostname,
-                    caCertPem = "",
-                    username = ikeUser,
-                    password = Ikev2Profile.sealPassword(ikePass),
-                ),
-            )
         }
         return out
     }

@@ -31,7 +31,7 @@ data class Subscription(
 
     val webPageUrl: String? = null,
 
-    /** "" for a normal link subscription, "windscribe" for a Windscribe account. */
+    /** "" for a normal link subscription; otherwise the account kind (see KIND_*). */
     val kind: String = "",
     val windscribeUsername: String = "",
     val windscribePremium: Boolean = false,
@@ -48,12 +48,20 @@ data class Subscription(
     val isWindscribe: Boolean get() = kind == KIND_WINDSCRIBE
     val isProton: Boolean get() = kind == KIND_PROTON
     val isLantern: Boolean get() = kind == KIND_LANTERN
-    val isAccount: Boolean get() = isWindscribe || isProton || isLantern
+
+    /** WhiteDNS/Soar panel account: [url] is the panel subscription link. */
+    val isWhiteDns: Boolean get() = kind == KIND_WHITEDNS
+
+    /** Rakhsh (mosi VPN) account: profiles carry the entry TOML in their note. */
+    val isRakhsh: Boolean get() = kind == KIND_RAKHSH
+    val isAccount: Boolean get() = isWindscribe || isProton || isLantern || isWhiteDns || isRakhsh
 
     companion object {
         const val KIND_WINDSCRIBE = "windscribe"
         const val KIND_PROTON = "proton"
         const val KIND_LANTERN = "lantern"
+        const val KIND_WHITEDNS = "whitedns"
+        const val KIND_RAKHSH = "rakhsh"
     }
 }
 

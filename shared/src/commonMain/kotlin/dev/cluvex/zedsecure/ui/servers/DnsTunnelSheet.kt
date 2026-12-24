@@ -153,10 +153,7 @@ fun DnsTunnelSheet(
 
             PickerField(
                 label = stringResource(Res.string.dns_tunnel_engine),
-                options = listOf(
-                    DnsTunnelProfile.ENGINE_DNSTT to "DNSTT",
-                    DnsTunnelProfile.ENGINE_VAYDNS to "VayDNS",
-                ),
+                options = DnsTunnelProfile.ENGINES,
                 selected = engine,
                 onSelect = { engine = it },
             )
@@ -174,6 +171,12 @@ fun DnsTunnelSheet(
                     ) { Text(display) }
                 }
             }
+
+            Text(
+                stringResource(Res.string.dns_tunnel_transport_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             if (isDoh) {
                 PickerField(
@@ -221,7 +224,7 @@ fun DnsTunnelSheet(
                 }
             }
 
-            if (!isVaydns) {
+            if (engine == DnsTunnelProfile.ENGINE_DNSTT) {
                 SwitchRow(Res.string.dns_tunnel_authoritative, authoritative) { authoritative = it }
                 if (authoritative) Warn(Res.string.dns_tunnel_authoritative_warn)
             }

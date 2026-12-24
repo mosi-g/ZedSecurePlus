@@ -723,6 +723,7 @@
     <string name="dns_tunnel_socks_user">SOCKS username (optional)</string>
     <string name="dns_tunnel_socks_pass">SOCKS password (optional)</string>
     <string name="dns_tunnel_transport">DNS transport</string>
+    <string name="dns_tunnel_transport_hint">UDP / TCP / DoT / DoH — DoH is DNS over HTTPS: pick a DoH server instead of resolver IPs.</string>
     <string name="dns_tunnel_doh_server">DoH server</string>
     <string name="dns_tunnel_doh_url">DoH URL</string>
     <string name="dns_tunnel_spread">Spread count</string>
@@ -2302,4 +2303,18 @@
     <string name="aether_problem_ech_domain">The ECH domain must be a domain name such as cloudflare-ech.com</string>
     <string name="aether_problem_final_mask">The finalmask must be a JSON object</string>
     <string name="aether_problem_command">The command has no arguments</string>
+    <string name="account_not_added_tap">Not added — tap to add</string>
+    <string name="whitedns_add_title">WhiteDNS / Soar</string>
+    <string name="whitedns_hint">Paste the subscription link from your WhiteDNS panel. The configs are fetched and added as an account; refresh re-fetches the same link.</string>
+    <string name="whitedns_link_label">Subscription link</string>
+    <string name="whitedns_fetch_add">Fetch &amp; add</string>
+    <string name="whitedns_fetching">Fetching…</string>
+    <string name="whitedns_failed">Could not fetch the WhiteDNS configs. Check the link and try again.</string>
+    <string name="whitedns_added">WhiteDNS servers added</string>
+    <string name="rakhsh_add_title">Rakhsh</string>
+    <string name="rakhsh_hint">Paste the mosi VPN entry config (TOML). One profile is added per route (wss, quicv2, kcp, tcp), each pinned to that route with the others as failover.</string>
+    <string name="rakhsh_config_label">Entry config (TOML)</string>
+    <string name="rakhsh_add_routes">Add routes</string>
+    <string name="rakhsh_failed">That entry config could not be used.</string>
+    <string name="rakhsh_added">Rakhsh routes added</string>
 </resources>

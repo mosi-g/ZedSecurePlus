@@ -5,6 +5,8 @@ import dev.cluvex.zedsecure.R
 import dev.cluvex.zedsecure.ZedSecureApp
 import dev.cluvex.zedsecure.data.assets.GeoAssetsRepository
 import dev.cluvex.zedsecure.data.config.ConfigRepository
+import dev.cluvex.zedsecure.data.config.RakhshMeta
+import dev.cluvex.zedsecure.data.config.RakhshToml
 import dev.cluvex.zedsecure.data.assets.GeoCodeReader
 import dev.cluvex.zedsecure.domain.config.Ikev2Engine
 import dev.cluvex.zedsecure.domain.config.Ikev2Profile
@@ -101,6 +103,17 @@ class StartPlanner(context: Context) {
         if (profile.isWsTunnel && !WsTunnelController.isSupported(appContext)) {
             return Plan.Failure(appContext.getString(R.string.wstunnel_missing))
         }
+        // Rakhsh runs alone on its embedded core: a missing core or an
+        // invalid stored entry config is an explicit failure, never a
+        // silent fall-through to the Xray link path.
+        RakhshMeta.parse(profile.note)?.let { meta ->
+            RakhshToml.validate(meta.toml)?.let { problem ->
+                return Plan.Failure(appContext.getString(R.string.rakhsh_invalid, problem))
+            }
+            if (!RakhshNativeBridge.isSupported(appContext)) {
+                return Plan.Failure(appContext.getString(R.string.rakhsh_missing))
+            }
+        }
         val kind = if (aetherChain != null) VpnManager.KIND_CROSS_CHAIN else engineKindOf(profile)
         val configJson = try {
             when {
@@ -122,7 +135,7 @@ class StartPlanner(context: Context) {
             kind = kind,
             socksPort = settings.effectiveLocalProxyPort,
             proxyOnly = proxyOnly,
-            engine = profile.engineLabel,
+            engine = if (kind == KIND_RAKHSH) "Rakhsh" else profile.engineLabel,
         )
     }
 
@@ -168,6 +181,7 @@ class StartPlanner(context: Context) {
     }
 
     fun engineKindOf(profile: VpnProfile): String = when {
+        RakhshMeta.parse(profile.note) != null -> KIND_RAKHSH
         profile.isCrossChain -> VpnManager.KIND_CROSS_CHAIN
         profile.psiphonSettings() != null -> VpnManager.KIND_PSIPHON
         profile.dnsTunnelSettings() != null -> VpnManager.KIND_DNS_TUNNEL
@@ -189,6 +203,16 @@ class StartPlanner(context: Context) {
         carrier: Boolean = false,
         resolveServers: Boolean = false,
     ): String {
+        RakhshMeta.parse(profile.note)?.let { meta ->
+            // Route + full entry TOML; the service promotes the route,
+            // moves the loopback inbound to its SOCKS port and hands
+            // the runtime copy to the embedded core.
+            return org.json.JSONObject().apply {
+                put("carrier", meta.route.carrier)
+                put("address", meta.route.address)
+                put("toml", meta.toml)
+            }.toString()
+        }
         profile.sniSpoofSettings()?.let { sniSpoof ->
             val geoReady = GeoAssetsRepository(appContext).allPresent()
             val xray = profile.toXrayConfigJson(
@@ -375,6 +399,18 @@ class StartPlanner(context: Context) {
                 dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException.DIALER, inner.name,
             )
         }
+        // The embedded Rakhsh core takes no upstream proxy and is not
+        // wired as a chain carrier; it runs alone or not at all.
+        if (RakhshMeta.parse(inner.note) != null) {
+            throw dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException(
+                dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException.DIALER, inner.name,
+            )
+        }
+        if (RakhshMeta.parse(outer.note) != null) {
+            throw dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException(
+                dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException.CARRIER, outer.name,
+            )
+        }
         return org.json.JSONObject().apply {
             put("innerKind", engineKindOf(inner))
             put("inner", engineConfigOf(inner))
@@ -479,6 +515,10 @@ class StartPlanner(context: Context) {
     companion object {
         private const val RESOLVE_BUDGET_MS = 2_500L
 
+        // Engine kind for Rakhsh profiles (VpnManager has no constant
+        // for it yet; the string is the contract with ZedVpnService).
+        const val KIND_RAKHSH = "rakhsh"
+
         val PROXY_ENGINES = setOf(
             VpnManager.KIND_PSIPHON,
             VpnManager.KIND_DNS_TUNNEL,
@@ -487,6 +527,7 @@ class StartPlanner(context: Context) {
             VpnManager.KIND_SSH,
             VpnManager.KIND_AETHER,
             VpnManager.KIND_LANTERN,
+            KIND_RAKHSH,
         )
     }
 }

@@ -11,11 +11,12 @@ object DeepLinkParser {
         "zedsecure", "v2rayng", "hiddify", "sing-box", "clash", "clashmeta", "v2raytun", "streisand",
         "happ", "vless", "vmess", "trojan", "ss", "hysteria", "hysteria2", "hy2", "wireguard",
         "wg", "awg", "socks", "socks5", "snispoof",
+        "slipnet", "soar", "cottendns", "masterdns",
     )
 
     private val CONFIG_SCHEMES = setOf(
         "vless", "vmess", "trojan", "ss", "hysteria", "hysteria2", "hy2", "wireguard", "wg", "awg", "socks", "socks5",
-        "snispoof",
+        "snispoof", "slipnet", "soar", "cottendns", "masterdns",
     )
 
     private const val MAX_LENGTH = 64 * 1024
@@ -182,6 +183,17 @@ data class DeepLinkPreview(
                         ?: text.substringBefore("://").uppercase(),
                 )
             }
+            if (DnsTunnelLink.handles(text)) {
+                val dns = DnsTunnelLink.parse(text)
+                return DeepLinkPreview(
+                    name = dns?.name?.takeIf { it.isNotBlank() },
+                    detail = when (dns) {
+                        is DnsTunnelLink.Parsed.Tunnel -> dns.settings.engineLabel
+                        is DnsTunnelLink.Parsed.Master -> "MasterDNS"
+                        null -> text.substringBefore("://").uppercase()
+                    },
+                )
+            }
             val parsed = runCatching { ConfigParser.parse(text) }.getOrNull()
             return DeepLinkPreview(
                 name = parsed?.remark?.takeIf { it.isNotBlank() },
@@ -192,7 +204,7 @@ data class DeepLinkPreview(
 
         private fun sourceLabel(source: ProfileSource): String = when (source) {
             is ProfileSource.Psiphon -> "Psiphon"
-            is ProfileSource.DnsTunnel -> if (source.settings.isVaydns) "VayDNS" else "DNSTT"
+            is ProfileSource.DnsTunnel -> source.settings.engineLabel
             is ProfileSource.Tor -> "Tor"
             is ProfileSource.Lantern ->
                 if (source.serverTag.isBlank() || source.serverLabel.isBlank()) {

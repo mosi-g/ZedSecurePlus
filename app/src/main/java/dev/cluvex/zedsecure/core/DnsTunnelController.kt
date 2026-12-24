@@ -3,9 +3,21 @@ package dev.cluvex.zedsecure.core
 import dev.cluvex.zedsecure.core.AppLog as Log
 import dev.cluvex.zedsecure.domain.config.DnsTunnelEngineConfig
 import dev.cluvex.zedsecure.domain.config.DnsTunnelProfile
+import java.io.File
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.Socket
 
+/**
+ * DNS-tunnel engines, two ways:
+ * - dnstt / vaydns run in-process through the zeddns AAR;
+ * - soar / cottendns / slipstream / noizdns run as native process cores
+ *   (lib<engine>.so in nativeLibraryDir, built by tools/get-cores.sh
+ *   from native/dnscore wrappers) with the uniform argument contract
+ *   --domain --resolvers --listen --pubkey --workdir, serving SOCKS5 on
+ *   the listen port. Those cores are arm64-only; where the .so is
+ *   absent the engine reports unavailable instead of failing obscurely.
+ */
 class DnsTunnelController(
     private val settings: DnsTunnelProfile,
     private val listenPort: Int,
@@ -20,18 +32,28 @@ class DnsTunnelController(
     private val upstreamSocks: String? = null,
     private val upstreamSocksUser: String = "",
     private val upstreamSocksPass: String = "",
+
+    /** Where the process cores live; null = process engines unavailable. */
+    private val nativeLibDir: File? = null,
+
+    /** Scratch dir for process cores (generated configs); null = cache-less default. */
+    private val workDir: File? = null,
 ) {
     private var session: zeddns.Session? = null
+    @Volatile private var process: Process? = null
     @Volatile private var boundPort: Int = 0
 
-    val isRunning: Boolean get() = runCatching { session?.active() }.getOrNull() == true
+    val isRunning: Boolean
+        get() = runCatching { session?.active() }.getOrNull() == true ||
+            process?.let { p -> runCatching { p.exitValue(); false }.getOrDefault(true) } == true
 
     @Volatile var lastError: String? = null
 
     @Synchronized
     fun start(): Int {
         lastError = null
-        if (settings.domain.isBlank() || settings.publicKey.isBlank()) {
+        val processCore = PROCESS_CORES[normalizeEngine(settings.engine)]
+        if (settings.domain.isBlank() || (settings.publicKey.isBlank() && normalizeEngine(settings.engine) != ENGINE_SLIPSTREAM)) {
             lastError = "domain and public key are required"
             Log.e(TAG, lastError!!)
             return -1
@@ -45,9 +67,11 @@ class DnsTunnelController(
         val listenAddr = "$listenHost:$port"
 
         val effective = if (pool.isNotEmpty()) {
+            // Process cores fan out over resolvers themselves, so hand
+            // them a wider verified slice of the pool than zeddns gets.
             val fastest = DnsProbe.fastest(
                 pool,
-                count = 3,
+                count = if (processCore != null) POOL_RESOLVERS_FOR_CORE else 3,
 
                 tunnelDomain = settings.domain,
                 fullVerification = poolFullVerification,
@@ -59,6 +83,9 @@ class DnsTunnelController(
         } else settings
 
         val dnsAddr = resolveResolverHosts(effective).dnsAddress()
+        if (processCore != null) {
+            return startProcessCore(processCore, listenAddr, port, dnsAddr)
+        }
         return try {
             val via = upstreamSocks?.let { DnsTunnelEngineConfig.Via(it, upstreamSocksUser, upstreamSocksPass) }
             session = zeddns.Zeddns.open(DnsTunnelEngineConfig.build(settings, listenAddr, dnsAddr, via))
@@ -73,13 +100,114 @@ class DnsTunnelController(
         }
     }
 
+    /**
+     * Launches a native process core and waits for its SOCKS port.
+     * CottenDNS opens the port only after its resolver scan + MTU tests,
+     * hence the long budget; the other cores listen at once (their
+     * tunnel handshake is lazy, so an open port is not proof of traffic).
+     */
+    private fun startProcessCore(coreFile: String, listenAddr: String, port: Int, dnsAddr: String): Int {
+        val engine = normalizeEngine(settings.engine)
+        if (upstreamSocks != null && engine != ENGINE_NOIZDNS) {
+            // Only noizdns can chain its transport through a SOCKS5.
+            // Starting the others direct would silently bypass the
+            // cross-chain carrier, so refuse instead.
+            lastError = "$engine cannot run behind an upstream SOCKS (cross-chain inner); " +
+                "use dnstt/vaydns/noizdns there"
+            Log.e(TAG, lastError!!)
+            return -1
+        }
+        val bin = nativeLibDir?.let { File(it, coreFile) }
+        if (bin == null || !bin.isFile || !bin.canExecute()) {
+            lastError = "$engine core unavailable: $coreFile is not in this build " +
+                "(process cores ship for arm64-v8a only)"
+            Log.e(TAG, lastError!!)
+            return -1
+        }
+        val dir = (workDir?.let { File(it, engine) } ?: File(System.getProperty("java.io.tmpdir"), "dnscore-$engine"))
+            .apply { mkdirs() }
+        val cmd = mutableListOf(
+            bin.absolutePath,
+            "--domain", settings.domain.trim(),
+            "--resolvers", dnsAddr,
+            "--listen", listenAddr,
+            "--pubkey", settings.publicKey.trim(),
+            "--workdir", dir.absolutePath,
+        )
+        if (upstreamSocks != null) {
+            cmd += listOf("--upstream-socks", upstreamSocks)
+        }
+        Log.i(TAG, "starting $engine core $coreFile on $listenAddr (resolvers=$dnsAddr, domain=${settings.domain})")
+        val tail = ArrayDeque<String>()
+        val started = try {
+            val pb = ProcessBuilder(cmd).directory(dir).redirectErrorStream(true)
+            pb.environment()["TMPDIR"] = dir.absolutePath
+            pb.environment()["HOME"] = dir.absolutePath
+            // The slipstream shim execs its sibling client core; the
+            // loader must find any bundled .so next to the cores.
+            pb.environment()["LD_LIBRARY_PATH"] = bin.parentFile.absolutePath
+            pb.start()
+        } catch (e: Throwable) {
+            lastError = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            Log.e(TAG, "$engine core failed to launch", e)
+            return -1
+        }
+        process = started
+        Thread({
+            runCatching {
+                started.inputStream.bufferedReader().forEachLine { line ->
+                    if (line.isNotBlank()) {
+                        synchronized(tail) {
+                            tail.addLast(line.take(300))
+                            while (tail.size > 8) tail.removeFirst()
+                        }
+                        Log.i(TAG, line.take(300))
+                    }
+                }
+            }
+        }, "$engine-reader").apply { isDaemon = true }.start()
+
+        val deadline = System.currentTimeMillis() + CORE_READY_TIMEOUT_MS
+        while (System.currentTimeMillis() < deadline) {
+            if (!isRunning) {
+                val detail = synchronized(tail) { tail.lastOrNull() }
+                lastError = "$engine core exited during startup" + (detail?.let { ": $it" } ?: "")
+                Log.e(TAG, lastError!!)
+                stop()
+                return -1
+            }
+            val ok = runCatching {
+                Socket().use { it.connect(InetSocketAddress(listenHost, port), 500) }
+                true
+            }.getOrDefault(false)
+            if (ok) {
+                boundPort = port
+                Log.i(TAG, "$engine core SOCKS listening on $listenAddr")
+                return port
+            }
+            Thread.sleep(250)
+        }
+        lastError = "$engine core did not open its SOCKS port in ${CORE_READY_TIMEOUT_MS / 1000}s"
+        Log.e(TAG, lastError!!)
+        stop()
+        return -1
+    }
+
     @Synchronized
     fun stop() {
         val s = session
         session = null
+        val p = process
+        process = null
         boundPort = 0
 
         if (s != null) runCatching { s.close() }
+        if (p != null) {
+            runCatching { p.destroy() }
+            runCatching {
+                if (!p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly()
+            }
+        }
     }
 
     private fun resolveResolverHosts(p: DnsTunnelProfile): DnsTunnelProfile {
@@ -110,7 +238,41 @@ class DnsTunnelController(
         true
     }
 
-    private companion object {
-        const val TAG = "DnsTunnel"
+    companion object {
+        private const val TAG = "DnsTunnel"
+
+        // Engine ids for the process cores. The profile/UI layer owns
+        // the user-facing list; these strings are the wire contract.
+        const val ENGINE_SOAR = "soar"
+        const val ENGINE_COTTENDNS = "cottendns"
+        const val ENGINE_SLIPSTREAM = "slipstream"
+        const val ENGINE_NOIZDNS = "noizdns"
+
+        /** Engine id -> process-core file in nativeLibraryDir. */
+        val PROCESS_CORES: Map<String, String> = mapOf(
+            ENGINE_SOAR to "libsoar.so",
+            ENGINE_COTTENDNS to "libcottedns.so",
+            ENGINE_SLIPSTREAM to "libslipstream.so",
+            ENGINE_NOIZDNS to "libnoizdns.so",
+        )
+
+        private const val POOL_RESOLVERS_FOR_CORE = 8
+        private const val CORE_READY_TIMEOUT_MS = 90_000L
+
+        /** Canonical engine id, accepting the aliases other apps use
+         *  in share links (cotten/cottondns, noiz, slip). */
+        fun normalizeEngine(engine: String): String = when (engine.trim().lowercase()) {
+            ENGINE_COTTENDNS, "cotten", "cotton", "cottondns" -> ENGINE_COTTENDNS
+            ENGINE_NOIZDNS, "noiz" -> ENGINE_NOIZDNS
+            ENGINE_SLIPSTREAM, "slip" -> ENGINE_SLIPSTREAM
+            else -> engine.trim().lowercase()
+        }
+
+        /** True when this build actually carries the engine's core. */
+        fun isCoreAvailable(engine: String, nativeLibDir: File?): Boolean {
+            val core = PROCESS_CORES[normalizeEngine(engine)] ?: return true // zeddns engines
+            val bin = nativeLibDir?.let { File(it, core) } ?: return false
+            return bin.isFile && bin.canExecute()
+        }
     }
 }

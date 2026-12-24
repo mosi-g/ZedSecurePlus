@@ -449,16 +449,20 @@ private fun LanternOptionRow(
     onClick: () -> Unit,
 ) {
     val colours = MaterialTheme.colorScheme
+    // Lantern rows wear the app's own Noir palette (accent-tinted
+    // selection on raised cards), not the Material default green.
+    val noir = dev.cluvex.zedsecure.ui.noir.Noir.active
+    val noirColours = dev.cluvex.zedsecure.ui.noir.Noir.colors
     Row(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(
-                if (selected) colours.primaryContainer else colours.surfaceVariant.copy(alpha = 0.5f),
+                if (noir) { if (selected) noirColours.accent.copy(alpha = 0.18f) else noirColours.raised2 } else if (selected) colours.primaryContainer else colours.surfaceVariant.copy(alpha = 0.5f),
             )
             .border(
                 width = if (selected || fastest) 1.dp else 0.dp,
-                color = if (selected) colours.primary else colours.outline.copy(alpha = 0.4f),
+                color = if (noir) { if (selected) noirColours.accent else noirColours.line } else if (selected) colours.primary else colours.outline.copy(alpha = 0.4f),
                 shape = RoundedCornerShape(16.dp),
             )
             .clickable(onClick = onClick)
@@ -480,14 +484,14 @@ private fun LanternOptionRow(
                     Box(
                         Modifier
                             .clip(CircleShape)
-                            .background(colours.primary)
+                            .background(if (noir) noirColours.accent else colours.primary)
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
                         Text(
                             stringResource(Res.string.lantern_fastest),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = colours.onPrimary,
+                            color = if (noir) noirColours.onAccent else colours.onPrimary,
                             maxLines = 1,
                         )
                     }

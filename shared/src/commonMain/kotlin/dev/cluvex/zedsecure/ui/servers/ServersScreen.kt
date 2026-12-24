@@ -383,6 +383,10 @@ fun ServersScreen(
     // Installed account whose sheet is open; null means add/login.
     var windscribeTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var protonTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
+    var showWhiteDns by remember { mutableStateOf(false) }
+    var whiteDnsTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
+    var showRakhsh by remember { mutableStateOf(false) }
+    var rakhshTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var showLanternAccount by remember { mutableStateOf(false) }
     var showDnsTunnel by remember { mutableStateOf(false) }
     var showMasterDns by remember { mutableStateOf(false) }
@@ -405,6 +409,12 @@ fun ServersScreen(
             showProton = true
         } else if (account.isLantern) {
             showLanternAccount = true
+        } else if (account.isWhiteDns) {
+            whiteDnsTarget = account
+            showWhiteDns = true
+        } else if (account.isRakhsh) {
+            rakhshTarget = account
+            showRakhsh = true
         }
     }
 
@@ -1768,7 +1778,7 @@ fun ServersScreen(
                     val primary = buckets.firstOrNull { it.windscribeProtocol == "WireGuard" } ?: buckets.first()
                     primary.copy(serverCount = buckets.sumOf { it.serverCount })
                 }
-                collapsed + subscriptions.filter { it.isProton || it.isLantern }
+                collapsed + subscriptions.filter { it.isProton || it.isLantern || it.isWhiteDns || it.isRakhsh }
             },
             onAccount = { account ->
                 showAddSheet = false
@@ -1864,6 +1874,16 @@ fun ServersScreen(
             onSubscription = {
                 showAddSheet = false
                 showSubs = true
+            },
+            onWhiteDns = {
+                showAddSheet = false
+                whiteDnsTarget = null
+                showWhiteDns = true
+            },
+            onRakhsh = {
+                showAddSheet = false
+                rakhshTarget = null
+                showRakhsh = true
             },
         )
     }
@@ -2046,6 +2066,41 @@ fun ServersScreen(
                 showWindscribe = false
                 windscribeTarget = null
                 toastRes(Res.string.windscribe_added)
+                onServerActivated()
+            },
+        )
+    }
+
+    if (showWhiteDns) {
+        WhiteDnsSheet(
+            repository = repository,
+            existingSubId = whiteDnsTarget?.id,
+            initialUrl = whiteDnsTarget?.url.orEmpty(),
+            onDismiss = {
+                showWhiteDns = false
+                whiteDnsTarget = null
+            },
+            onAdded = {
+                showWhiteDns = false
+                whiteDnsTarget = null
+                toastRes(Res.string.whitedns_added)
+                onServerActivated()
+            },
+        )
+    }
+
+    if (showRakhsh) {
+        RakhshSheet(
+            repository = repository,
+            existingSubId = rakhshTarget?.id,
+            onDismiss = {
+                showRakhsh = false
+                rakhshTarget = null
+            },
+            onAdded = {
+                showRakhsh = false
+                rakhshTarget = null
+                toastRes(Res.string.rakhsh_added)
                 onServerActivated()
             },
         )
@@ -2915,12 +2970,15 @@ private fun AddServerSheet(
     onProxyChain: () -> Unit,
     onCrossChain: () -> Unit,
     onSubscription: () -> Unit,
+    onWhiteDns: () -> Unit = {},
+    onRakhsh: () -> Unit = {},
 ) {
     if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
         dev.cluvex.zedsecure.ui.noir.NoirServersAddSheet(
             accounts, onAccount,
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
             onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
+            onWhiteDns = onWhiteDns, onRakhsh = onRakhsh,
         )
         return
     }
@@ -2929,6 +2987,7 @@ private fun AddServerSheet(
             accounts, onAccount,
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
             onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
+            onWhiteDns = onWhiteDns, onRakhsh = onRakhsh,
         )
         return
     }
@@ -2946,7 +3005,7 @@ private fun AddServerSheet(
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
             )
             OptionGroup(Res.string.add_group_accounts)
-            AccountOptions(accounts, onAccount, onWindscribe, onProton, onLantern)
+            AccountOptions(accounts, onAccount, onWindscribe, onProton, onLantern, onWhiteDns, onRakhsh)
 
             OptionGroup(Res.string.add_group_import)
             Option(Res.drawable.ic_content_paste, Res.string.servers_add_clipboard, onPasteLink)
@@ -2957,6 +3016,7 @@ private fun AddServerSheet(
             }
             Option(Res.drawable.ic_add_link, Res.string.servers_add_scan_image, onScanQrImage)
             Option(Res.drawable.ic_edit, Res.string.servers_add_manual, onManual)
+            Option(Res.drawable.ic_fill_auto_awesome, Res.string.lantern_add_title, onLantern, free = true)
             Option(Res.drawable.ic_description, Res.string.servers_add_custom, onCustom)
 
             OptionGroup(Res.string.add_group_tunnels)
@@ -3012,6 +3072,8 @@ private fun GlassAddServerSheet(
     onProxyChain: () -> Unit,
     onCrossChain: () -> Unit,
     onSubscription: () -> Unit,
+    onWhiteDns: () -> Unit = {},
+    onRakhsh: () -> Unit = {},
 ) {
     val ios = dev.cluvex.zedsecure.ui.glass.IosColors
     val icons = dev.cluvex.zedsecure.ui.glass.GlassIcons
@@ -3051,17 +3113,33 @@ private fun GlassAddServerSheet(
                     )
                 }
             }
-            val lantern = accounts.filter { it.isLantern }
-            if (lantern.isEmpty()) {
+            val whiteDns = accounts.filter { it.isWhiteDns }
+            if (whiteDns.isEmpty()) {
                 dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
-                    stringResource(Res.string.lantern_add_title), ios.yellow(false), icons.Sparkles, onLantern,
-                    subtitle = stringResource(Res.string.lantern_not_added), badge = free,
+                    accountKindTitle(dev.cluvex.zedsecure.domain.config.Subscription.KIND_WHITEDNS),
+                    ios.teal(false), icons.Antenna, onWhiteDns,
+                    subtitle = accountNotAddedSubtitle(),
                 )
             } else {
-                lantern.forEach { account ->
+                whiteDns.forEach { account ->
                     dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
-                        stringResource(Res.string.lantern_add_title), ios.yellow(false), icons.Sparkles, { onAccount(account) },
-                        subtitle = accountSubtitle(account), badge = free,
+                        accountKindTitle(account.kind), ios.teal(false), icons.Antenna, { onAccount(account) },
+                        subtitle = accountSubtitle(account),
+                    )
+                }
+            }
+            val rakhsh = accounts.filter { it.isRakhsh }
+            if (rakhsh.isEmpty()) {
+                dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
+                    accountKindTitle(dev.cluvex.zedsecure.domain.config.Subscription.KIND_RAKHSH),
+                    ios.orange(false), icons.Bolt, onRakhsh,
+                    subtitle = accountNotAddedSubtitle(),
+                )
+            } else {
+                rakhsh.forEach { account ->
+                    dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
+                        accountKindTitle(account.kind), ios.orange(false), icons.Bolt, { onAccount(account) },
+                        subtitle = accountSubtitle(account),
                     )
                 }
             }
@@ -3074,6 +3152,7 @@ private fun GlassAddServerSheet(
             }
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.servers_add_scan_image), ios.indigo(false), icons.Qr, onScanQrImage)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.servers_add_manual), ios.orange(false), icons.Pencil, onManual)
+            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.lantern_add_title), ios.yellow(false), icons.Sparkles, onLantern, badge = free)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.servers_add_custom), ios.gray(false), icons.Code, onCustom)
         }
         dev.cluvex.zedsecure.ui.glass.GlassSheetGroup(stringResource(Res.string.add_group_tunnels)) {
@@ -3111,6 +3190,8 @@ private fun AccountOptions(
     onWindscribe: () -> Unit,
     onProton: () -> Unit,
     onLantern: () -> Unit = {},
+    onWhiteDns: () -> Unit = {},
+    onRakhsh: () -> Unit = {},
 ) {
     val windscribe = accounts.filter { it.isWindscribe }
     if (windscribe.isEmpty()) {
@@ -3124,11 +3205,58 @@ private fun AccountOptions(
     } else {
         proton.forEach { account -> AccountOption(proton = true, account = account) { onAccount(account) } }
     }
-    val lantern = accounts.filter { it.isLantern }
-    if (lantern.isEmpty()) {
-        LanternAccountOption(account = null, onClick = onLantern)
+    val whiteDns = accounts.filter { it.isWhiteDns }
+    if (whiteDns.isEmpty()) {
+        KindAccountOption(
+            dev.cluvex.zedsecure.domain.config.Subscription.KIND_WHITEDNS, null, onWhiteDns,
+        )
     } else {
-        lantern.forEach { account -> LanternAccountOption(account = account) { onAccount(account) } }
+        whiteDns.forEach { account -> KindAccountOption(account.kind, account) { onAccount(account) } }
+    }
+    val rakhsh = accounts.filter { it.isRakhsh }
+    if (rakhsh.isEmpty()) {
+        KindAccountOption(
+            dev.cluvex.zedsecure.domain.config.Subscription.KIND_RAKHSH, null, onRakhsh,
+        )
+    } else {
+        rakhsh.forEach { account -> KindAccountOption(account.kind, account) { onAccount(account) } }
+    }
+}
+
+@Composable
+private fun KindAccountOption(
+    kind: String,
+    account: dev.cluvex.zedsecure.domain.config.Subscription?,
+    onClick: () -> Unit,
+) {
+    Surface(onClick = onClick, color = Color.Transparent, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painterResource(
+                    if (kind == dev.cluvex.zedsecure.domain.config.Subscription.KIND_RAKHSH) {
+                        Res.drawable.ic_bolt
+                    } else {
+                        Res.drawable.ic_dns
+                    },
+                ),
+                null,
+                tint = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.width(18.dp))
+            Column(Modifier.weight(1f)) {
+                Text(accountKindTitle(kind), style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text(
+                    if (account == null) accountNotAddedSubtitle() else accountSubtitle(account),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

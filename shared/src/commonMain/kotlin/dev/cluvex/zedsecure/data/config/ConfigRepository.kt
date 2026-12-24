@@ -1335,8 +1335,12 @@ class ConfigRepository(private val store: KeyValueStore) {
         }
         val previousActive = previousAll.firstOrNull { it.id == _activeId.value }
         val now = currentTimeMillis()
-        val buckets = entries.groupBy { bucketOf(it.protocol) }
-        val bucketOrder = listOf("WireGuard", "OpenVPN", "IKEv2", "Stealth", "WStunnel")
+        // Only WireGuard + OpenVPN-over-WS-tunnel are kept; any
+        // other protocol bucket from older installs disappears.
+        val buckets = entries.filter {
+            it.protocol == "WireGuard" || it.protocol == "WStunnel"
+        }.groupBy { bucketOf(it.protocol) }
+        val bucketOrder = listOf("WireGuard", "WStunnel")
         val orderedBuckets = bucketOrder.filter { it in buckets } +
             buckets.keys.filter { it !in bucketOrder }
         val newSubs = mutableListOf<Subscription>()
@@ -1495,8 +1499,8 @@ class ConfigRepository(private val store: KeyValueStore) {
                 bytesUp = old?.bytesUp ?: 0,
             )
         }
-        val anchor = _profiles.value.indexOfFirst { it.subscriptionId == subId }
-        val rest = _profiles.value.filterNot { it.subscriptionId == subId }
+        val anchor = _profiles.value.indexOfFirst { it.isLantern }
+        val rest = _profiles.value.filterNot { it.isLantern }
         _profiles.value = if (anchor < 0) rest + built
             else rest.subList(0, anchor.coerceAtMost(rest.size)) + built +
                 rest.subList(anchor.coerceAtMost(rest.size), rest.size)
@@ -1539,9 +1543,12 @@ class ConfigRepository(private val store: KeyValueStore) {
      * An empty re-read never wipes existing pins.
      */
     fun installLanternSubscription(selectedTag: String = ""): Subscription {
+        // No Lantern subscription anymore (user request): fetched
+        // servers land as plain manual profiles, and any old Lantern
+        // sub row is dropped.
         val existing = _subscriptions.value.firstOrNull { it.isLantern }
         val subId = existing?.id ?: newId()
-        val previous = _profiles.value.filter { it.subscriptionId == subId }
+        val previous = _profiles.value.filter { it.isLantern }
         val previousActive = previous.firstOrNull { it.id == _activeId.value }
         val now = currentTimeMillis()
         val servers = dev.cluvex.zedsecure.domain.config.LanternServers.parse(
@@ -1557,7 +1564,7 @@ class ConfigRepository(private val store: KeyValueStore) {
             serverTag = "",
             serverLabel = "",
         ).copy(
-            subscriptionId = subId,
+            subscriptionId = "",
             lastPingMs = oldAuto?.lastPingMs,
             bytesDown = oldAuto?.bytesDown ?: 0,
             bytesUp = oldAuto?.bytesUp ?: 0,
@@ -1577,7 +1584,7 @@ class ConfigRepository(private val store: KeyValueStore) {
                     address = server.host ?: "lantern",
                     port = server.port ?: 0,
                 ).copy(
-                    subscriptionId = subId,
+                    subscriptionId = "",
                     countryCode = server.countryCode?.takeIf { it.length == 2 },
                     // Seed a fresh pin with radiance's own measured
                     // round trip; a ping the user ran stays theirs.
@@ -1588,8 +1595,8 @@ class ConfigRepository(private val store: KeyValueStore) {
                 )
             }
         }
-        val anchor = _profiles.value.indexOfFirst { it.subscriptionId == subId }
-        val rest = _profiles.value.filterNot { it.subscriptionId == subId }
+        val anchor = _profiles.value.indexOfFirst { it.isLantern }
+        val rest = _profiles.value.filterNot { it.isLantern }
         _profiles.value = if (anchor < 0) rest + built
             else rest.subList(0, anchor.coerceAtMost(rest.size)) + built +
                 rest.subList(anchor.coerceAtMost(rest.size), rest.size)
@@ -1605,8 +1612,7 @@ class ConfigRepository(private val store: KeyValueStore) {
             lastUpdated = now,
             serverCount = (built.size - 1).coerceAtLeast(0),
         )
-        _subscriptions.value = if (existing == null) _subscriptions.value + sub
-            else _subscriptions.value.map { if (it.id == subId) sub else it }
+        _subscriptions.value = _subscriptions.value.filterNot { it.isLantern }
         persistSubscriptions()
         val selected = built.firstOrNull { it.lanternSettings()?.serverTag == selectedTag }
         val keepActive = previousActive?.let { old -> built.firstOrNull { it.id == old.id } }
@@ -1617,6 +1623,207 @@ class ConfigRepository(private val store: KeyValueStore) {
                 setActive(built.firstOrNull()?.id ?: _profiles.value.firstOrNull()?.id)
         }
         return sub
+    }
+
+    // ── WhiteDNS / Rakhsh accounts ───────────────────────────────────
+    // WhiteDNS (Soar) is a panel subscription link held as an account:
+    // the link is fetched (base64 or plain soar:// / cottendns:// /
+    // masterdns:// lines) and the configs go through the normal import
+    // path, exactly like a link subscription, but under kind=whitedns
+    // so it lives in Accounts and refresh re-fetches the same link.
+    // Rakhsh is the mosi VPN entry config: one subscription holding
+    // one profile per route (wss / quicv2 / kcp / tcp …), each profile
+    // carrying the full entry TOML plus its route in the note meta
+    // (see RakhshMeta); the Android planner starts the embedded core
+    // from that TOML with the profile's route promoted to primary.
+
+    /**
+     * Add or refresh a WhiteDNS/Soar account from its panel
+     * subscription [url] (`https://panel/sub/<token>`). Re-adding the
+     * same link (or passing [existingSubId]) refreshes that account in
+     * place, keeping profile identities, pings and traffic counters.
+     * A failed fetch/import leaves any existing servers untouched and
+     * does not leave a new empty account behind.
+     */
+    suspend fun installWhiteDnsSubscription(
+        url: String,
+        existingSubId: String? = null,
+    ): Result<Subscription> = withContext(Dispatchers.IO) {
+        runCatching {
+            val link = url.trim()
+            require(
+                link.startsWith("https://", ignoreCase = true) ||
+                    link.startsWith("http://", ignoreCase = true),
+            ) { "whitedns subscription: paste the panel subscription link" }
+            val existing = existingSubId?.let { id -> _subscriptions.value.firstOrNull { it.id == id } }
+                ?: _subscriptions.value.firstOrNull { it.isWhiteDns && it.url == link }
+            val subId = existing?.id ?: newId()
+            val host = link.substringAfter("://").substringBefore('/')
+                .substringBefore('?').substringBefore('#').substringAfter('@')
+            val sub = (existing ?: Subscription(
+                id = subId,
+                name = host.ifBlank { "WhiteDNS" },
+                url = link,
+            )).copy(
+                url = link,
+                kind = Subscription.KIND_WHITEDNS,
+            )
+            if (existing == null) {
+                _subscriptions.value = _subscriptions.value + sub
+                persistSubscriptions()
+            }
+            try {
+                val response = runCatching { fetch(link, sub.userAgent) }
+                    .getOrElse { throw SubscriptionUnreachableException(it) }
+                val meta = SubscriptionHeaders.parse(response.headers)
+                val previous = _profiles.value.filter { it.subscriptionId == subId }
+                val previousActive = _activeId.value
+                val staging = STAGING + subId
+                val added = try {
+                    importText(response.body, subscriptionId = staging).getOrThrow()
+                } catch (e: Exception) {
+                    _profiles.update { list -> list.filterNot { it.subscriptionId == staging } }
+                    persistProfiles()
+                    throw e
+                }
+                if (added == 0) {
+                    _profiles.update { list -> list.filterNot { it.subscriptionId == staging } }
+                    persistProfiles()
+                    throw IllegalArgumentException(
+                        "whitedns subscription: no supported configs in the panel answer",
+                    )
+                }
+                commitStaged(subId, staging, previous)
+                if (previousActive != null && profile(previousActive) == null) {
+                    val name = previous.firstOrNull { it.id == previousActive }?.name
+                    val fresh = _profiles.value.filter { it.subscriptionId == subId }
+                    setActive(
+                        (fresh.firstOrNull { it.name == name } ?: fresh.firstOrNull()
+                            ?: _profiles.value.firstOrNull())?.id,
+                    )
+                } else if (_activeId.value == null) {
+                    setActive(
+                        _profiles.value.firstOrNull { it.subscriptionId == subId }?.id
+                            ?: _profiles.value.firstOrNull()?.id,
+                    )
+                }
+                val installed = sub.withMeta(meta).copy(
+                    name = existing?.name?.takeIf { it.isNotBlank() && it != host }
+                        ?: meta.title?.takeIf { it.isNotBlank() }
+                        ?: existing?.name?.takeIf { it.isNotBlank() }
+                        ?: host.ifBlank { "WhiteDNS" },
+                    url = link,
+                    kind = Subscription.KIND_WHITEDNS,
+                    lastUpdated = currentTimeMillis(),
+                    serverCount = added,
+                )
+                _subscriptions.value = _subscriptions.value.map {
+                    if (it.id == subId) installed else it
+                }
+                persistSubscriptions()
+                installed
+            } catch (e: Exception) {
+                if (existing == null) {
+                    _subscriptions.value = _subscriptions.value.filterNot { it.id == subId }
+                    persistSubscriptions()
+                }
+                throw e
+            }
+        }
+    }
+
+    /**
+     * Add or replace the Rakhsh account from a pasted mosi VPN entry
+     * config ([toml]). Creates one profile per route found in the
+     * config (primary carrier + `backup_connect` + every `[[link]]`),
+     * each storing the full TOML and its route in the note meta.
+     * Re-installing keeps profile identities per route.
+     */
+    fun installRakhshSubscription(
+        toml: String,
+        existingSubId: String? = null,
+    ): Result<Subscription> = runCatching {
+        val text = toml.trim()
+        RakhshToml.validate(text)?.let { throw IllegalArgumentException(it) }
+        val routes = RakhshToml.parseRoutes(text)
+        require(routes.isNotEmpty()) {
+            "rakhsh config: no carrier/tunnel_connect route found"
+        }
+        val existing = existingSubId?.let { id -> _subscriptions.value.firstOrNull { it.id == id } }
+            ?: _subscriptions.value.firstOrNull { it.isRakhsh }
+        val subId = existing?.id ?: newId()
+        val previous = _profiles.value.filter { it.subscriptionId == subId }
+        val previousActive = previous.firstOrNull { it.id == _activeId.value }
+        val now = currentTimeMillis()
+        val carrierCounts = routes.groupingBy { it.carrier.lowercase() }.eachCount()
+        val built = routes.map { route ->
+            val old = previous.firstOrNull {
+                RakhshMeta.parse(it.note)?.route?.key == route.key
+            }
+            val label = route.carrier.uppercase()
+            VpnProfile(
+                id = old?.id ?: newId(),
+                name = if ((carrierCounts[route.carrier.lowercase()] ?: 0) > 1) {
+                    "Rakhsh · $label · ${route.address}"
+                } else {
+                    "Rakhsh · $label"
+                },
+                protocol = "RAKHSH",
+                address = route.host,
+                port = route.port,
+                transportLabel = label,
+                source = ProfileSource.Link("rakhsh://${route.carrier.lowercase()}"),
+                addedAt = old?.addedAt ?: now,
+                subscriptionId = subId,
+                lastPingMs = old?.lastPingMs,
+                countryCode = old?.countryCode,
+                bytesDown = old?.bytesDown ?: 0,
+                bytesUp = old?.bytesUp ?: 0,
+                note = RakhshMeta.encode(route, text),
+            )
+        }
+        val anchor = _profiles.value.indexOfFirst { it.subscriptionId == subId }
+        val rest = _profiles.value.filterNot { it.subscriptionId == subId }
+        _profiles.value = if (anchor < 0) rest + built
+            else rest.subList(0, anchor.coerceAtMost(rest.size)) + built +
+                rest.subList(anchor.coerceAtMost(rest.size), rest.size)
+        persistProfiles()
+        val sub = (existing ?: Subscription(
+            id = subId,
+            name = "Rakhsh",
+            url = "rakhsh://account",
+        )).copy(
+            name = existing?.name?.takeIf { it.isNotBlank() } ?: "Rakhsh",
+            url = "rakhsh://account",
+            kind = Subscription.KIND_RAKHSH,
+            lastUpdated = now,
+            serverCount = built.size,
+        )
+        _subscriptions.value = if (existing == null) _subscriptions.value + sub
+            else _subscriptions.value.map { if (it.id == subId) sub else it }
+        persistSubscriptions()
+        val keepActive = previousActive?.let { old -> built.firstOrNull { it.id == old.id } }
+        if (keepActive != null) setActive(keepActive.id)
+        else if (_activeId.value == null || profile(_activeId.value!!) == null) {
+            setActive(built.firstOrNull()?.id ?: _profiles.value.firstOrNull()?.id)
+        }
+        sub
+    }
+
+    /**
+     * Refresh a Rakhsh account: there is no server to re-fetch from,
+     * so the stored entry TOML is re-parsed and the route profiles
+     * rebuilt in place. Returns the route count.
+     */
+    fun reinstallRakhshSubscription(subId: String): Int {
+        val stored = _profiles.value
+            .filter { it.subscriptionId == subId }
+            .firstNotNullOfOrNull { RakhshMeta.parse(it.note) }
+            ?: throw IllegalStateException(
+                "rakhsh subscription: paste the entry config again to refresh",
+            )
+        return installRakhshSubscription(stored.toml, existingSubId = subId)
+            .getOrThrow().serverCount
     }
 
     // ── persisted account sessions (Windscribe / Proton) ─────────────
@@ -2239,7 +2446,13 @@ class ConfigRepository(private val store: KeyValueStore) {
     private suspend fun refreshAccountSubscription(sub: Subscription): Result<Int> =
         withContext(Dispatchers.IO) {
             try {
-                val count = if (sub.isLantern) {
+                val count = if (sub.isWhiteDns) {
+                    // Panel link account: refresh is a re-fetch of the link.
+                    installWhiteDnsSubscription(sub.url, existingSubId = sub.id)
+                        .getOrThrow().serverCount
+                } else if (sub.isRakhsh) {
+                    reinstallRakhshSubscription(sub.id)
+                } else if (sub.isLantern) {
                     installLanternSubscription().serverCount
                 } else if (sub.isWindscribe) {
                     val stored = storedWindscribeSession(sub.id)
@@ -2704,5 +2917,444 @@ class ConfigRepository(private val store: KeyValueStore) {
         private val URL_IN_TEXT = Regex("""https?://[^\s<>"'«»]+""", RegexOption.IGNORE_CASE)
 
         private val URL_TRAILING_PUNCTUATION = charArrayOf('.', ',', ';', ':', '!', '?', ')', ']', '}', '،', '؛')
+    }
+}
+
+/**
+ * Note meta for a Rakhsh route profile: the first line is
+ * `rakhsh|v1|<carrier>|<address>`, everything after it is the full
+ * mosi VPN entry TOML the profile was installed from. The TOML holds
+ * the tunnel token/secret, so it lives only in the profile note (the
+ * shareable payload stays the harmless `rakhsh://<carrier>` link).
+ */
+object RakhshMeta {
+    data class Parsed(val route: RakhshToml.Route, val toml: String)
+
+    fun encode(route: RakhshToml.Route, toml: String): String =
+        "rakhsh|v1|${route.carrier}|${route.address}\n${toml.trim()}"
+
+    fun parse(note: String?): Parsed? {
+        val text = note?.trim() ?: return null
+        val nl = text.indexOf('\n')
+        if (nl <= 0) return null
+        val parts = text.substring(0, nl).trim().split('|')
+        if (parts.size != 4 || parts[0] != "rakhsh" || parts[1] != "v1") return null
+        val carrier = parts[2].trim()
+        val address = parts[3].trim()
+        if (carrier.isEmpty() || address.isEmpty()) return null
+        val toml = text.substring(nl + 1).trim()
+        if (toml.isEmpty()) return null
+        return Parsed(RakhshToml.Route(carrier, address), toml)
+    }
+}
+
+/**
+ * Defensive, line-oriented handling of the mosi VPN (Rakhsh) entry
+ * TOML, modelled on that app's Routes/ConfigCheck: the generator's
+ * TOML subset is parsed without a TOML library, rewrites touch only
+ * the lines they must, and everything else (token, secrets, routing)
+ * is carried through byte-for-byte.
+ *
+ * A route is a link: the top-level `carrier` + `tunnel_connect` is
+ * the primary, `backup_connect` adds addresses on the same carrier,
+ * and every `[[link]]` adds another carrier (wss / quicv2 / kcp /
+ * tcp in the usual four-route config). [promote] pins one route as
+ * primary for a run while keeping the rest as failover links.
+ */
+object RakhshToml {
+
+    data class Route(val carrier: String, val address: String) {
+        val key: String get() = "$carrier|$address"
+
+        val host: String
+            get() = address.substringBeforeLast(':').trim('[', ']').ifBlank { address }
+
+        val port: Int
+            get() = address.substringAfterLast(':').toIntOrNull()
+                ?.takeIf { it in 1..65535 } ?: 0
+    }
+
+    const val REQUIRED_LISTEN = "127.0.0.1:1080"
+    private const val MAX_CONFIG_BYTES = 256 * 1024
+    private val ALLOWED_CARRIERS = setOf("tcp", "tls", "ws", "wss", "kcp", "udp")
+    private val FORBIDDEN_SECTIONS = setOf("forward", "openvpn", "dns")
+    private val FORBIDDEN_TOP_KEYS = setOf(
+        "tunnel_listen", "control_socket", "listen", "socks_listen",
+        "http_listen", "metrics_listen", "admin_listen",
+    )
+    private val OVERRIDE_KEYS = listOf(
+        "sni", "ws_path", "ws_credential", "decoy", "edge_ip",
+        "tls_fingerprint", "quic_mask", "quic_version", "reliability",
+    )
+
+    private fun carrierAllowed(carrier: String): Boolean =
+        carrier.lowercase() in ALLOWED_CARRIERS || carrier.lowercase().startsWith("quic")
+
+    /** All routes in config preference order; empty if none parse. */
+    fun parseRoutes(text: String): List<Route> {
+        val doc = Doc.parse(text)
+        val routes = mutableListOf<Route>()
+        val carrier = doc.top["carrier"]?.value
+        val primary = doc.top["tunnel_connect"]?.value ?: doc.top["connect"]?.value
+        if (!carrier.isNullOrBlank() && !primary.isNullOrBlank()) {
+            routes += Route(carrier, primary)
+            for (addr in doc.backupConnect) routes += Route(carrier, addr)
+        }
+        for (link in doc.links) {
+            val c = link.values["carrier"]?.value
+            val a = link.values["addr"]?.value
+            if (!c.isNullOrBlank() && !a.isNullOrBlank()) routes += Route(c, a)
+        }
+        return routes.distinctBy { it.key }.take(16)
+    }
+
+    /**
+     * First problem with a pasted entry config, or null when it is the
+     * one shape the phone may run: entry role, secrets present, crypto
+     * on, exactly one loopback mixed inbound, routing ending in the
+     * tunnel, and nothing else that can listen or leak direct.
+     */
+    fun validate(text: String): String? {
+        if (text.isBlank()) return "rakhsh config: the config is empty"
+        if (text.encodeToByteArray().size > MAX_CONFIG_BYTES) {
+            return "rakhsh config: larger than ${MAX_CONFIG_BYTES / 1024} KB"
+        }
+        if (text.contains('\u0000')) return "rakhsh config: contains NUL bytes"
+        val doc = Doc.parse(text)
+        val top = doc.top.mapValues { it.value.value }
+        for (section in doc.sections) {
+            if (section in FORBIDDEN_SECTIONS || section.startsWith("forward") ||
+                section.startsWith("openvpn")
+            ) {
+                return "rakhsh config: section [$section] is not allowed in a phone entry config"
+            }
+        }
+        if (top["role"] != "entry") {
+            return "rakhsh config: role must be \"entry\" (paste the phone entry config)"
+        }
+        for (secret in listOf("token", "static_secret", "peer_public")) {
+            if (top[secret].isNullOrBlank()) return "rakhsh config: $secret is missing"
+        }
+        if (top["tunnel_connect"].isNullOrBlank() && top["connect"].isNullOrBlank()) {
+            return "rakhsh config: tunnel_connect is missing"
+        }
+        val carrier = top["carrier"]
+        if (carrier.isNullOrBlank()) return "rakhsh config: carrier is missing"
+        if (!carrierAllowed(carrier)) {
+            return "rakhsh config: carrier \"$carrier\" is not supported on Android"
+        }
+        for (link in doc.links) {
+            val linkCarrier = link.values["carrier"]?.value
+            if (linkCarrier.isNullOrBlank() || link.values["addr"]?.value.isNullOrBlank()) {
+                return "rakhsh config: every [[link]] needs a carrier and an addr"
+            }
+            if (!carrierAllowed(linkCarrier)) {
+                return "rakhsh config: link carrier \"$linkCarrier\" is not supported on Android"
+            }
+            for (key in FORBIDDEN_TOP_KEYS) {
+                if (link.values.containsKey(key)) {
+                    return "rakhsh config: [[link]] $key is not allowed in a phone entry config"
+                }
+            }
+        }
+        val encryption = top["encryption"]
+        if (encryption != null && encryption.lowercase() != "full") {
+            return "rakhsh config: encryption must be \"full\""
+        }
+        if (top["link_encrypt"]?.lowercase() == "false") {
+            return "rakhsh config: link_encrypt = false is not allowed"
+        }
+        for (key in FORBIDDEN_TOP_KEYS) {
+            if (top.containsKey(key)) {
+                return "rakhsh config: $key is not allowed in a phone entry config"
+            }
+        }
+        if (top["accept_sync"]?.lowercase() == "true") {
+            return "rakhsh config: accept_sync lets the exit open ports on this phone"
+        }
+        if (top["access_log"]?.lowercase() == "true") {
+            return "rakhsh config: access_log records destinations and is not allowed"
+        }
+        if (doc.inbounds.size != 1) {
+            return "rakhsh config: exactly one [[inbound]] is required (found ${doc.inbounds.size})"
+        }
+        val inbound = doc.inbounds[0]
+        val type = inbound["type"]?.lowercase()
+        if (type != "mixed" && type != "socks" && type != "socks5") {
+            return "rakhsh config: inbound type must be \"mixed\""
+        }
+        if (inbound["listen"] != REQUIRED_LISTEN) {
+            return "rakhsh config: inbound listen must be $REQUIRED_LISTEN"
+        }
+        if (!inbound["username"].isNullOrBlank() || !inbound["password"].isNullOrBlank()) {
+            return "rakhsh config: inbound username/password is not supported"
+        }
+        if (top["route.final"]?.lowercase() != "tunnel") {
+            return "rakhsh config: route.final must be \"tunnel\" so traffic cannot leak direct"
+        }
+        val hasTunnelOutbound = doc.outbounds.any {
+            it["type"]?.lowercase() == "tunnel" && it["tag"]?.lowercase() == "tunnel"
+        }
+        if (!hasTunnelOutbound) {
+            return "rakhsh config: needs an [[outbound]] with tag \"tunnel\" and type \"tunnel\""
+        }
+        for (rule in doc.rules) {
+            val outbound = rule["outbound"]?.lowercase()
+            if (outbound != "tunnel" && outbound != "block") {
+                return "rakhsh config: route rules may only use the \"tunnel\" or \"block\" outbound"
+            }
+        }
+        return null
+    }
+
+    /**
+     * [text] rewritten so [route] is the primary link; every other
+     * route stays as a `[[link]]` failover in preference order.
+     * Unchanged when the route is already primary or no longer exists.
+     */
+    fun promote(text: String, route: Route): String {
+        val routes = parseRoutes(text)
+        val selected = routes.firstOrNull { it.key == route.key } ?: return text
+        val primaryRoute = routes.first()
+        if (selected.key == primaryRoute.key) return text
+        val doc = Doc.parse(text)
+        if (selected.carrier == primaryRoute.carrier &&
+            selected.address in doc.backupConnect
+        ) {
+            // Same carrier: swap the primary address with the chosen
+            // backup address inside backup_connect, nothing else moves.
+            val backups = doc.backupConnect.toMutableList()
+            val idx = backups.indexOf(selected.address)
+            if (idx < 0) return text
+            backups[idx] = primaryRoute.address
+            var out = doc.replaceTopValue("tunnel_connect", selected.address)
+                ?: doc.replaceTopValue("connect", selected.address)
+                ?: return text
+            out = Doc.parse(out).replaceBackupConnect(backups) ?: return text
+            return out
+        }
+        val selectedLink = doc.links.firstOrNull {
+            it.values["carrier"]?.value == selected.carrier &&
+                it.values["addr"]?.value == selected.address
+        } ?: return text
+        var out = doc.replaceTopValue("carrier", selected.carrier) ?: return text
+        out = Doc.parse(out).replaceTopValue("tunnel_connect", selected.address)
+            ?: Doc.parse(out).replaceTopValue("connect", selected.address)
+            ?: return text
+        out = Doc.parse(out).removeBackupConnect()
+        // The selected link's overrides move to the top level; the old
+        // primary keeps its own values for any overridden key.
+        val displaced = mutableMapOf<String, String>()
+        for (key in OVERRIDE_KEYS) {
+            val linkEntry = selectedLink.values[key] ?: continue
+            Doc.parse(out).top[key]?.let { displaced[key] = it.rawValue }
+            out = Doc.parse(out).setTopRaw(key, linkEntry.rawValue)
+        }
+        out = Doc.parse(out).removeLinkBlocks()
+        val sb = StringBuilder(out.trimEnd()).append('\n')
+        sb.append("\n[[link]]\n")
+        sb.append("carrier = ").append(quote(primaryRoute.carrier)).append('\n')
+        sb.append("addr = ").append(quote(primaryRoute.address)).append('\n')
+        for ((key, raw) in displaced) {
+            sb.append(key).append(" = ").append(raw).append('\n')
+        }
+        for (addr in doc.backupConnect) {
+            sb.append("\n[[link]]\n")
+            sb.append("carrier = ").append(quote(primaryRoute.carrier)).append('\n')
+            sb.append("addr = ").append(quote(addr)).append('\n')
+        }
+        var skippedSelected = false
+        for (link in doc.links) {
+            val isSelected = !skippedSelected &&
+                link.values["carrier"]?.value == selected.carrier &&
+                link.values["addr"]?.value == selected.address
+            if (isSelected) {
+                skippedSelected = true
+                continue
+            }
+            sb.append('\n').append(link.rawText.trimEnd()).append('\n')
+        }
+        return sb.toString()
+    }
+
+    /** Point the loopback inbound at this run's local SOCKS port. */
+    fun rewriteListenPort(text: String, port: Int): String {
+        require(port in 1024..65535) { "port out of range" }
+        return text.replace(REQUIRED_LISTEN, "127.0.0.1:$port")
+    }
+
+    private fun quote(value: String): String =
+        "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+    private class Entry(val value: String, val rawValue: String, val line: Int)
+
+    private class LinkBlock(
+        val startLine: Int,
+        val endLine: Int,
+        val values: Map<String, Entry>,
+        val rawText: String,
+    )
+
+    private class Doc private constructor(
+        val lines: List<String>,
+        val top: Map<String, Entry>,
+        val backupConnect: List<String>,
+        private val backupLines: IntRange?,
+        val links: List<LinkBlock>,
+        val sections: List<String>,
+        val inbounds: List<Map<String, String>>,
+        val outbounds: List<Map<String, String>>,
+        val rules: List<Map<String, String>>,
+        private val firstSectionLine: Int,
+    ) {
+        fun replaceTopValue(key: String, value: String): String? {
+            val entry = top[key] ?: return null
+            val copy = lines.toMutableList()
+            copy[entry.line] = "$key = ${quote(value)}"
+            return copy.joinToString("\n")
+        }
+
+        fun setTopRaw(key: String, rawValue: String): String {
+            val copy = lines.toMutableList()
+            val entry = top[key]
+            if (entry != null) {
+                copy[entry.line] = "$key = $rawValue"
+            } else {
+                val anchor = top["tunnel_connect"]?.line ?: top["connect"]?.line
+                    ?: top["carrier"]?.line ?: (firstSectionLine - 1)
+                copy.add((anchor + 1).coerceIn(0, copy.size), "$key = $rawValue")
+            }
+            return copy.joinToString("\n")
+        }
+
+        fun replaceBackupConnect(addresses: List<String>): String? {
+            val range = backupLines ?: return null
+            val rendered = "backup_connect = [" +
+                addresses.joinToString(", ") { quote(it) } + "]"
+            val copy = lines.toMutableList()
+            for (i in range.last downTo range.first) copy.removeAt(i)
+            copy.add(range.first, rendered)
+            return copy.joinToString("\n")
+        }
+
+        fun removeBackupConnect(): String {
+            val range = backupLines ?: return lines.joinToString("\n")
+            val copy = lines.toMutableList()
+            for (i in range.last downTo range.first) copy.removeAt(i)
+            return copy.joinToString("\n")
+        }
+
+        fun removeLinkBlocks(): String {
+            if (links.isEmpty()) return lines.joinToString("\n")
+            val drop = BooleanArray(lines.size)
+            for (link in links) {
+                for (i in link.startLine until link.endLine) drop[i] = true
+            }
+            return lines.filterIndexed { i, _ -> !drop[i] }.joinToString("\n")
+        }
+
+        companion object {
+            fun parse(text: String): Doc {
+                val lines = text.split("\n")
+                val top = mutableMapOf<String, Entry>()
+                val links = mutableListOf<LinkBlock>()
+                val sections = mutableListOf<String>()
+                val inbounds = mutableListOf<MutableMap<String, String>>()
+                val outbounds = mutableListOf<MutableMap<String, String>>()
+                val rules = mutableListOf<MutableMap<String, String>>()
+                var backup = listOf<String>()
+                var backupRange: IntRange? = null
+                var firstSection = lines.size
+                var section = ""
+                var linkStart = -1
+                var linkValues = mutableMapOf<String, Entry>()
+                var current: MutableMap<String, String>? = null
+
+                fun closeLink(endExclusive: Int) {
+                    if (linkStart >= 0) {
+                        links += LinkBlock(
+                            linkStart, endExclusive, linkValues.toMap(),
+                            lines.subList(linkStart, endExclusive).joinToString("\n"),
+                        )
+                        linkStart = -1
+                        linkValues = mutableMapOf()
+                    }
+                }
+
+                var i = 0
+                while (i < lines.size) {
+                    val line = stripComment(lines[i]).trim()
+                    if (line.startsWith("[")) {
+                        if (firstSection == lines.size) firstSection = i
+                        closeLink(i)
+                        section = line.trim('[', ']').trim().lowercase()
+                        sections += section
+                        if (section == "link") linkStart = i
+                        current = when (section) {
+                            "inbound" -> mutableMapOf<String, String>().also { inbounds += it }
+                            "outbound" -> mutableMapOf<String, String>().also { outbounds += it }
+                            "route.rule" -> mutableMapOf<String, String>().also { rules += it }
+                            else -> null
+                        }
+                        i++
+                        continue
+                    }
+                    val eq = line.indexOf('=')
+                    if (eq > 0) {
+                        val key = line.substring(0, eq).trim().lowercase()
+                        var raw = line.substring(eq + 1).trim()
+                        if (section.isEmpty() && key == "backup_connect") {
+                            val start = i
+                            while (!raw.contains(']') && i + 1 < lines.size) {
+                                i++
+                                raw += " " + stripComment(lines[i]).trim()
+                            }
+                            backup = Regex("""["']([^"']+)["']""")
+                                .findAll(raw).map { it.groupValues[1] }.toList()
+                            backupRange = start..i
+                        } else {
+                            val entry = Entry(unquote(raw), raw, i)
+                            when {
+                                section.isEmpty() -> if (key !in top) top[key] = entry
+                                section == "link" -> if (key !in linkValues) linkValues[key] = entry
+                                section == "route" && key == "final" ->
+                                    if ("route.final" !in top) top["route.final"] = entry
+                                else -> current?.let { if (key !in it) it[key] = entry.value }
+                            }
+                        }
+                    }
+                    i++
+                }
+                closeLink(lines.size)
+                return Doc(
+                    lines, top, backup, backupRange, links, sections,
+                    inbounds, outbounds, rules, firstSection,
+                )
+            }
+        }
+    }
+
+    private fun stripComment(line: String): String {
+        var inSingle = false
+        var inDouble = false
+        for (i in line.indices) {
+            when (line[i]) {
+                '\'' -> if (!inDouble) inSingle = !inSingle
+                '"' -> if (!inSingle) inDouble = !inDouble
+                '#' -> if (!inSingle && !inDouble) return line.substring(0, i)
+            }
+        }
+        return line
+    }
+
+    private fun unquote(value: String): String {
+        val v = value.trim().trimEnd(',')
+        return if (v.length >= 2 &&
+            ((v.first() == '"' && v.last() == '"') || (v.first() == '\'' && v.last() == '\''))
+        ) {
+            v.substring(1, v.length - 1)
+        } else {
+            v
+        }
     }
 }

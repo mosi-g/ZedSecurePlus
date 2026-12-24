@@ -701,6 +701,7 @@
     <string name="dns_tunnel_socks_user">نام کاربری SOCKS (اختیاری)</string>
     <string name="dns_tunnel_socks_pass">رمز SOCKS (اختیاری)</string>
     <string name="dns_tunnel_transport">ترنسپورت DNS</string>
+    <string name="dns_tunnel_transport_hint">UDP / TCP / DoT / DoH — ‏DoH یعنی DNS روی HTTPS: به‌جای آی‌پی رزالور، سرور DoH انتخاب کن.</string>
     <string name="dns_tunnel_doh_server">سرور DoH</string>
     <string name="dns_tunnel_doh_url">آدرس DoH</string>
     <string name="dns_tunnel_spread">تعداد پخش</string>
@@ -2272,4 +2273,18 @@
     <string name="aether_problem_ech_domain">دامنهٔ ECH باید یک دامنه مثل cloudflare-ech.com باشد</string>
     <string name="aether_problem_final_mask">finalmask باید یک شیء JSON باشد</string>
     <string name="aether_problem_command">دستور هیچ آرگومانی ندارد</string>
+    <string name="account_not_added_tap">اضافه نشده — برای افزودن بزنید</string>
+    <string name="whitedns_add_title">WhiteDNS / Soar</string>
+    <string name="whitedns_hint">لینک اشتراک پنل WhiteDNS را بچسبانید. کانفیگ‌ها دریافت و به‌صورت حساب اضافه می‌شوند؛ به‌روزرسانی همان لینک را دوباره می‌گیرد.</string>
+    <string name="whitedns_link_label">لینک اشتراک</string>
+    <string name="whitedns_fetch_add">دریافت و افزودن</string>
+    <string name="whitedns_fetching">در حال دریافت…</string>
+    <string name="whitedns_failed">کانفیگ‌های WhiteDNS دریافت نشد. لینک را بررسی و دوباره تلاش کنید.</string>
+    <string name="whitedns_added">سرورهای WhiteDNS اضافه شد</string>
+    <string name="rakhsh_add_title">Rakhsh</string>
+    <string name="rakhsh_hint">کانفیگ ورودی mosi VPN (TOML) را بچسبانید. برای هر مسیر (wss و quicv2 و kcp و tcp) یک پروفایل اضافه می‌شود که روی همان مسیر ثابت است و بقیه نقش جایگزین دارند.</string>
+    <string name="rakhsh_config_label">کانفیگ ورودی (TOML)</string>
+    <string name="rakhsh_add_routes">افزودن مسیرها</string>
+    <string name="rakhsh_failed">این کانفیگ ورودی قابل استفاده نبود.</string>
+    <string name="rakhsh_added">مسیرهای Rakhsh اضافه شد</string>
 </resources>

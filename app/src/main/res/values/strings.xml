@@ -440,6 +440,7 @@
     <string name="dns_tunnel_socks_user">SOCKS username (optional)</string>
     <string name="dns_tunnel_socks_pass">SOCKS password (optional)</string>
     <string name="dns_tunnel_transport">DNS transport</string>
+    <string name="dns_tunnel_transport_hint">UDP / TCP / DoT / DoH — DoH is DNS over HTTPS: pick a DoH server instead of resolver IPs.</string>
     <string name="dns_tunnel_doh_server">DoH server</string>
     <string name="dns_tunnel_doh_url">DoH URL</string>
     <string name="dns_tunnel_spread">Spread count</string>
@@ -704,4 +705,8 @@
     <string name="lantern_timeout">Lantern found no working server in time. Check the connection and try again.</string>
     <string name="lantern_failed_reason">Lantern: %1$s</string>
     <string name="lantern_selected_failed">The selected Lantern server did not connect (%1$s). Pick Auto or another server in the profile\'s edit sheet.</string>
+    <string name="rakhsh_missing">The Rakhsh core is not available for this device (arm64 only)</string>
+    <string name="rakhsh_timeout">Rakhsh did not open its local proxy in time. Check the connection and the entry config, then try again.</string>
+    <string name="rakhsh_invalid">The Rakhsh entry config is invalid: %1$s</string>
+    <string name="rakhsh_start_failed">Rakhsh could not start (code %1$d)</string>
 </resources>

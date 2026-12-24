@@ -432,6 +432,7 @@
     <string name="dns_tunnel_socks_user">نام کاربری SOCKS (اختیاری)</string>
     <string name="dns_tunnel_socks_pass">رمز SOCKS (اختیاری)</string>
     <string name="dns_tunnel_transport">ترنسپورت DNS</string>
+    <string name="dns_tunnel_transport_hint">UDP / TCP / DoT / DoH — ‏DoH یعنی DNS روی HTTPS: به‌جای آی‌پی رزالور، سرور DoH انتخاب کن.</string>
     <string name="dns_tunnel_doh_server">سرور DoH</string>
     <string name="dns_tunnel_doh_url">آدرس DoH</string>
     <string name="dns_tunnel_spread">تعداد پخش</string>
@@ -690,4 +691,8 @@
     <string name="lantern_timeout">Lantern در زمان مقرر سرور سالمی پیدا نکرد. اتصال را بررسی کنید و دوباره تلاش کنید.</string>
     <string name="lantern_failed_reason">Lantern: %1$s</string>
     <string name="lantern_selected_failed">سرور انتخاب‌شدهٔ Lantern وصل نشد (%1$s). در صفحهٔ ویرایش پروفایل، «خودکار» یا سرور دیگری را انتخاب کنید.</string>
+    <string name="rakhsh_missing">هستهٔ Rakhsh برای این دستگاه موجود نیست (فقط arm64)</string>
+    <string name="rakhsh_timeout">Rakhsh در زمان مقرر پروکسی محلی‌اش را باز نکرد. اتصال و کانفیگ ورودی را بررسی و دوباره تلاش کنید.</string>
+    <string name="rakhsh_invalid">کانفیگ ورودی Rakhsh معتبر نیست: %1$s</string>
+    <string name="rakhsh_start_failed">Rakhsh نتوانست شروع شود (کد %1$d)</string>
 </resources>

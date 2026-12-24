@@ -1,0 +1,194 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Neo-brutalist: flat surfaces, square corners, 3px ink borders, hard offset
+   shadows. Light and dark are two palettes, not an inversion: the ink flips
+   from near-black to cream and every border and shadow flips with it. */
+:root {
+  --bg: #e7e2d6;
+  --surface: #f8f4ec;
+  --surface-2: #ece6d9;
+  --ink: #131313;
+  --ink-soft: #6b6860;
+  --on-ink: #f8f4ec;
+
+  --blue: #2056bd;
+  --green: #1f8a46;
+  --purple: #7340cc;
+  --amber: #bf6a10;
+  --pink: #cf2f80;
+
+  --good: #1f8a46;
+  --warn: #a9700a;
+  --bad: #c7341c;
+
+  --fill-green: #6fe07c;
+  --fill-yellow: #f4c33c;
+  --fill-red: #ee4b33;
+  --fill-blue: #2563cb;
+  --on-fill: #131313;
+
+  --b: 3px;
+  --sh: 6px;
+}
+
+.dark {
+  --bg: #121212;
+  --surface: #242424;
+  --surface-2: #2f2f2e;
+  --ink: #f6f2e8;
+  --ink-soft: #9a978e;
+  --on-ink: #131313;
+
+  --blue: #4a89e0;
+  --green: #36ab5e;
+  --purple: #9170e8;
+  --amber: #b8820f;
+  --pink: #e05a92;
+
+  --good: #58d07a;
+  --warn: #e0a92a;
+  --bad: #ef6a52;
+}
+
+@theme inline {
+  --color-background: var(--bg);
+  --color-foreground: var(--ink);
+  --color-card: var(--surface);
+  --color-card-2: var(--surface-2);
+  --color-card-foreground: var(--ink);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--ink);
+  --color-primary: var(--ink);
+  --color-primary-foreground: var(--on-ink);
+  --color-secondary: var(--surface-2);
+  --color-secondary-foreground: var(--ink);
+  --color-muted: var(--surface-2);
+  --color-muted-foreground: var(--ink-soft);
+  --color-accent: var(--surface-2);
+  --color-accent-foreground: var(--ink);
+  --color-destructive: var(--bad);
+  --color-border: var(--ink);
+  --color-border-strong: var(--ink);
+  --color-input: var(--surface);
+  --color-ring: var(--ink);
+
+  --color-chart-1: var(--blue);
+  --color-chart-2: var(--green);
+  --color-chart-3: var(--purple);
+  --color-chart-4: var(--amber);
+  --color-chart-5: var(--pink);
+  --color-good: var(--good);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  --radius-3xl: 0px;
+
+  --shadow-2xs: 2px 2px 0 0 var(--ink);
+  --shadow-xs: 3px 3px 0 0 var(--ink);
+  --shadow-sm: 4px 4px 0 0 var(--ink);
+  --shadow-md: 5px 5px 0 0 var(--ink);
+  --shadow-lg: 6px 6px 0 0 var(--ink);
+  --shadow-xl: 8px 8px 0 0 var(--ink);
+  --shadow-2xl: 10px 10px 0 0 var(--ink);
+
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  * {
+    border-color: var(--ink);
+  }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  ::selection {
+    background: var(--fill-yellow);
+    color: #131313;
+  }
+  * {
+    scrollbar-width: auto;
+    scrollbar-color: var(--ink) var(--surface-2);
+  }
+  *::-webkit-scrollbar {
+    width: 14px;
+    height: 14px;
+  }
+  *::-webkit-scrollbar-track {
+    background: var(--surface-2);
+    border-left: var(--b) solid var(--ink);
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--ink);
+    border: 3px solid var(--surface-2);
+  }
+}
+
+@layer components {
+  /* A bordered block with a hard offset shadow — the one gesture the whole
+     panel is built from. */
+  .nb {
+    border: var(--b) solid var(--ink);
+    box-shadow: var(--sh) var(--sh) 0 0 var(--ink);
+  }
+  .nb-sm {
+    border: var(--b) solid var(--ink);
+    box-shadow: 3px 3px 0 0 var(--ink);
+  }
+  .nb-flat {
+    border: var(--b) solid var(--ink);
+  }
+  /* Pressable: lifts on hover, sinks into its own shadow on click. */
+  .nb-press {
+    transition:
+      transform 90ms ease,
+      box-shadow 90ms ease,
+      background-color 90ms ease;
+  }
+  .nb-press:hover:not(:disabled) {
+    transform: translate(-1px, -1px);
+  }
+  .nb-press:active:not(:disabled) {
+    transform: translate(3px, 3px);
+    box-shadow: 0 0 0 0 var(--ink) !important;
+  }
+  .nb-press:disabled {
+    opacity: 0.45;
+  }
+  /* Thick rule between sections. */
+  .nb-rule {
+    border-top: var(--b) solid var(--ink);
+  }
+}
+
+/* A faint dot grid, so the flat background still reads as paper. */
+.app-bg {
+  background-color: var(--bg);
+  background-image: radial-gradient(color-mix(in srgb, var(--ink) 14%, transparent) 1.5px, transparent 1.5px);
+  background-size: 22px 22px;
+  background-position: -1px -1px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.mono-cap {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}

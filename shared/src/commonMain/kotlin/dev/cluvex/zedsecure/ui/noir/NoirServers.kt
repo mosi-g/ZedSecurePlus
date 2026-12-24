@@ -112,6 +112,7 @@ import dev.cluvex.zedsecure.ui.platform.LocalPlatform
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 import dev.cluvex.zedsecure.ui.platform.onSecondaryClick
 import dev.cluvex.zedsecure.ui.platform.rememberAppSheetState
+import dev.cluvex.zedsecure.ui.servers.accountNotAddedSubtitle
 import dev.cluvex.zedsecure.ui.servers.accountSubtitle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -895,6 +896,8 @@ fun NoirServersAddSheet(
     onProxyChain: () -> Unit,
     onCrossChain: () -> Unit,
     onSubscription: () -> Unit,
+    onWhiteDns: () -> Unit = {},
+    onRakhsh: () -> Unit = {},
 ) {
     val platform = LocalPlatform.current
     val free = stringResource(Res.string.add_free_badge)
@@ -943,20 +946,38 @@ fun NoirServersAddSheet(
                         )
                     }
                 }
-                val lantern = accounts.filter { it.isLantern }
-                if (lantern.isEmpty()) {
+                val whiteDns = accounts.filter { it.isWhiteDns }
+                if (whiteDns.isEmpty()) {
                     add(
                         NoirServersAddEntry(
-                            GlassIcons.Sparkles, Res.string.lantern_add_title, onLantern,
-                            subtitle = stringResource(Res.string.lantern_not_added), free = true,
+                            GlassIcons.Antenna, Res.string.whitedns_add_title, onWhiteDns,
+                            subtitle = accountNotAddedSubtitle(),
                         ),
                     )
                 } else {
-                    lantern.forEach { account ->
+                    whiteDns.forEach { account ->
                         add(
                             NoirServersAddEntry(
-                                GlassIcons.Sparkles, Res.string.lantern_add_title, { onAccount(account) },
-                                subtitle = accountSubtitle(account), free = true,
+                                GlassIcons.Antenna, Res.string.whitedns_add_title, { onAccount(account) },
+                                subtitle = accountSubtitle(account),
+                            ),
+                        )
+                    }
+                }
+                val rakhsh = accounts.filter { it.isRakhsh }
+                if (rakhsh.isEmpty()) {
+                    add(
+                        NoirServersAddEntry(
+                            GlassIcons.Bolt, Res.string.rakhsh_add_title, onRakhsh,
+                            subtitle = accountNotAddedSubtitle(),
+                        ),
+                    )
+                } else {
+                    rakhsh.forEach { account ->
+                        add(
+                            NoirServersAddEntry(
+                                GlassIcons.Bolt, Res.string.rakhsh_add_title, { onAccount(account) },
+                                subtitle = accountSubtitle(account),
                             ),
                         )
                     }
@@ -972,6 +993,7 @@ fun NoirServersAddSheet(
                 if (platform.supportsQrScan) add(NoirServersAddEntry(GlassIcons.QrFill, Res.string.servers_add_scan_qr, onScanQr))
                 add(NoirServersAddEntry(GlassIcons.Qr, Res.string.servers_add_scan_image, onScanQrImage))
                 add(NoirServersAddEntry(GlassIcons.Pencil, Res.string.servers_add_manual, onManual))
+                add(NoirServersAddEntry(GlassIcons.Sparkles, Res.string.lantern_add_title, onLantern, free = true))
                 add(NoirServersAddEntry(GlassIcons.Code, Res.string.servers_add_custom, onCustom))
             },
         )

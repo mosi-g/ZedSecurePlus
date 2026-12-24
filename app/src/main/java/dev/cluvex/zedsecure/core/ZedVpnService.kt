@@ -67,6 +67,8 @@ class ZedVpnService : VpnService() {
     private var ssh: SshController? = null
     private var sniSpoof: SniSpoofController? = null
     private var wsTunnel: WsTunnelController? = null
+    @Volatile private var rakhshStarted = false
+    private var rakhshConfigFile: java.io.File? = null
 
     @Volatile
     private var sniSpoofEdge: String? = null
@@ -366,6 +368,7 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_AETHER -> startAether(configJson, descriptor, tunMtu)
             VpnManager.KIND_LANTERN -> startLantern(descriptor, tunMtu, lanternTagOf(configJson))
             VpnManager.KIND_WSTUNNEL -> startWsTunnel(configJson, socksPort, descriptor, tunMtu)
+            StartPlanner.KIND_RAKHSH -> startRakhsh(configJson, descriptor, tunMtu)
             else -> startXray(configJson, socksPort, descriptor, tunMtu)
         }
     }
@@ -564,6 +567,11 @@ class ZedVpnService : VpnService() {
             maxListenPort = LocalPorts.DNS_TUNNEL_MAX,
             pool = pool,
             poolFullVerification = appSettings.dnsPoolFullVerification,
+            // Process cores (soar/cottendns/slipstream/noizdns) exec
+            // from nativeLibraryDir and keep generated configs under
+            // filesDir/dnscore; dnstt/vaydns ignore both (zeddns AAR).
+            nativeLibDir = java.io.File(applicationInfo.nativeLibraryDir),
+            workDir = java.io.File(filesDir, "dnscore"),
         )
         dnsTunnel = controller
         val port = controller.start()
@@ -755,6 +763,7 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_SSH -> startSsh(configJson, null, mtu, settings)
             VpnManager.KIND_AETHER -> startAether(configJson, null, mtu)
             VpnManager.KIND_LANTERN -> startLantern(null, mtu, lanternTagOf(configJson))
+            StartPlanner.KIND_RAKHSH -> startRakhsh(configJson, null, mtu)
         }
     }
 
@@ -991,6 +1000,113 @@ class ZedVpnService : VpnService() {
         }
     }
 
+    /**
+     * Rakhsh (mosi VPN) on its embedded JNI core (librakhsh_jni.so,
+     * native/rakhsh-jni): the profile's entry TOML is written to a
+     * private runtime file with its route promoted to primary (the
+     * other routes stay as failover links) and the loopback mixed
+     * inbound moved to this run's SOCKS port, then the core is started
+     * on that file and the TUN bridged onto its SOCKS port through the
+     * usual routing front once traffic provably flows. A missing core
+     * is an explicit error, never a fake connection.
+     */
+    private fun startRakhsh(configJson: String, descriptor: ParcelFileDescriptor?, tunMtu: Int) {
+        val wrapper = runCatching { JSONObject(configJson) }.getOrNull()
+        val toml = wrapper?.optString("toml").orEmpty()
+        val carrier = wrapper?.optString("carrier").orEmpty()
+        val address = wrapper?.optString("address").orEmpty()
+        if (toml.isBlank() || carrier.isBlank() || address.isBlank()) {
+            VpnManager.onError(getString(R.string.config_invalid)); stopEverything(); return
+        }
+        if (!RakhshNativeBridge.isSupported(this)) {
+            VpnManager.onError(getString(R.string.rakhsh_missing)); stopEverything(); return
+        }
+        advance(VpnNotifications.Stage.Engine)
+        val mark = startMark
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            // LocalPorts has no Rakhsh slot yet; 10930 sits clear of
+            // Lantern's 10920/10921 and the picker walks up if taken.
+            val port = LocalPortPicker.pick(10930)
+            val runtime = try {
+                val dir = java.io.File(filesDir, "rakhsh").apply { mkdirs() }
+                val file = java.io.File(dir, "entry.runtime.toml")
+                val effective = dev.cluvex.zedsecure.data.config.RakhshToml.rewriteListenPort(
+                    dev.cluvex.zedsecure.data.config.RakhshToml.promote(
+                        toml,
+                        dev.cluvex.zedsecure.data.config.RakhshToml.Route(carrier, address),
+                    ),
+                    port,
+                )
+                file.writeText(effective, Charsets.UTF_8)
+                // Owner-only: the runtime copy holds the tunnel secrets.
+                file.setReadable(false, false); file.setReadable(true, true)
+                file.setWritable(false, false); file.setWritable(true, true)
+                file
+            } catch (e: Exception) {
+                Log.e(TAG, "rakhsh runtime config could not be written", e)
+                null
+            }
+            if (runtime == null) {
+                VpnManager.onError(getString(R.string.rakhsh_invalid, "runtime config"))
+                stopEverything(); return@launch
+            }
+            rakhshConfigFile = runtime
+            if (stopRequests.get() != mark) {
+                runCatching { runtime.delete() }
+                return@launch
+            }
+            val rc = RakhshNativeBridge.start(runtime.absolutePath)
+            if (rc != 0) {
+                Log.e(TAG, "rakhsh core refused to start (code $rc)")
+                VpnManager.onError(
+                    if (rc == RakhshNativeBridge.LOAD_FAILED) {
+                        getString(R.string.rakhsh_missing)
+                    } else {
+                        getString(R.string.rakhsh_start_failed, rc)
+                    },
+                )
+                stopEverything(); return@launch
+            }
+            rakhshStarted = true
+            if (!awaitRakhshReady(port, mark)) {
+                if (stopRequests.get() != mark) return@launch
+                VpnManager.onError(getString(R.string.rakhsh_timeout))
+                stopEverything(); return@launch
+            }
+            if (stopRequests.get() != mark || !rakhshStarted) return@launch
+            bridgeEngine(descriptor, port, tunMtu, udp = true)
+        }
+    }
+
+    /**
+     * Waits until the core's SOCKS port provably carries traffic (the
+     * inbound can open before a lane is up), like Lantern's readiness
+     * proof. False on timeout or when this session was superseded.
+     */
+    private fun awaitRakhshReady(port: Int, mark: Int): Boolean {
+        val end = System.currentTimeMillis() + RAKHSH_READY_BUDGET_MS
+        while (System.currentTimeMillis() < end) {
+            if (stopRequests.get() != mark) return false
+            val accepting = runCatching {
+                java.net.Socket().use {
+                    it.connect(java.net.InetSocketAddress("127.0.0.1", port), 300)
+                }
+            }.isSuccess
+            if (accepting && TunnelReadiness.verify(port, timeoutMs = 6_000)) return true
+            runCatching { Thread.sleep(1_000) }
+        }
+        return false
+    }
+
+    private fun stopRakhsh() {
+        if (rakhshStarted) {
+            rakhshStarted = false
+            RakhshNativeBridge.stop()
+        }
+        rakhshConfigFile?.let { runCatching { it.delete() } }
+        rakhshConfigFile = null
+    }
+
     private fun startPsiphon(configJson: String, descriptor: ParcelFileDescriptor?, tunMtu: Int) {
         val socksPort = java.util.concurrent.atomic.AtomicInteger(0)
         val bridged = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -1148,6 +1264,7 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_AETHER -> "Aether"
             VpnManager.KIND_LANTERN -> "Lantern"
             VpnManager.KIND_WSTUNNEL -> "WStunnel"
+            StartPlanner.KIND_RAKHSH -> "Rakhsh"
 
             VpnManager.KIND_CROSS_CHAIN ->
                 "${engineLabel(crossInnerKind)} → ${engineLabel(crossOuterKind)}"
@@ -1164,6 +1281,7 @@ class ZedVpnService : VpnService() {
         VpnManager.KIND_SSH -> "SSH"
         VpnManager.KIND_AETHER -> "Aether"
         VpnManager.KIND_LANTERN -> "Lantern"
+        StartPlanner.KIND_RAKHSH -> "Rakhsh"
         else -> "Xray"
     }
 
@@ -1709,6 +1827,7 @@ class ZedVpnService : VpnService() {
         ssh?.stop(); ssh = null
         sniSpoof?.stop(); sniSpoof = null
         wsTunnel?.stop(); wsTunnel = null
+        stopRakhsh()
         openConnect?.stop(); openConnect = null
         singBox?.stop(); singBox = null
         outerPsiphon?.stop(); outerPsiphon = null
@@ -2193,6 +2312,8 @@ class ZedVpnService : VpnService() {
                         maxListenPort = LocalPorts.DNS_TUNNEL_MAX,
                         pool = dnsPoolOf(settings),
                         poolFullVerification = settings.dnsPoolFullVerification,
+                        nativeLibDir = java.io.File(applicationInfo.nativeLibraryDir),
+                        workDir = java.io.File(filesDir, "dnscore"),
                     )
                     outerDnsTunnel = c
                     onReady(c.start())
@@ -2245,6 +2366,8 @@ class ZedVpnService : VpnService() {
                         maxListenPort = LocalPorts.DNS_TUNNEL_MAX,
                         pool = dnsPoolOf(settings),
                         poolFullVerification = settings.dnsPoolFullVerification,
+                        nativeLibDir = java.io.File(applicationInfo.nativeLibraryDir),
+                        workDir = java.io.File(filesDir, "dnscore"),
                         upstreamSocks = "127.0.0.1:$carrierPort",
                         upstreamSocksUser = "",
                         upstreamSocksPass = "",
@@ -2380,6 +2503,8 @@ class ZedVpnService : VpnService() {
 
         private const val TOR_BOOTSTRAP_TIMEOUT_MS = 120_000L
 
+        private const val RAKHSH_READY_BUDGET_MS = 60_000L
+
         private const val SNISPOOF_PORT = LocalPorts.SNI_SPOOF
         private const val MTU = 1500
 
@@ -2393,4 +2518,42 @@ class ZedVpnService : VpnService() {
             "208.0.0.0/4", "240.0.0.0/4",
         )
     }
+}
+
+/**
+ * JNI bridge to the embedded Rakhsh entry (librakhsh_jni.so, built
+ * from native/rakhsh-jni by tools/get-cores.sh, arm64 only). The
+ * native side keeps one runtime: [start] returns 0 when it started,
+ * a negative code when it refused (already running, bad config path),
+ * and [LOAD_FAILED] when the library is absent/unloadable on this
+ * device, which the planner/service report as "core unavailable".
+ */
+object RakhshNativeBridge {
+    const val LOAD_FAILED = -100
+
+    @Volatile private var loaded: Boolean? = null
+
+    fun isSupported(context: Context): Boolean =
+        java.io.File(context.applicationInfo.nativeLibraryDir, "librakhsh_jni.so")
+            .let { it.isFile && it.canExecute() }
+
+    private fun ensureLoaded(): Boolean {
+        loaded?.let { return it }
+        val ok = runCatching { System.loadLibrary("rakhsh_jni") }.isSuccess
+        loaded = ok
+        return ok
+    }
+
+    /** 0 = entry runtime started, negative = failure. */
+    fun start(configPath: String): Int =
+        if (!ensureLoaded()) LOAD_FAILED
+        else runCatching { nativeStart(configPath) }.getOrDefault(LOAD_FAILED)
+
+    fun stop() {
+        if (loaded == true) runCatching { nativeStop() }
+    }
+
+    private external fun nativeStart(configPath: String): Int
+
+    private external fun nativeStop(): Int
 }
