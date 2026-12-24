@@ -880,6 +880,7 @@ fun NoirServersAddSheet(
     onMasterDns: () -> Unit,
     onOpenConnect: () -> Unit,
     onIkev2: () -> Unit,
+    onWsTunnel: () -> Unit,
     onTor: () -> Unit,
     onSsh: () -> Unit,
     onWarp: () -> Unit,
@@ -935,6 +936,7 @@ fun NoirServersAddSheet(
             listOf(
                 NoirServersAddEntry(GlassIcons.LockShield, Res.string.openconnect_add_title, onOpenConnect),
                 NoirServersAddEntry(GlassIcons.Lock, Res.string.ikev2_add_title, onIkev2),
+                NoirServersAddEntry(GlassIcons.Globe, Res.string.wstunnel_add_title, onWsTunnel),
             ),
         )
         ServersAddGroup(

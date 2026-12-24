@@ -66,6 +66,7 @@ class ZedVpnService : VpnService() {
     private var outerLantern: LanternController? = null
     private var ssh: SshController? = null
     private var sniSpoof: SniSpoofController? = null
+    private var wsTunnel: WsTunnelController? = null
 
     @Volatile
     private var sniSpoofEdge: String? = null
@@ -364,7 +365,38 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_CROSS_CHAIN -> startCrossChain(configJson, descriptor, tunMtu, settings)
             VpnManager.KIND_AETHER -> startAether(configJson, descriptor, tunMtu)
             VpnManager.KIND_LANTERN -> startLantern(descriptor, tunMtu, lanternTagOf(configJson))
+            VpnManager.KIND_WSTUNNEL -> startWsTunnel(configJson, socksPort, descriptor, tunMtu)
             else -> startXray(configJson, socksPort, descriptor, tunMtu)
+        }
+    }
+
+    private fun startWsTunnel(configJson: String, socksPort: Int, descriptor: ParcelFileDescriptor, tunMtu: Int) {
+        scope.launch {
+            val wrapper = runCatching { JSONObject(configJson) }.getOrNull()
+            val xray = wrapper?.optJSONObject("xray")
+            val wsJson = wrapper?.optJSONObject("ws")?.toString()
+            val settings = wsJson?.let {
+                runCatching {
+                    kotlinx.serialization.json.Json.decodeFromString(
+                        dev.cluvex.zedsecure.domain.config.WsTunnelProfile.serializer(), it,
+                    )
+                }.getOrNull()
+            }
+            if (xray == null || settings == null) {
+                VpnManager.onError(getString(R.string.wstunnel_missing))
+                stopEverything(); return@launch
+            }
+            val controller = WsTunnelController(this@ZedVpnService)
+            wsTunnel = controller
+            advance(VpnNotifications.Stage.Engine)
+            val ready = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                controller.start(settings) && controller.awaitListening()
+            }
+            if (!ready) {
+                VpnManager.onError(getString(R.string.wstunnel_failed))
+                stopEverything(); return@launch
+            }
+            startXray(xray.toString(), socksPort, descriptor, tunMtu)
         }
     }
 
@@ -1115,6 +1147,7 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_SNISPOOF -> "Xray · SNI"
             VpnManager.KIND_AETHER -> "Aether"
             VpnManager.KIND_LANTERN -> "Lantern"
+            VpnManager.KIND_WSTUNNEL -> "WStunnel"
 
             VpnManager.KIND_CROSS_CHAIN ->
                 "${engineLabel(crossInnerKind)} → ${engineLabel(crossOuterKind)}"
@@ -1675,6 +1708,7 @@ class ZedVpnService : VpnService() {
         outerLantern?.stop(); outerLantern = null
         ssh?.stop(); ssh = null
         sniSpoof?.stop(); sniSpoof = null
+        wsTunnel?.stop(); wsTunnel = null
         openConnect?.stop(); openConnect = null
         singBox?.stop(); singBox = null
         outerPsiphon?.stop(); outerPsiphon = null

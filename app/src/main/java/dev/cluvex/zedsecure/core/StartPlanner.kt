@@ -76,6 +76,9 @@ class StartPlanner(context: Context) {
         if (profile.isLantern && !LanternController.isSupported(appContext)) {
             return Plan.Failure(appContext.getString(R.string.lantern_missing))
         }
+        if (profile.isWsTunnel && !WsTunnelController.isSupported(appContext)) {
+            return Plan.Failure(appContext.getString(R.string.wstunnel_missing))
+        }
         val kind = if (aetherChain != null) VpnManager.KIND_CROSS_CHAIN else engineKindOf(profile)
         val configJson = try {
             when {
@@ -155,6 +158,7 @@ class StartPlanner(context: Context) {
         profile.isSingBoxConfig -> VpnManager.KIND_SINGBOX
         profile.isAether -> VpnManager.KIND_AETHER
         profile.isLantern -> VpnManager.KIND_LANTERN
+        profile.isWsTunnel -> VpnManager.KIND_WSTUNNEL
         else -> VpnManager.KIND_XRAY
     }
 
@@ -183,6 +187,22 @@ class StartPlanner(context: Context) {
             return kotlinx.serialization.json.Json.encodeToString(
                 ProfileSource.Lantern.serializer(), it,
             )
+        }
+        profile.wsTunnelSettings()?.let { ws ->
+            // Wrapper like SNI spoof: the xray/sing-box config (OpenVPN
+            // dialing the local proxy port) plus the sidecar settings.
+            val geoReady = GeoAssetsRepository(appContext).allPresent()
+            val xray = profile.toXrayConfigJson(
+                settingsRepository.settings.value.buildOptions(geoReady, carrier),
+            )
+            return org.json.JSONObject().apply {
+                put("xray", org.json.JSONObject(xray))
+                put("ws", org.json.JSONObject(
+                    kotlinx.serialization.json.Json.encodeToString(
+                        dev.cluvex.zedsecure.domain.config.WsTunnelProfile.serializer(), ws,
+                    ),
+                ))
+            }.toString()
         }
         profile.aetherSettings()?.let {
             return kotlinx.serialization.json.Json.encodeToString(

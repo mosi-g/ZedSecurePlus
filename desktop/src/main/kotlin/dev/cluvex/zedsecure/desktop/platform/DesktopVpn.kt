@@ -118,6 +118,8 @@ object DesktopVpn {
                 VpnManager.onError("SNI spoofing needs a rooted Android device; it is not available on desktop yet")
             profile.isLantern ->
                 VpnManager.onError("Lantern is not available on desktop yet")
+            profile.isWsTunnel ->
+                VpnManager.onError("WS tunnel is not available on desktop yet")
             profile.ikev2Settings() != null -> startIkev2(profile.name, profile.ikev2Settings()!!)
             profile.openConnectSettings() != null -> startOpenConnect(profile.name, profile.openConnectSettings()!!)
             profile.psiphonSettings() != null -> startPsiphon(profile.name, profile.psiphonSettings()!!)

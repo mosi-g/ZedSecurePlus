@@ -383,6 +383,7 @@ fun ServersScreen(
     var showMasterDns by remember { mutableStateOf(false) }
     var showOpenConnect by remember { mutableStateOf(false) }
     var showIkev2 by remember { mutableStateOf(false) }
+    var showWsTunnel by remember { mutableStateOf(false) }
     var showSsh by remember { mutableStateOf(false) }
     var showSniSpoof by remember { mutableStateOf(false) }
     var showProxyChain by remember { mutableStateOf(false) }
@@ -1744,6 +1745,10 @@ fun ServersScreen(
                 showAddSheet = false
                 showIkev2 = true
             },
+            onWsTunnel = {
+                showAddSheet = false
+                showWsTunnel = true
+            },
             onTor = {
                 showAddSheet = false
                 showTor = true
@@ -1840,6 +1845,17 @@ fun ServersScreen(
             onSave = { name, settings ->
                 showIkev2 = false
                 repository.addIkev2(settings, name)
+                onServerActivated()
+            },
+        )
+    }
+
+    if (showWsTunnel) {
+        WsTunnelSheet(
+            onDismiss = { showWsTunnel = false },
+            onSave = { name, settings ->
+                showWsTunnel = false
+                repository.addWsTunnel(settings, name)
                 onServerActivated()
             },
         )
@@ -2751,6 +2767,7 @@ private fun AddServerSheet(
     onMasterDns: () -> Unit,
     onOpenConnect: () -> Unit,
     onIkev2: () -> Unit,
+    onWsTunnel: () -> Unit,
     onTor: () -> Unit,
     onSsh: () -> Unit,
     onWarp: () -> Unit,
@@ -2762,14 +2779,14 @@ private fun AddServerSheet(
     if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
         dev.cluvex.zedsecure.ui.noir.NoirServersAddSheet(
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onDnsTunnel,
-            onMasterDns, onOpenConnect, onIkev2, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
+            onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
         )
         return
     }
     if (dev.cluvex.zedsecure.ui.glass.Glass.active) {
         GlassAddServerSheet(
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onDnsTunnel,
-            onMasterDns, onOpenConnect, onIkev2, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
+            onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
         )
         return
     }
@@ -2829,6 +2846,7 @@ private fun AddServerSheet(
             OptionGroup(Res.string.add_group_vpn)
             Option(Res.drawable.ic_lock, Res.string.openconnect_add_title, onOpenConnect)
             Option(Res.drawable.ic_lock, Res.string.ikev2_add_title, onIkev2)
+            Option(Res.drawable.ic_public, Res.string.wstunnel_add_title, onWsTunnel)
 
             OptionGroup(Res.string.add_group_chains)
             Option(Res.drawable.ic_add_link, Res.string.proxychain_add_title, onProxyChain)
@@ -2856,6 +2874,7 @@ private fun GlassAddServerSheet(
     onMasterDns: () -> Unit,
     onOpenConnect: () -> Unit,
     onIkev2: () -> Unit,
+    onWsTunnel: () -> Unit,
     onTor: () -> Unit,
     onSsh: () -> Unit,
     onWarp: () -> Unit,
@@ -2902,6 +2921,7 @@ private fun GlassAddServerSheet(
         dev.cluvex.zedsecure.ui.glass.GlassSheetGroup(stringResource(Res.string.add_group_vpn)) {
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.openconnect_add_title), ios.indigo(false), icons.LockShield, onOpenConnect)
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.ikev2_add_title), ios.blue(false), icons.Lock, onIkev2)
+            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.wstunnel_add_title), ios.teal(false), icons.Globe, onWsTunnel)
         }
         dev.cluvex.zedsecure.ui.glass.GlassSheetGroup(stringResource(Res.string.add_group_chains)) {
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.proxychain_add_title), ios.mint(false), icons.Link, onProxyChain)

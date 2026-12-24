@@ -93,6 +93,10 @@ sealed interface ProfileSource {
     @Serializable
     @SerialName("aether")
     data class Aether(val settings: AetherProfile) : ProfileSource
+
+    @Serializable
+    @SerialName("ws_tunnel")
+    data class WsTunnel(val settings: WsTunnelProfile) : ProfileSource
 }
 
 @Serializable
@@ -151,6 +155,10 @@ data class VpnProfile(
     val isSingBoxConfig: Boolean get() = source is ProfileSource.SingBoxConfig
 
     val isAether: Boolean get() = source is ProfileSource.Aether
+
+    val isWsTunnel: Boolean get() = source is ProfileSource.WsTunnel
+
+    fun wsTunnelSettings(): WsTunnelProfile? = (source as? ProfileSource.WsTunnel)?.settings
 
     fun aetherSettings(): AetherProfile? = (source as? ProfileSource.Aether)?.settings
 
@@ -278,6 +286,7 @@ data class VpnProfile(
         is ProfileSource.SingBoxConfig -> src.json
 
         is ProfileSource.Aether -> AetherLink.build(name, src.settings)
+        is ProfileSource.WsTunnel -> null
     }
 
     fun toXrayConfigJson(
@@ -341,6 +350,12 @@ data class VpnProfile(
         }
 
         is ProfileSource.Aether -> throw IllegalStateException("Aether profiles run on the Aether engine")
+        is ProfileSource.WsTunnel -> XrayJsonBuilder.buildSingBox(
+            fragment = src.settings.ovpnFragment,
+            carrier = name,
+            options = options,
+            forSpeedtest = forSpeedtest,
+        )
 
         is ProfileSource.SniSpoof -> if (CustomConfig.looksLikeCustomJson(src.settings.link)) {
             XrayJsonBuilder.normalizeRawJson(
@@ -628,6 +643,23 @@ data class VpnProfile(
             addedAt = addedAt,
         )
 
+
+        fun fromWsTunnel(
+            settings: WsTunnelProfile,
+            id: String,
+            addedAt: Long,
+            name: String,
+        ): VpnProfile = VpnProfile(
+            id = id,
+            name = name.ifBlank { if (settings.isStealth) "Stealth" else "WStunnel" },
+            protocol = if (settings.isStealth) "STEALTH" else "WSTUNNEL",
+            address = settings.serverHost,
+            port = settings.serverPort,
+            transportLabel = if (settings.isStealth) "OpenVPN · Stealth" else "OpenVPN · WStunnel",
+            source = ProfileSource.WsTunnel(settings),
+            addedAt = addedAt,
+        )
+
         fun engineLabelOf(source: ProfileSource): String = when (val src = source) {
             is ProfileSource.SingBox, is ProfileSource.SingBoxConfig -> ENGINE_SINGBOX
             is ProfileSource.Link -> if (SingBoxLinks.handles(src.link)) ENGINE_SINGBOX else ENGINE_XRAY
@@ -645,6 +677,7 @@ data class VpnProfile(
             is ProfileSource.Sealed -> sealedEngineLabel(src.zsxBase64)
             is ProfileSource.RawJson, is ProfileSource.ProxyChain -> ENGINE_XRAY
             is ProfileSource.Aether -> ENGINE_AETHER
+            is ProfileSource.WsTunnel -> if (src.settings.isStealth) "Stealth" else "WStunnel"
         }
 
         private val sealedLabels = ConcurrentMap<String, String>()

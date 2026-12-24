@@ -885,6 +885,14 @@
     <string name="openconnect_token_secret">Token secret</string>
     <string name="openconnect_disable_dtls">Disable DTLS</string>
     <string name="ikev2_add_title">Add IKEv2/IPsec</string>
+    <string name="wstunnel_add_title">Add WS tunnel</string>
+    <string name="wstunnel_hint">OpenVPN TCP wrapped in WebSocket (WStunnel) or TLS (Stealth), for heavily filtered networks. Paste the OpenVPN config; it will dial through the local WS tunnel proxy.</string>
+    <string name="wstunnel_mode">Mode</string>
+    <string name="wstunnel_server">Server (host or IP)</string>
+    <string name="wstunnel_port">Port</string>
+    <string name="wstunnel_ovpn">OpenVPN config (.ovpn text)</string>
+    <string name="wstunnel_invalid">Check the server, port and OpenVPN config, then try again.</string>
+
 
     <string name="proxychain_add_title">Proxy chain</string>
     <string name="proxychain_desc">Route through several servers in order. Traffic enters the first hop and leaves through the last (the exit).</string>

@@ -77,6 +77,7 @@ object VpnManager {
     const val KIND_AETHER = "aether"
 
     const val KIND_LANTERN = "lantern"
+    const val KIND_WSTUNNEL = "ws_tunnel"
 
     fun onStarting(remark: String) {
         activeSocksPort = null

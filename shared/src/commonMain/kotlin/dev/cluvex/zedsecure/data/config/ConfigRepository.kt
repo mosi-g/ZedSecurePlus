@@ -709,7 +709,9 @@ class ConfigRepository(private val store: KeyValueStore) {
         // relays UDP (carrierRelaysUdp), so the WireGuard inner dials
         // through it exactly as the old visible cross-chain did.
         val windscribe = dev.cluvex.zedsecure.domain.config.WindscribeMeta.parse(profile.note)
-        if (windscribe != null && windscribe.overAether && !profile.isAether && !profile.isCrossChain) {
+        // WStunnel/Stealth always dial direct: the wstunnel core takes
+        // no upstream proxy, and the wrapper itself is the bypass.
+        if (windscribe != null && windscribe.overAether && !profile.isAether && !profile.isCrossChain && !profile.isWsTunnel) {
             val outer = aetherCarrierFor(profile, syntheticId = "windscribe-aether-carrier")
             return AetherShape.Chained(inner = profile, outer = outer)
         }
@@ -1121,6 +1123,29 @@ class ConfigRepository(private val store: KeyValueStore) {
         return profile
     }
 
+    /** Adds/edits a manual WS tunnel (WStunnel/Stealth) profile. */
+    fun addWsTunnel(
+        settings: dev.cluvex.zedsecure.domain.config.WsTunnelProfile,
+        name: String,
+        id: String? = null,
+    ): VpnProfile {
+        val existing = id?.let { profile(it) }
+        val profile = VpnProfile.fromWsTunnel(
+            settings = settings,
+            id = existing?.id ?: newId(),
+            addedAt = existing?.addedAt ?: currentTimeMillis(),
+            name = name,
+        ).let { carryOver(existing, it) }
+        _profiles.value = if (existing != null) {
+            _profiles.value.map { if (it.id == profile.id) profile else it }
+        } else {
+            listOf(profile) + _profiles.value
+        }
+        persistProfiles()
+        if (_activeId.value == null) setActive(profile.id)
+        return profile
+    }
+
     /**
      * Windscribe lands as ONE plain WireGuard link profile (the account
      * login already happened in the sheet; no password or session is
@@ -1241,6 +1266,12 @@ class ConfigRepository(private val store: KeyValueStore) {
                     val server = SingBoxJson.servers(fragment).firstOrNull() ?: return@mapNotNull null
                     VpnProfile.fromSingBox(server, old?.id ?: newId(), old?.addedAt ?: now, subId, entry.name)
                 }
+                entry.wsTunnel != null -> VpnProfile.fromWsTunnel(
+                    settings = entry.wsTunnel,
+                    id = old?.id ?: newId(),
+                    addedAt = old?.addedAt ?: now,
+                    name = entry.name,
+                ).copy(subscriptionId = subId)
                 entry.ikev2 != null -> VpnProfile.fromIkev2(
                     settings = entry.ikev2,
                     id = old?.id ?: newId(),

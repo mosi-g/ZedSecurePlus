@@ -300,3 +300,17 @@ over a local SOCKS5 port and its command line. It is not linked into the app.
 Only the `aether` binary is taken from the upstream archive; its `pt/`
 transports are not shipped. The corresponding source is the pinned release
 above; the full license text is in that repository's LICENSE file.
+
+Windscribe wstunnel
+-------------------
+Source: https://github.com/Windscribe/wstunnel (commit pinned in
+tools/get-cores.sh)
+License: GPL-3.0
+
+Built unmodified in CI and shipped as `libwstunnel.so` in
+`app/src/main/jniLibs/arm64-v8a/` on Android: a standalone executable
+the app runs as a separate process (the WStunnel/Stealth proxy for
+OpenVPN TCP) and talks to only over a local TCP port and its command
+line. It is not linked into the app. The corresponding source is the
+pinned commit above; the full license text is in that repository's
+LICENSE file.

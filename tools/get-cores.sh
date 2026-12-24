@@ -251,6 +251,52 @@ build_lantern() {
   ls -lh "$dest/liblantern.so"
 }
 
+# --- WS tunnel (Windscribe wstunnel) -------------------------------------
+# libwstunnel.so is built from source: Windscribe's open-source wstunnel
+# proxy (GPL-3.0) at a pinned commit, the same core the official client
+# ships for its WStunnel (type 1) and Stealth (type 2) protocols.
+# arm64-v8a only, like Lantern; other ABIs ship without it and the app
+# reports WS tunnel unavailable there.
+WSTUNNEL_COMMIT=fb08ad73656a94c00247ae213506de751e46592f
+
+build_wstunnel() {
+  local jni=$1 dest="$1/arm64-v8a"
+  mkdir -p "$dest"
+  local abi
+  for abi in armeabi-v7a x86 x86_64; do
+    rm -f "$jni/$abi/libwstunnel.so"
+  done
+  local cached="$CACHE/wstunnel/$WSTUNNEL_COMMIT"
+  if [ -s "$cached/libwstunnel.so" ]; then
+    cp "$cached/libwstunnel.so" "$dest/libwstunnel.so"
+    echo "wstunnel: reusing cached libwstunnel.so for $WSTUNNEL_COMMIT"
+    return 0
+  fi
+  local go
+  go=$(go_bin)
+  echo "wstunnel: building Windscribe/wstunnel $WSTUNNEL_COMMIT with $("$go" version)"
+  local work="$CACHE/wstunnel/work" src="$CACHE/wstunnel/work/wstunnel"
+  rm -rf "$work"
+  mkdir -p "$src"
+  git -C "$src" init -q
+  git -C "$src" remote add origin https://github.com/Windscribe/wstunnel.git
+  git -C "$src" fetch -q --depth 1 origin "$WSTUNNEL_COMMIT"
+  git -C "$src" checkout -q --detach FETCH_HEAD
+  mkdir -p "$cached"
+  local out="$cached/libwstunnel.so"
+  rm -f "$out"
+  export GOPATH="$CACHE/wstunnel/gopath" GOCACHE="$CACHE/wstunnel/gocache"
+  export GOTMPDIR="$CACHE/wstunnel/gotmp"
+  mkdir -p "$GOTMPDIR"
+  export GOTOOLCHAIN=local GOFLAGS=-mod=mod
+  export GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" GOSUMDB="${GOSUMDB:-off}"
+  (cd "$src" && CGO_ENABLED=0 GOOS=android GOARCH=arm64 "$go" build \
+        -ldflags="-s -w" -o "$out" .)
+  chmod 644 "$out"
+  cp "$out" "$dest/libwstunnel.so"
+  ls -lh "$dest/libwstunnel.so"
+}
+
 case "$TARGET" in
   ios)
     dest="$ROOT/ios/Frameworks"
@@ -281,6 +327,7 @@ case "$TARGET" in
     unpack "$(fetch zeptun zeptun-android-jniLibs.zip)" "$CACHE/zeptun-android"
     cp -r "$CACHE/zeptun-android/jniLibs/." "$jni/"
     build_lantern "$jni"
+    build_wstunnel "$jni"
     find "$jni" -name '*.so' -exec chmod +x {} +
     mkdir -p "$ROOT/app/geo"
     for dat in geoip.dat geosite.dat; do

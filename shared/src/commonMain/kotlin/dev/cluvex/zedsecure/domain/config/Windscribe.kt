@@ -57,6 +57,11 @@ data class WindscribeServer(
     val city: String,
     val nick: String,
     val hostname: String,
+    /** ikev2Ip in the official client; also the WStunnel proxy host. */
+    val ip: String = "",
+    /** udpIp/tcpIp in the official client (OpenVPN). */
+    val ip2: String = "",
+    /** stealthIp in the official client; also the WireGuard endpoint. */
     val ip3: String,
     val wgPublicKey: String,
     val load: Int?,
@@ -123,6 +128,7 @@ class WindscribeEntry(
     val ovpnUsername: String? = null,
     val ovpnPassword: String? = null,
     val ikev2: Ikev2Profile? = null,
+    val wsTunnel: WsTunnelProfile? = null,
 )
 
 class WindscribeCatalog(
@@ -167,6 +173,8 @@ data class WindscribeMeta(
         const val PROTOCOL_OPENVPN_UDP = "OpenVPN UDP"
         const val PROTOCOL_OPENVPN_TCP = "OpenVPN TCP"
         const val PROTOCOL_IKEV2 = "IKEv2"
+        const val PROTOCOL_WSTUNNEL = "WStunnel"
+        const val PROTOCOL_STEALTH = "Stealth"
 
         private fun clean(field: String): String =
             field.replace('|', '/').replace('\n', ' ').replace('\r', ' ').trim()
@@ -484,6 +492,54 @@ class WindscribeApi {
                     )
                 }
             }
+            // WStunnel + Stealth: OpenVPN TCP through Windscribe's own
+            // wstunnel proxy core, exactly as the official client does
+            // (ProxyTunnelManager): WStunnel dials wss://<ip>:443/tcp/
+            // 127.0.0.1/1194, Stealth dials https://<ip3>:443, and the
+            // OpenVPN inside connects to the local proxy port.
+            if (!ovpnUser.isNullOrBlank() && !ovpnPass.isNullOrBlank() && server.ovpnCa.isNotBlank()) {
+                val localOvpn = buildString {
+                    appendLine("client")
+                    appendLine("dev tun")
+                    appendLine("proto tcp")
+                    appendLine("remote 127.0.0.1 ${WsTunnelProfile.LOCAL_PORT}")
+                    appendLine("resolv-retry infinite")
+                    appendLine("nobind")
+                    appendLine("persist-key")
+                    appendLine("persist-tun")
+                    appendLine("remote-cert-tls server")
+                    appendLine("auth SHA512")
+                    appendLine("cipher AES-256-GCM")
+                    appendLine("data-ciphers AES-256-GCM:AES-128-GCM")
+                    appendLine("auth-user-pass")
+                    appendLine("<ca>")
+                    appendLine(server.ovpnCa.trim())
+                    appendLine("</ca>")
+                }
+                for ((label, mode, host) in listOf(
+                    Triple(WindscribeMeta.PROTOCOL_WSTUNNEL, WsTunnelProfile.MODE_WSTUNNEL, server.ip),
+                    Triple(WindscribeMeta.PROTOCOL_STEALTH, WsTunnelProfile.MODE_STEALTH, server.ip3),
+                )) {
+                    if (host.isBlank()) continue
+                    val fragment = runCatching {
+                        OvpnConfig.toSingBoxFragment(
+                            localOvpn, name = "Windscribe $place · $label",
+                            username = ovpnUser, password = ovpnPass,
+                        )
+                    }.getOrNull() ?: continue
+                    out += WindscribeEntry(
+                        server = server,
+                        protocol = label,
+                        name = "Windscribe $place · $label",
+                        wsTunnel = WsTunnelProfile(
+                            mode = mode,
+                            serverHost = host,
+                            serverPort = 443,
+                            ovpnFragment = fragment,
+                        ),
+                    )
+                }
+            }
             val ikeUser = session.ikev2Username
             val ikePass = session.ikev2Password
             if (!ikeUser.isNullOrBlank() && !ikePass.isNullOrBlank()) {
@@ -685,6 +741,8 @@ class WindscribeApi {
                     city = dc.str("city"),
                     nick = dc.str("nick"),
                     hostname = host,
+                    ip = node.str("ip"),
+                    ip2 = node.str("ip2"),
                     ip3 = ip3,
                     wgPublicKey = pubkey,
                     load = node.str("net_load").toIntOrNull(),

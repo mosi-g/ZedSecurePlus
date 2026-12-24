@@ -99,6 +99,9 @@ internal object IosPlanner {
         if (profile.isLantern) {
             throw UnsupportedOnIosException("Lantern is not available on iOS yet")
         }
+        if (profile.isWsTunnel) {
+            throw UnsupportedOnIosException("WS tunnel is not available on iOS yet")
+        }
         val planner = Planner(config, settings, LocalProxyAuth.begin())
         return if (profile.isCrossChain) planner.crossChain(profile) else planner.single(profile)
     }
