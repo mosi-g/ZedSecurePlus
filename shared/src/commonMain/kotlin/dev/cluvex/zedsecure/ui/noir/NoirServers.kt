@@ -904,7 +904,6 @@ fun NoirServersAddSheet(
     onGeph: () -> Unit = {},
     onFirefox: () -> Unit = {},
     onVpnGate: () -> Unit = {},
-    onAmneziaFree: () -> Unit = {},
 ) {
     val platform = LocalPlatform.current
     val free = stringResource(Res.string.add_free_badge)
@@ -1061,30 +1060,6 @@ fun NoirServersAddSheet(
                         add(
                             NoirServersAddEntry(
                                 GlassIcons.Globe, Res.string.vpngate_add_title, { onAccount(account) },
-                                subtitle = accountSubtitle(account),
-                                badge = accountKindBadge(account.kind),
-                            ),
-                        )
-                    }
-                }
-                val amneziaFree = accounts.filter { it.isAmneziaFree }
-                if (amneziaFree.isEmpty()) {
-                    add(
-                        NoirServersAddEntry(
-                            GlassIcons.LockShield, Res.string.amnezia_free_add_title, onAmneziaFree,
-                            free = true,
-                            subtitle = accountNotAddedSubtitle(),
-                            badge = accountKindBadge(
-                                dev.cluvex.zedsecure.domain.config.Subscription.KIND_AMNEZIA_FREE,
-                            ),
-                        ),
-                    )
-                } else {
-                    amneziaFree.forEach { account ->
-                        add(
-                            NoirServersAddEntry(
-                                GlassIcons.LockShield, Res.string.amnezia_free_add_title, { onAccount(account) },
-                                free = true,
                                 subtitle = accountSubtitle(account),
                                 badge = accountKindBadge(account.kind),
                             ),

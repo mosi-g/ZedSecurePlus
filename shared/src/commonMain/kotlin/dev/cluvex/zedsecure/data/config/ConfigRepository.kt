@@ -13,9 +13,6 @@ import dev.cluvex.zedsecure.crypto.ZsxCrypto
 import dev.cluvex.zedsecure.crypto.ZsxExpiredException
 import dev.cluvex.zedsecure.crypto.ZsxMetadata
 import dev.cluvex.zedsecure.crypto.ZsxSealRequest
-import dev.cluvex.zedsecure.domain.config.AmneziaWarpApi
-import dev.cluvex.zedsecure.domain.config.AmneziaFreeMeta
-import dev.cluvex.zedsecure.domain.config.AmneziaFreeResult
 import dev.cluvex.zedsecure.domain.config.FirefoxApi
 import dev.cluvex.zedsecure.domain.config.FirefoxError
 import dev.cluvex.zedsecure.domain.config.FirefoxException
@@ -99,12 +96,6 @@ class CrossChainUnsupportedException(val reason: String, val engine: String) :
 
 class CrossChainUdpUnsupportedException(val protocol: String, val carrier: String) :
     Exception("$protocol needs UDP, which $carrier cannot relay")
-
-/** Result of installing/refreshing Amnezia Free (WARP-based). */
-data class AmneziaInstallOutcome(
-    val subscription: Subscription,
-    val result: AmneziaFreeResult,
-)
 
 class ConfigRepository(private val store: KeyValueStore) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -768,9 +759,8 @@ class ConfigRepository(private val store: KeyValueStore) {
         // no upstream proxy, and the wrapper itself is the bypass.
         val protonOverAether = dev.cluvex.zedsecure.domain.config.ProtonMeta.parse(profile.note)?.second == true
         val vpnGateOverAether = VpnGateMeta.parse(profile.note)?.overAether == true
-        val amneziaOverAether = AmneziaFreeMeta.parse(profile.note)?.overAether == true
         if (((windscribe != null && windscribe.overAether) || protonOverAether ||
-                vpnGateOverAether || amneziaOverAether) &&
+                vpnGateOverAether) &&
             !profile.isAether && !profile.isCrossChain && !profile.isWsTunnel
         ) {
             val outer = aetherCarrierFor(profile, syntheticId = "windscribe-aether-carrier")
@@ -1841,13 +1831,12 @@ class ConfigRepository(private val store: KeyValueStore) {
             .getOrThrow().serverCount
     }
 
-    // ── VPN Gate / Amnezia Free accounts ─────────────────────────────
+    // ── VPN Gate account ─────────────────────────────────────────────
     // VPN Gate: volunteer OpenVPN relays from the public CSV list.
     // The sheet fetches the list, shows VpnGate.WARNING, and installs
     // the rows the user picked (or the top N); refresh re-fetches and
-    // updates exactly the added hostnames. Amnezia Free: AWG profiles
-    // from a free WARP registration (see AmneziaFree.kt). Both are
-    // account subscriptions, so refresh runs through
+    // updates exactly the added hostnames. It is an
+    // account subscription, so refresh runs through
     // refreshAccountSubscription and background auto-update skips them.
 
     /** Fetch the live VPN Gate relay list for the sheet to display. */
@@ -1990,84 +1979,6 @@ class ConfigRepository(private val store: KeyValueStore) {
         return installVpnGateSubscription(matched, existingSubId = sub.id).serverCount
     }
 
-    /**
-     * Install or refresh Amnezia Free: register a fresh per-user
-     * free WARP account inside the app, scan WARP endpoints, and
-     * install the five best as AmneziaWG profiles under a
-     * KIND_AMNEZIA_FREE subscription (Accounts entry + sub, like
-     * every multi-config provider). Refresh re-registers and
-     * rescans, so dead/blocked configs are replaced wholesale.
-     * [overAether] null keeps the current Direct/Over-Aether mode.
-     */
-    suspend fun installAmneziaFreeSubscription(
-        overAether: Boolean? = null,
-        existingSubId: String? = null,
-        aetherProfileId: String = "",
-        params: dev.cluvex.zedsecure.domain.config.AmneziaParams =
-            dev.cluvex.zedsecure.domain.config.AmneziaParams(),
-    ): AmneziaInstallOutcome = withContext(Dispatchers.IO) {
-        val existing = existingSubId?.let { id -> _subscriptions.value.firstOrNull { it.id == id } }
-            ?: _subscriptions.value.firstOrNull { it.isAmneziaFree }
-        val result = AmneziaWarpApi(params.normalized()).register()
-        val subId = existing?.id ?: newId()
-        val previous = _profiles.value.filter { it.subscriptionId == subId }
-        val previousActive = previous.firstOrNull { it.id == _activeId.value }
-        val now = currentTimeMillis()
-        val effectiveOverAether = overAether ?: existing?.windscribeOverAether ?: false
-        val built = result.serverConfigs.map { config ->
-            val old = previous.firstOrNull { it.address == config.address && it.port == config.port }
-            VpnProfile.fromAnyLink(
-                link = ShareLink.build(config),
-                id = old?.id ?: newId(),
-                addedAt = old?.addedAt ?: now,
-                name = config.remark,
-                subscriptionId = subId,
-            ).copy(
-                note = AmneziaFreeMeta.encode(result.hostName, effectiveOverAether),
-                lastPingMs = old?.lastPingMs,
-                bytesDown = old?.bytesDown ?: 0,
-                bytesUp = old?.bytesUp ?: 0,
-            )
-        }
-        val anchor = _profiles.value.indexOfFirst { it.subscriptionId == subId }
-        val rest = _profiles.value.filterNot { it.subscriptionId == subId }
-        _profiles.value = if (anchor < 0) rest + built
-            else rest.subList(0, anchor.coerceAtMost(rest.size)) + built +
-                rest.subList(anchor.coerceAtMost(rest.size), rest.size)
-        persistProfiles()
-        val sub = (existing ?: Subscription(
-            id = subId,
-            name = "Amnezia Free",
-            url = "amnezia-free://warp",
-        )).copy(
-            name = "Amnezia Free",
-            url = "amnezia-free://warp",
-            kind = Subscription.KIND_AMNEZIA_FREE,
-            windscribeOverAether = effectiveOverAether,
-            aetherProfileId = aetherProfileId.ifBlank { existing?.aetherProfileId.orEmpty() },
-            expireAt = null,
-            lastUpdated = now,
-            serverCount = built.size,
-        )
-        _subscriptions.value = if (existing == null) _subscriptions.value + sub
-            else _subscriptions.value.map { if (it.id == subId) sub else it }
-        persistSubscriptions()
-        val active = built.firstOrNull {
-            it.address == previousActive?.address && it.port == previousActive?.port
-        } ?: built.first()
-        if (previousActive != null || _activeId.value == null ||
-            profile(_activeId.value!!) == null
-        ) {
-            setActive(active.id)
-        }
-        AmneziaInstallOutcome(sub, result)
-    }
-
-    /** Force a fresh WARP registration now, replacing the configs. */
-    suspend fun refreshAmneziaFreeSubscription(
-        subId: String,
-    ): AmneziaInstallOutcome = installAmneziaFreeSubscription(existingSubId = subId)
-
     // ── Geph / Firefox accounts ──────────────────────────────────────
     // Geph: one profile (exit pin only) under a KIND_GEPH
     // subscription; the account secret is sealed in the store keyed
@@ -2080,9 +1991,6 @@ class ConfigRepository(private val store: KeyValueStore) {
 
     private fun gephSecretKey(subId: String) = "geph_secret_$subId"
     private fun firefoxAuthKey(subId: String) = "firefox_auth_$subId"
-    // Legacy gateway-era Amnezia auth key; WARP flow stores no auth,
-    // kept only so removeSubscription can clean old installs.
-    private fun amneziaAuthKey(subId: String) = "amnezia_auth_$subId"
 
     /** Saved Geph account secret for [subId] (or the Geph sub). */
     fun storedGephSecret(subId: String?): String? {
@@ -2364,7 +2272,7 @@ class ConfigRepository(private val store: KeyValueStore) {
     }
 
     /** Direct <-> over-Aether for a whole account subscription
-     *  (Windscribe buckets, Proton, VPN Gate, Amnezia Free). */
+     *  (Windscribe buckets, Proton, VPN Gate). */
 
     fun setWindscribeOverAether(
         subscriptionId: String,
@@ -2402,10 +2310,6 @@ class ConfigRepository(private val store: KeyValueStore) {
                             note = VpnGateMeta.encode(meta.hostName, meta.ip, overAether),
                         )
                     }
-                ?: AmneziaFreeMeta.parse(profile.note)
-                    ?.let { meta ->
-                        profile.copy(note = AmneziaFreeMeta.encode(meta.hostName, overAether))
-                    }
                 ?: profile
         }
         persistProfiles()
@@ -2413,13 +2317,6 @@ class ConfigRepository(private val store: KeyValueStore) {
 
     /** Direct <-> over-Aether for the VPN Gate subscription. */
     fun setVpnGateOverAether(
-        subscriptionId: String,
-        overAether: Boolean,
-        aetherProfileId: String? = null,
-    ) = setWindscribeOverAether(subscriptionId, overAether, aetherProfileId)
-
-    /** Direct <-> over-Aether for the Amnezia Free subscription. */
-    fun setAmneziaFreeOverAether(
         subscriptionId: String,
         overAether: Boolean,
         aetherProfileId: String? = null,
@@ -2929,7 +2826,8 @@ class ConfigRepository(private val store: KeyValueStore) {
         store.remove(protonAuthKey(id))
         store.remove(gephSecretKey(id))
         store.remove(firefoxAuthKey(id))
-        store.remove(amneziaAuthKey(id))
+        // Legacy Amnezia Free auth (feature removed): clean old installs.
+        store.remove("amnezia_auth_$id")
         if (alsoRemoveServers) removeAll { it.subscriptionId == id }
     }
 
@@ -2976,10 +2874,6 @@ class ConfigRepository(private val store: KeyValueStore) {
                     installLanternSubscription().serverCount
                 } else if (sub.isVpnGate) {
                     refreshVpnGateSubscription(sub)
-                } else if (sub.isAmneziaFree) {
-                    // Refresh re-registers a fresh free WARP account.
-                    installAmneziaFreeSubscription(existingSubId = sub.id)
-                        .subscription.serverCount
                 } else if (sub.isGeph) {
                     // No server list to re-fetch: the core fetches
                     // exits itself. Refresh just proves the sealed
@@ -3421,7 +3315,15 @@ class ConfigRepository(private val store: KeyValueStore) {
 
     private fun loadSubscriptions(): List<Subscription> {
         val raw = store.getString(KEY_SUBS) ?: return emptyList()
-        return runCatching { json.decodeFromString<List<Subscription>>(raw) }.getOrDefault(emptyList())
+        val loaded = runCatching { json.decodeFromString<List<Subscription>>(raw) }
+            .getOrDefault(emptyList())
+        // Amnezia Free was removed: an existing subscription of that
+        // kind becomes a plain subscription (its AmneziaWG profiles
+        // stay usable; the placeholder URL is blanked so refresh is
+        // a no-op instead of fetching a dead scheme).
+        return loaded.map {
+            if (it.kind == "amnezia-free") it.copy(kind = "", url = "") else it
+        }
     }
 
     companion object {

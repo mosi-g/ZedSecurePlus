@@ -43,15 +43,6 @@ data class Subscription(
     // "IKEv2" / "Stealth" / "WStunnel"; "" = legacy single sub (adopted
     // as the WireGuard bucket on next install).
     val windscribeProtocol: String = "",
-    // Amnezia Free: country codes the gateway config was issued for
-    // (user country is sent on every request; server country is the
-    // one the gateway picked, sent back on refresh). The auth_data
-    // api_key is NOT here: it is stored sealed, keyed by sub id
-    // (see ConfigRepository), like the Proton/Windscribe sessions.
-    // Expiry reuses [expireAt]. VPN Gate needs no extra fields: the
-    // added hostnames live in each profile's note meta.
-    val amneziaUserCountryCode: String = "",
-    val amneziaServerCountryCode: String = "",
 ) {
     val used: Long? get() = if (upload == null && download == null) null else (upload ?: 0L) + (download ?: 0L)
     val isWindscribe: Boolean get() = kind == KIND_WINDSCRIBE
@@ -67,9 +58,6 @@ data class Subscription(
     /** VPN Gate volunteer OpenVPN nodes picked from the public list. */
     val isVpnGate: Boolean get() = kind == KIND_VPNGATE
 
-    /** Amnezia Free: one gateway-issued AmneziaWG profile. */
-    val isAmneziaFree: Boolean get() = kind == KIND_AMNEZIA_FREE
-
     /** Geph: one geph5 account (secret sealed in the repository). */
     val isGeph: Boolean get() = kind == KIND_GEPH
 
@@ -77,7 +65,7 @@ data class Subscription(
     val isFirefox: Boolean get() = kind == KIND_FIREFOX
     val isAccount: Boolean get() =
         isWindscribe || isProton || isLantern || isWhiteDns || isRakhsh || isVpnGate ||
-            isAmneziaFree || isGeph || isFirefox
+            isGeph || isFirefox
 
     companion object {
         const val KIND_WINDSCRIBE = "windscribe"
@@ -86,7 +74,6 @@ data class Subscription(
         const val KIND_WHITEDNS = "whitedns"
         const val KIND_RAKHSH = "rakhsh"
         const val KIND_VPNGATE = "vpngate"
-        const val KIND_AMNEZIA_FREE = "amnezia-free"
         const val KIND_GEPH = "geph"
         const val KIND_FIREFOX = "firefox"
     }

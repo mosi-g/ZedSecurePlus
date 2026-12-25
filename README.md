@@ -74,7 +74,7 @@ in [Where each part comes from](#where-each-part-comes-from) and [NOTICE](NOTICE
   designs migrate to Noir automatically. The flag hero panel is theme-aware
   (light in light mode, with flag dots adjusted so light flags stay visible).
 - **Accounts section** replaces the old FREE banner: Windscribe, Proton VPN,
-  WhiteDNS, Rakhsh, Geph, Firefox VPN, VPN Gate and Amnezia Free live there,
+  WhiteDNS, Rakhsh, Geph, Firefox VPN and VPN Gate live there,
   each with a "Check account" sheet that stays open, shows the account details
   and the Direct / Over Aether setting where the engine supports it, and has
   its own "fetch servers again" action.
@@ -133,7 +133,7 @@ in [Where each part comes from](#where-each-part-comes-from) and [NOTICE](NOTICE
   check, its official verification page opens in the app for you to solve;
   nothing is auto-solved.
 
-### Geph, Firefox VPN, VPN Gate, Amnezia Free
+### Geph, Firefox VPN, VPN Gate
 
 - **Geph**: the upstream `geph5-client` core (MPL-2.0, pinned commit
   `36d4053`, built unmodified in CI as `libgeph.so`, arm64 only — see
@@ -159,13 +159,6 @@ in [Where each part comes from](#where-each-part-comes-from) and [NOTICE](NOTICE
   a country filter, tick-to-pick or top-N install, and Direct / Over
   Aether. Relay configs are validated before install; refresh updates the
   relays you added.
-- **Amnezia Free**: registers a free Cloudflare WARP WireGuard account
-  (wgcf-style registration mechanism, reimplemented — no code copied)
-  and installs it as AmneziaWG profiles with junk packets (Jc/Jmin/Jmax;
-  S1/S2 stay 0 and H1-H4 standard because the WARP peer is stock
-  WireGuard), one per endpoint port, so it can connect where plain
-  WARP is fingerprint-blocked. Refresh registers a fresh account.
-  Direct / Over Aether both work.
 
 ### DNS tunnels, WhiteDNS / Soar, DNS pool
 
@@ -251,7 +244,6 @@ the mechanism was studied and the code written here; that is stated explicitly.
 | Geph account flow | Modelled on Mlm VPN | — | Mechanism only; registration/validation code written here against upstream's protocol, no code copied |
 | Firefox VPN account flow | Mozilla FxA/Guardian mechanism (client code MPL-2.0) | MPL-2.0 (Mozilla's code) | Mechanism studied and reimplemented here; no Mozilla code copied, no automatic account creation |
 | VPN Gate relay list | [VPN Gate](https://www.vpngate.net) public list | — (volunteer relays) | List fetched at runtime; relay configs validated here before install |
-| Amnezia Free (WARP-based) | WARP registration mechanism (wgcf-style); panel parameters modelled on amnezia-config-gen (https://github.com/HereIamGosu/amnezia-config-gen) | AGPL-3.0 (that project) | Mechanism only; registration client and panel written here, no code copied; exit is Cloudflare WARP |
 | Rakhsh / shabdiz | [CluvexStudio/rakhsh](https://github.com/CluvexStudio/rakhsh), via mosi VPN | AGPL-3.0-only | Vendored sources in `native/`, licence files kept with them |
 | Xray, sing-box, Psiphon, Tor, AmneziaWG, OpenConnect, hev-socks5-tunnel, zeptun, fonts, icons, resolver list, … | Upstream ZedSecure's engines | MPL-2.0 / GPL-3.0 / BSD / MIT / OFL … | Unchanged from upstream; full list in [NOTICE](NOTICE) |
 

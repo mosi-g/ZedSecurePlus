@@ -53,6 +53,9 @@ import dev.cluvex.zedsecure.ui.noir.NoirSettingsDesignPreview
 import dev.cluvex.zedsecure.ui.noir.NoirType
 import dev.cluvex.zedsecure.ui.noir.noirPress
 import dev.cluvex.zedsecure.ui.noir.rememberNoirHaptics
+import dev.cluvex.zedsecure.ui.bento.BentoDesignPreview
+import dev.cluvex.zedsecure.ui.glass.GlassDesignPreview
+import androidx.compose.foundation.layout.fillMaxSize
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -92,12 +95,11 @@ fun AppDesignPicker(selected: AppDesign, onSelect: (AppDesign) -> Unit) {
                         .padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    DesignCard(
-                        name = stringResource(Res.string.noir_settings_design_name),
-                        selected = selected == AppDesign.Noir,
-                        modifier = Modifier.width(cardWidth),
-                        onClick = { onSelect(AppDesign.Noir) },
-                    ) { NoirSettingsDesignPreview() }
+                    DesignCard(stringResource(Res.string.home_design_bento), selected == AppDesign.Bento, Modifier.width(cardWidth), { onSelect(AppDesign.Bento) }) { BentoDesignPreview() }
+                    DesignCard(stringResource(Res.string.home_design_pixel), selected == AppDesign.Pixel, Modifier.width(cardWidth), { onSelect(AppDesign.Pixel) }) { SimpleDesignPreview(pixel = true) }
+                    DesignCard(stringResource(Res.string.home_design_old), selected == AppDesign.Old, Modifier.width(cardWidth), { onSelect(AppDesign.Old) }) { SimpleDesignPreview(pixel = false) }
+                    DesignCard(stringResource(Res.string.glass_design_name), selected == AppDesign.Glass, Modifier.width(cardWidth), { onSelect(AppDesign.Glass) }) { GlassDesignPreview() }
+                    DesignCard(stringResource(Res.string.noir_settings_design_name), selected == AppDesign.Noir, Modifier.width(cardWidth), { onSelect(AppDesign.Noir) }) { NoirSettingsDesignPreview() }
                 }
             }
         }
@@ -163,13 +165,18 @@ private fun DesignCard(
 
 @Composable
 private fun GlassDesignPicker(selected: AppDesign, onSelect: (AppDesign) -> Unit) {
-    // Noir is the only design now; legacy Glass entry point shows the same picker.
     NoirDesignPicker(selected, onSelect)
 }
 
 @Composable
 private fun NoirDesignPicker(selected: AppDesign, onSelect: (AppDesign) -> Unit) {
-    val items = listOf(AppDesign.Noir to Res.string.noir_settings_design_name)
+    val items = listOf(
+        AppDesign.Bento to Res.string.home_design_bento,
+        AppDesign.Pixel to Res.string.home_design_pixel,
+        AppDesign.Old to Res.string.home_design_old,
+        AppDesign.Glass to Res.string.glass_design_name,
+        AppDesign.Noir to Res.string.noir_settings_design_name,
+    )
     SettingsSegment {
         Row(
             Modifier
@@ -181,7 +188,13 @@ private fun NoirDesignPicker(selected: AppDesign, onSelect: (AppDesign) -> Unit)
         ) {
             items.forEach { (design, label) ->
                 NoirDesignCard(stringResource(label), selected == design, { onSelect(design) }) {
-                    NoirSettingsDesignPreview()
+                    when (design) {
+                        AppDesign.Bento -> BentoDesignPreview()
+                        AppDesign.Pixel -> SimpleDesignPreview(pixel = true)
+                        AppDesign.Old -> SimpleDesignPreview(pixel = false)
+                        AppDesign.Glass -> GlassDesignPreview()
+                        AppDesign.Noir -> NoirSettingsDesignPreview()
+                    }
                 }
             }
         }
@@ -231,5 +244,29 @@ private fun NoirDesignCard(name: String, selected: Boolean, onClick: () -> Unit,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+
+@Composable
+private fun SimpleDesignPreview(pixel: Boolean) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxSize().padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(Modifier.size(width = 40.dp, height = 9.dp).clip(RoundedCornerShape(if (pixel) 9.dp else 3.dp)).background(cs.onSurface.copy(alpha = 0.8f)))
+        Box(
+            Modifier.fillMaxWidth().height(44.dp)
+                .clip(RoundedCornerShape(if (pixel) 22.dp else 8.dp))
+                .background(cs.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(if (pixel) 26.dp else 20.dp).clip(CircleShape).background(cs.primary))
+        }
+        repeat(2) {
+            Box(Modifier.fillMaxWidth().height(16.dp).clip(RoundedCornerShape(if (pixel) 8.dp else 4.dp)).background(cs.surfaceVariant))
+        }
+        Box(Modifier.fillMaxWidth().height(18.dp).clip(RoundedCornerShape(if (pixel) 9.dp else 4.dp)).background(cs.secondaryContainer))
     }
 }

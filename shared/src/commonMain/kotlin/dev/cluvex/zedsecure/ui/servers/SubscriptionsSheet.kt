@@ -128,7 +128,6 @@ fun SubscriptionsPanel(
     var gephTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var firefoxTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var vpnGateTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
-    var amneziaFreeTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     val listState = rememberLazyListState()
     var order by remember { mutableStateOf(subs) }
     LaunchedEffect(subs) { order = subs }
@@ -366,7 +365,6 @@ fun SubscriptionsPanel(
                                         sub.isGeph -> gephTarget = sub
                                         sub.isFirefox -> firefoxTarget = sub
                                         sub.isVpnGate -> vpnGateTarget = sub
-                                        sub.isAmneziaFree -> amneziaFreeTarget = sub
                                         else -> renameTarget = sub
                                     }
                                 }) {
@@ -383,7 +381,7 @@ fun SubscriptionsPanel(
                                 }
                             }
                             SubscriptionUsage(sub, onOpen = { platform.openUri(it) })
-                            if (sub.isWindscribe || sub.isProton || sub.isFirefox || sub.isVpnGate || sub.isAmneziaFree) {
+                            if (sub.isWindscribe || sub.isProton || sub.isFirefox || sub.isVpnGate) {
                                 Row(
                                     Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -505,17 +503,6 @@ fun SubscriptionsPanel(
             initialAetherProfileId = target.aetherProfileId,
             onDismiss = { vpnGateTarget = null },
             onAdded = { vpnGateTarget = null },
-        )
-    }
-
-    amneziaFreeTarget?.let { target ->
-        AmneziaFreeSheet(
-            repository = repository,
-            existingSubId = target.id,
-            initialOverAether = target.windscribeOverAether,
-            initialAetherProfileId = target.aetherProfileId,
-            onDismiss = { amneziaFreeTarget = null },
-            onAdded = { amneziaFreeTarget = null },
         )
     }
 
