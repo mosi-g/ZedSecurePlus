@@ -231,8 +231,8 @@ internal object IosPlanner {
                 val dir = "$container/masterdns".also { IosFiles.mkdirs(it) }
                 val port = LocalPorts.MASTER_DNS
                 IosFiles.writeText("$dir/client_config.toml", master.copy(listenPort = port).toToml("127.0.0.1"))
-                // Resolvers come directly from the DNS pool.
-                IosFiles.writeText("$dir/client_resolvers.txt", poolResolvers().joinToString("\n"))
+                // Resolvers come from this config's own list.
+                IosFiles.writeText("$dir/client_resolvers.txt", master.resolvers)
                 return named.copy(
                     kind = VpnManager.KIND_MASTERDNS,
                     engine = TunnelRequest.ENGINE_MASTERDNS,

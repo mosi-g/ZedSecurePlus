@@ -224,7 +224,7 @@ object DesktopVpn {
     private fun startMasterDns(name: String, profile: dev.cluvex.zedsecure.domain.config.MasterDnsProfile) {
         VpnManager.onStarting(name)
         thread(name = "desktop-masterdns") {
-            val effective = profile.copy(resolvers = poolResolvers().joinToString(","))
+            val effective = profile
             val engine = dev.cluvex.zedsecure.desktop.core.DesktopMasterDns(effective, work)
             masterDns = engine
             val port = runCatching { engine.start() }.getOrElse {
@@ -517,7 +517,7 @@ object DesktopVpn {
             return controller.start()
         }
         outer.dnsTunnelSettings()?.takeIf { !it.isDohOnly }?.let { rawProfile ->
-            val dnsProfile = rawProfile.copy(resolvers = poolResolvers().take(3).joinToString(","))
+            val dnsProfile = rawProfile
             val engine = DesktopDnsTunnel(dnsProfile, work, listenPort = DNS_PORT)
             outerDns = engine
             carrierBypass = resolveHosts(dnsResolverHosts(dnsProfile))
