@@ -85,6 +85,14 @@ func main() {
 	if len(domainList) == 0 {
 		log.Fatal("--domain: no usable domain")
 	}
+	// MTU bounds must be explicit: the upstream defaults
+	// (MIN_UPLOAD_MTU=100, MIN_DOWNLOAD_MTU=1000) exceed what a long
+	// panel account domain can carry once the AEAD methods (3/4/5)
+	// add their 28-byte nonce+tag overhead — the upload binary
+	// search then has high < low and every resolver is rejected
+	// instantly with UPLOAD_MTU value=0 without a single probe
+	// being sent. These are the bounds the WhiteDNS app ships
+	// (learned from its source, values only).
 	toml := fmt.Sprintf(`DOMAINS = [%s]
 ENCRYPTION_KEY = %s
 DATA_ENCRYPTION_METHOD = %d
@@ -94,6 +102,12 @@ LISTEN_PORT = %d
 SOCKS5_AUTH = false
 LOCAL_DNS_ENABLED = false
 STARTUP_MODE = "resolvers"
+MIN_UPLOAD_MTU = 40
+MAX_UPLOAD_MTU = 140
+MIN_DOWNLOAD_MTU = 300
+MAX_DOWNLOAD_MTU = 3000
+MTU_TEST_TIMEOUT_RESOLVERS = 2.5
+FAST_CONNECT = true
 LOG_TO_FILE = false
 LOG_LEVEL = "INFO"
 `, strings.Join(domainList, ", "), tomlString(strings.TrimSpace(*pubkey)), *encMethod, tomlString(host), port)
