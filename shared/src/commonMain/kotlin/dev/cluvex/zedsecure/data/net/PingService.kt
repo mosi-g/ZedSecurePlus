@@ -69,8 +69,54 @@ object PingService {
 
     private val geoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** Xray's real-delay method, applied everywhere a ping number is
+     * produced: two attempts, report the minimum. Xray itself does
+     * this inside Libv2ray.measureOutboundDelay (two GETs on one
+     * keep-alive connection); every other engine gets the same
+     * two-attempt minimum here so numbers are comparable across
+     * sections instead of one cold attempt against Xray's warm best. */
+    private suspend fun bestOfTwo(attempt: suspend () -> Long): Long {
+        val first = attempt()
+        val second = attempt()
+        return when {
+            first > 0 && second > 0 -> minOf(first, second)
+            first > 0 -> first
+            else -> second
+        }
+    }
+
     suspend fun tcpPing(host: String, port: Int, timeoutMs: Int = TCP_TIMEOUT_MS): Long =
-        withContext(Dispatchers.IO) { tcpConnectMillis(host, port, timeoutMs) }
+        withContext(Dispatchers.IO) { bestOfTwo { tcpConnectMillis(host, port, timeoutMs) } }
+
+    /** Real delay through a local SOCKS front (Rakhsh, Psiphon, Tor,
+     * DNS engines, cross-chains): GET [url] twice and report the
+     * faster first-byte time, mirroring Xray's two keep-alive GETs.
+     * The platform transfer returns its connection to the pool when
+     * the body is fully read, so the second GET reuses the warm
+     * connection where the transport allows it. -1 when both fail. */
+    suspend fun socksHttpDelay(
+        url: String,
+        socksPort: Int?,
+        timeoutMs: Int = REQUEST_PROBE_TIMEOUT_MS,
+    ): Long = withContext(Dispatchers.IO) {
+        bestOfTwo {
+            try {
+                val timing = httpTimedTransfer(
+                    url,
+                    socksPort = socksPort,
+                    upload = false,
+                    uploadBytes = 0,
+                    connectTimeoutMs = timeoutMs,
+                    readTimeoutMs = timeoutMs,
+                )
+                (timing.ttfbNanos / 1_000_000).coerceAtLeast(1)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                -1L
+            }
+        }
+    }
 
     suspend fun realDelay(
         profile: VpnProfile,
@@ -156,17 +202,12 @@ object PingService {
         // No local SOCKS front yet (chain still bridging): no verdict,
         // rather than probing direct and faulting a connecting tunnel.
         if (VpnManager.activeSocksPort == null) return CoreProbe.DelayOutcome(-1L, null)
-        return runCatching {
-            val timing = httpTimedTransfer(
-                url,
-                socksPort = VpnManager.activeSocksPort,
-                upload = false,
-                uploadBytes = 0,
-                connectTimeoutMs = REQUEST_PROBE_TIMEOUT_MS,
-                readTimeoutMs = REQUEST_PROBE_TIMEOUT_MS,
-            )
-            CoreProbe.DelayOutcome((timing.ttfbNanos / 1_000_000).coerceAtLeast(1), null)
-        }.getOrElse { CoreProbe.DelayOutcome(-1L, it.message ?: it.toString()) }
+        val ms = socksHttpDelay(url, VpnManager.activeSocksPort)
+        return if (ms > 0) {
+            CoreProbe.DelayOutcome(ms, null)
+        } else {
+            CoreProbe.DelayOutcome(-1L, "delay probe failed")
+        }
     }
 
     // Cross-chains are probed through the local SOCKS front like every other
@@ -203,8 +244,7 @@ object PingService {
         }
         val host = url.substringAfter("://", url).substringBefore('/').substringBefore(':')
         val port = if (url.startsWith("http://", true)) 80 else 443
-        if (host.isBlank()) -1L else runCatching { tcpConnectMillis(host, port, TCP_TIMEOUT_MS) }
-            .getOrDefault(-1L)
+        if (host.isBlank()) -1L else tcpPing(host, port)
     }
 
     suspend fun measureAll(
@@ -259,9 +299,11 @@ object PingService {
                                 // connection never takes.
                                 carrierFailed -> -1L
                                 heavy -> measureProfile(profile, url, chainConfig, carrierPort)
-                                carrierPort != null -> socks5ConnectMillis(
-                                    profile.address, profile.port, carrierPort, TCP_TIMEOUT_MS,
-                                )
+                                carrierPort != null -> bestOfTwo {
+                                    socks5ConnectMillis(
+                                        profile.address, profile.port, carrierPort, TCP_TIMEOUT_MS,
+                                    )
+                                }
                                 else -> tcpPing(profile.address, profile.port)
                             }
                         }

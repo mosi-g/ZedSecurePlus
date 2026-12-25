@@ -696,17 +696,27 @@ private fun probeDoh(server: DohPresets.Server): DohTestResult {
         }
     }
     val separator = if ('?' in server.url) '&' else '?'
-    val started = dev.cluvex.zedsecure.platform.currentTimeMillis()
-    val ok = runCatching {
-        dev.cluvex.zedsecure.platform.httpGetResponse(
-            server.url + separator + "dns=" + encoded,
-            userAgent = "ZedSecurePlus",
-            connectTimeoutMs = 6_000,
-            readTimeoutMs = 8_000,
-        ).code == 200
-    }.getOrDefault(false)
-    val ms = dev.cluvex.zedsecure.platform.currentTimeMillis() - started
-    return DohTestResult(server, if (ok) ms else null)
+    // Two attempts, minimum — the same method as Xray's real-delay
+    // ping, so one cold TLS handshake does not decide the figure.
+    fun attempt(): Long? {
+        val started = dev.cluvex.zedsecure.platform.currentTimeMillis()
+        val ok = runCatching {
+            dev.cluvex.zedsecure.platform.httpGetResponse(
+                server.url + separator + "dns=" + encoded,
+                userAgent = "ZedSecurePlus",
+                connectTimeoutMs = 6_000,
+                readTimeoutMs = 8_000,
+            ).code == 200
+        }.getOrDefault(false)
+        return if (ok) {
+            (dev.cluvex.zedsecure.platform.currentTimeMillis() - started).coerceAtLeast(1)
+        } else {
+            null
+        }
+    }
+    val first = attempt()
+    val second = attempt()
+    return DohTestResult(server, listOfNotNull(first, second).minOrNull())
 }
 
 @Composable

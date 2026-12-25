@@ -27,7 +27,9 @@ object DnsProbe {
 
         fullVerification: Boolean = false,
     ): List<String> {
-        val samples = if (fullVerification) 3 else 1
+        // Two samples minimum, ranked by the best — the same
+        // two-attempt minimum every ping in the app now uses.
+        val samples = if (fullVerification) 3 else 2
         val hosts = candidates.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (hosts.isEmpty()) return emptyList()
         val domain = tunnelDomain.trim().trim('.').ifBlank { "google.com" }
@@ -56,21 +58,13 @@ object DnsProbe {
                             }
                         }
 
-                        median(times)?.let { entry to it }
+                        times.minOrNull()?.let { entry to it }
                     }
                 }.awaitAll()
             }.filterNotNull().sortedBy { it.second }
         }
         if (ranked.isEmpty()) Log.w(TAG, "no resolver in the pool answered")
         return ranked.take(count).map { it.first }
-    }
-
-    private fun median(values: List<Long>): Long? {
-        if (values.isEmpty()) return null
-        val sorted = values.sorted()
-        val middle = sorted.size / 2
-        return if (sorted.size % 2 == 1) sorted[middle]
-        else (sorted[middle - 1] + sorted[middle]) / 2
     }
 
     private fun randomLabel(length: Int): String =

@@ -69,6 +69,7 @@ actual suspend fun httpTimedTransfer(
         setRequestProperty("Accept-Encoding", "identity")
     }
     var bytes = 0L
+    var completed = false
     val t0 = System.nanoTime()
     try {
         val buf = ByteArray(64 * 1024)
@@ -101,11 +102,16 @@ actual suspend fun httpTimedTransfer(
         }
         val wall = System.nanoTime() - t0
         val server = parseServerTimingMillis(connection.getHeaderField("server-timing"))
+        completed = true
         HttpTiming(bytes = bytes, wallNanos = wall, ttfbNanos = ttfb, serverMillis = server)
     } catch (e: NullPointerException) {
         throw platformHttpFailure(e)
     } finally {
-        connection.disconnectQuietly()
+        // On success the body was fully read and the stream closed, so
+        // the connection returns to the pool: the next transfer to the
+        // same host (the second ping attempt) reuses it warm, like
+        // Xray's keep-alive delay probe. Disconnect only on failure.
+        if (!completed) connection.disconnectQuietly()
     }
 }
 

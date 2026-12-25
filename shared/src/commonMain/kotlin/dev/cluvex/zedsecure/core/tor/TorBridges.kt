@@ -32,7 +32,14 @@ object TorBridges {
 
     suspend fun ping(bridge: Bridge, rendezvous: String = "cdn77", timeoutMs: Int = 4000): Long {
         val (host, port) = reachabilityTarget(bridge, rendezvous) ?: return -1L
-        return tcpConnectMillis(host, port, timeoutMs)
+        // Two attempts, minimum — same as every other ping in the app.
+        val first = tcpConnectMillis(host, port, timeoutMs)
+        val second = tcpConnectMillis(host, port, timeoutMs)
+        return when {
+            first > 0 && second > 0 -> minOf(first, second)
+            first > 0 -> first
+            else -> second
+        }
     }
 
     private fun reachabilityTarget(bridge: Bridge, rendezvous: String): Pair<String, Int>? {

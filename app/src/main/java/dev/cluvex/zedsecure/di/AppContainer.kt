@@ -119,13 +119,8 @@ class AppContainer(context: Context) {
                     ?.takeIf { VpnManager.activeKind.value == "rakhsh" }
                 when {
                     meta == null -> -1L
-                    livePort != null -> runCatching {
-                        val timing = dev.cluvex.zedsecure.platform.httpTimedTransfer(
-                            url, socksPort = livePort, upload = false, uploadBytes = 0,
-                            connectTimeoutMs = 8_000, readTimeoutMs = 8_000,
-                        )
-                        (timing.ttfbNanos / 1_000_000).coerceAtLeast(1)
-                    }.getOrDefault(-1L)
+                    livePort != null ->
+                        dev.cluvex.zedsecure.data.net.PingService.socksHttpDelay(url, livePort)
                     !dev.cluvex.zedsecure.core.RakhshNativeBridge.isSupported(appContext) -> -1L
                     else -> {
                         val port = dev.cluvex.zedsecure.core.LocalPortPicker.pick(10931)
@@ -174,16 +169,11 @@ class AppContainer(context: Context) {
                                 if (!ready) {
                                     -1L
                                 } else {
-                                    runCatching {
-                                        val timing =
-                                            dev.cluvex.zedsecure.platform.httpTimedTransfer(
-                                                url, socksPort = port, upload = false,
-                                                uploadBytes = 0,
-                                                connectTimeoutMs = 8_000,
-                                                readTimeoutMs = 8_000,
-                                            )
-                                        (timing.ttfbNanos / 1_000_000).coerceAtLeast(1)
-                                    }.getOrDefault(-1L)
+                                    // Two GETs, minimum — Xray's method,
+                                    // so a Rakhsh route is not judged by
+                                    // one cold SOCKS+TLS attempt.
+                                    dev.cluvex.zedsecure.data.net.PingService
+                                        .socksHttpDelay(url, port)
                                 }
                             }
                         } catch (e: kotlinx.coroutines.CancellationException) {
