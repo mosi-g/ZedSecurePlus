@@ -7,6 +7,6 @@ snispoof     CluvexStudio/ZedSecure-Cores   snispoof-r4
 hev          CluvexStudio/ZedSecure-Cores   hev-r6
 openconnect  CluvexStudio/ZedSecure-Cores   openconnect-r4
 zedscan      CluvexStudio/ZedSecure-Cores   zedscan-r2
-geo          FDeghy/Iran-v2ray-rules        202612181045
+geo          FDeghy/Iran-v2ray-rules        202612251144
 zeptun       Noisemux/zeptun                v1.1.3
 aether       CluvexStudio/Aether          v2.5.0

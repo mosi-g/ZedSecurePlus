@@ -58,21 +58,52 @@ fetch() {
   printf '%s\n' "$dir/$asset"
 }
 
-fetch_geo() {
-  local asset=$1 repo tag dir base want
-  read -r repo tag < <(awk '$1 == "geo" { print $2, $3 }' "$ROOT/tools/cores.txt")
-  [ -n "${tag:-}" ] || { echo "geo is not in tools/cores.txt" >&2; exit 1; }
+fetch_geo_tag() {
+  local repo=$1 tag=$2 asset=$3 dir base want
   dir="$CACHE/$repo/$tag"
   base="https://github.com/$repo/releases/download/$tag"
   mkdir -p "$dir"
-  [ -s "$dir/$asset.sha256sum" ] || curl -fsSL --retry 3 -o "$dir/$asset.sha256sum" "$base/$asset.sha256sum"
+  if [ ! -s "$dir/$asset.sha256sum" ]; then
+    curl -fsSL --retry 3 -o "$dir/$asset.sha256sum" "$base/$asset.sha256sum" || return 1
+  fi
   want=$(awk '{ print $1; exit }' "$dir/$asset.sha256sum")
-  [ -n "$want" ] || { echo "$asset has no checksum in $repo $tag" >&2; exit 1; }
+  [ -n "$want" ] || { echo "$asset has no checksum in $repo $tag" >&2; return 1; }
   if [ ! -s "$dir/$asset" ] || [ "$(digest "$dir/$asset")" != "$want" ]; then
-    curl -fsSL --retry 3 -o "$dir/$asset" "$base/$asset"
-    [ "$(digest "$dir/$asset")" = "$want" ] || { echo "$asset from $repo $tag does not match its checksum" >&2; exit 1; }
+    curl -fsSL --retry 3 -o "$dir/$asset" "$base/$asset" || return 1
+    [ "$(digest "$dir/$asset")" = "$want" ] ||
+      { echo "$asset from $repo $tag does not match its checksum" >&2; return 1; }
   fi
   printf '%s\n' "$dir/$asset"
+}
+
+fetch_geo() {
+  local asset=$1 repo tag latest
+  read -r repo tag < <(awk '$1 == "geo" { print $2, $3 }' "$ROOT/tools/cores.txt")
+  [ -n "${tag:-}" ] || { echo "geo is not in tools/cores.txt" >&2; exit 1; }
+  if fetch_geo_tag "$repo" "$tag" "$asset"; then
+    return 0
+  fi
+  # Upstream prunes old Iran-v2ray-rules releases, so a pinned tag can
+  # vanish (404) and take CI down with it. Fall back once to the latest
+  # release, still verifying the asset checksum; the resolved tag is
+  # cached so geoip.dat and geosite.dat come from the same release.
+  latest=""
+  [ -s "$CACHE/geo-latest-tag" ] && latest=$(cat "$CACHE/geo-latest-tag")
+  if [ -z "$latest" ]; then
+    latest=$(curl -fsSL -H "Accept: application/vnd.github+json" \
+      "https://api.github.com/repos/$repo/releases/latest" |
+      sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -1) || latest=""
+    if [ -n "$latest" ]; then
+      mkdir -p "$CACHE"
+      printf '%s' "$latest" > "$CACHE/geo-latest-tag"
+    fi
+  fi
+  if [ -n "$latest" ] && [ "$latest" != "$tag" ]; then
+    echo "::warning::pinned geo release $repo $tag is unavailable; retrying with latest $latest" >&2
+    fetch_geo_tag "$repo" "$latest" "$asset" && return 0
+  fi
+  echo "$asset could not be fetched from $repo (pinned $tag, latest ${latest:-unknown})" >&2
+  exit 1
 }
 
 pinned() {
