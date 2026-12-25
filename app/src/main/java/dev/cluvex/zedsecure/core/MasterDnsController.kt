@@ -73,7 +73,11 @@ class MasterDnsController(
     fun start(): Int {
         failure = null
         if (!settings.isValid) {
-            fail("domains, key and resolvers are required")
+            fail("domains and key are required")
+            return -1
+        }
+        if (pool.isEmpty()) {
+            fail("DNS pool is empty: add resolvers to the DNS pool first")
             return -1
         }
         val effective = prescreen(resolveResolverHosts(applyPool(settings)))
@@ -180,8 +184,8 @@ class MasterDnsController(
         }
     }
 
+    /** Resolvers come directly from the DNS pool, never the profile. */
     private fun applyPool(p: MasterDnsProfile): MasterDnsProfile {
-        if (pool.isEmpty()) return p
         val fastest = DnsProbe.fastest(
             pool,
             count = 3,
@@ -189,9 +193,9 @@ class MasterDnsController(
             tunnelDomain = p.domains.split(',', '\n').map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty(),
             fullVerification = poolFullVerification,
         )
-        if (fastest.isEmpty()) return p
-        Log.i(TAG, "DNS pool picked: ${fastest.joinToString()}")
-        return p.copy(resolvers = fastest.joinToString(","))
+        val picked = fastest.ifEmpty { pool.take(3) }
+        Log.i(TAG, "DNS pool picked: ${picked.joinToString()}")
+        return p.copy(resolvers = picked.joinToString(","))
     }
 
     private fun prescreen(p: MasterDnsProfile): MasterDnsProfile {

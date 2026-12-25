@@ -3085,7 +3085,7 @@ private fun AddServerSheet(
             Option(Res.drawable.ic_public, Res.string.dns_add_noizdns, onClick = { onDnsTunnel("noizdns", null) })
             Option(Res.drawable.ic_public, Res.string.dns_add_vaydns, onClick = { onDnsTunnel("vaydns", null) })
             Option(Res.drawable.ic_public, Res.string.dns_add_slipstream, onClick = { onDnsTunnel("slipstream", null) })
-            Option(Res.drawable.ic_public, Res.string.dns_add_doh, onClick = { onDnsTunnel("dnstt", "doh") })
+            Option(Res.drawable.ic_public, Res.string.dns_add_doh, onClick = { onDnsTunnel("doh", "doh") })
             Option(Res.drawable.ic_public, Res.string.dns_add_soar, onClick = { onDnsTunnel("soar", null) })
             Option(Res.drawable.ic_public, Res.string.dns_add_cottendns, onClick = { onDnsTunnel("cottendns", null) })
             Option(Res.drawable.ic_public, Res.string.master_dns_add_title, onMasterDns)
@@ -3151,12 +3151,14 @@ private fun GlassAddServerSheet(
             if (windscribe.isEmpty()) {
                 dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
                     accountProviderTitle(proton = false), ios.blue(false), icons.Globe, onWindscribe,
+                    badge = accountBadge(proton = false, account = null),
                     subtitle = accountSubtitle(null),
                 )
             } else {
                 windscribe.forEach { account ->
                     dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
                         accountProviderTitle(proton = false), ios.blue(false), icons.Globe, { onAccount(account) },
+                        badge = accountBadge(proton = false, account = account),
                         subtitle = accountSubtitle(account),
                     )
                 }
@@ -3165,13 +3167,15 @@ private fun GlassAddServerSheet(
             if (proton.isEmpty()) {
                 dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
                     accountProviderTitle(proton = true), ios.blue(false), icons.Shield, onProton,
-                    subtitle = accountSubtitle(null),
+                    badge = accountBadge(proton = true, account = null),
+                    subtitle = accountSubtitle(null, proton = true),
                 )
             } else {
                 proton.forEach { account ->
                     dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
                         accountProviderTitle(proton = true), ios.blue(false), icons.Shield, { onAccount(account) },
-                        subtitle = accountSubtitle(account),
+                        badge = accountBadge(proton = true, account = account),
+                        subtitle = accountSubtitle(account, proton = true),
                     )
                 }
             }
@@ -3231,7 +3235,7 @@ private fun GlassAddServerSheet(
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_noizdns), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("noizdns", null) })
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_vaydns), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("vaydns", null) })
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_slipstream), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("slipstream", null) })
-            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_doh), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("dnstt", "doh") })
+            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_doh), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("doh", "doh") })
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_soar), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("soar", null) })
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_cottendns), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("cottendns", null) })
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.master_dns_add_title), ios.teal(false), icons.Globe, onMasterDns)
@@ -3379,12 +3383,16 @@ private fun AccountOption(
             Column(Modifier.weight(1f)) {
                 Text(accountProviderTitle(proton), style = MaterialTheme.typography.titleMedium, maxLines = 1)
                 Text(
-                    accountSubtitle(account),
+                    accountSubtitle(account, proton = proton),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            accountBadge(proton, account)?.let { badge ->
+                Spacer(Modifier.width(10.dp))
+                FreeBadge(badge)
             }
         }
     }
@@ -3401,7 +3409,6 @@ private fun DnsPoolSheet(
     onDismiss: () -> Unit,
     onSave: (Boolean, String, Boolean) -> Unit,
 ) {
-    var poolEnabled by remember { mutableStateOf(enabled) }
     var poolText by remember { mutableStateOf(text) }
     var verify by remember { mutableStateOf(fullVerification) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberAppSheetState()) {
@@ -3415,18 +3422,14 @@ private fun DnsPoolSheet(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(Res.string.dns_pool_enable), style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        stringResource(Res.string.dns_pool_enable_sum),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = poolEnabled, onCheckedChange = { poolEnabled = it })
-            }
-            if (poolEnabled) {
+            // The pool is always the resolver source for DNS engines,
+            // so there is no enable toggle to hide the list behind.
+            Text(
+                stringResource(Res.string.dns_uses_pool),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            run {
                 OutlinedTextField(
                     value = poolText,
                     onValueChange = { poolText = it },
@@ -3451,7 +3454,7 @@ private fun DnsPoolSheet(
                 }
             }
             Button(
-                onClick = { onSave(poolEnabled, poolText, verify) },
+                onClick = { onSave(true, poolText, verify) },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(Res.string.action_save)) }
         }
@@ -3487,10 +3490,10 @@ private fun Option(iconRes: DrawableResource, labelRes: StringResource, onClick:
 }
 
 @Composable
-private fun FreeBadge() {
+private fun FreeBadge(text: String? = null) {
     Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.tertiary) {
         Text(
-            stringResource(Res.string.add_free_badge),
+            text ?: stringResource(Res.string.add_free_badge),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onTertiary,

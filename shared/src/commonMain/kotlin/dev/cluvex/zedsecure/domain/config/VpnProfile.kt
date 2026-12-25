@@ -444,8 +444,12 @@ data class VpnProfile(
         ): VpnProfile = VpnProfile(
             id = id,
             name = name.ifBlank { settings.engineLabel },
-            protocol = settings.engine.uppercase(),
-            address = settings.domain,
+            protocol = if (settings.isDohOnly) "DOH" else settings.engine.uppercase(),
+            address = if (settings.isDohOnly) {
+                settings.dohUrl.substringAfter("://").substringBefore('/').substringBefore(':')
+            } else {
+                settings.domain
+            },
             port = 0,
             transportLabel = settings.engineLabel,
             source = ProfileSource.DnsTunnel(settings),

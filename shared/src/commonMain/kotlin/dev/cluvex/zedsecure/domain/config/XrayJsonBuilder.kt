@@ -244,6 +244,48 @@ object XrayJsonBuilder {
         return assemble(socksPort, frontOptions, forSpeedtest = false) { add(engineOutbound(front.port)) }
     }
 
+    /**
+     * Standalone DoH profile (SlipNet-style, DNS-only): DNS queries go
+     * to the chosen DoH server through Xray's DNS module, everything
+     * else leaves direct through freedom. No tunnel domain/key and no
+     * proxy hop — the profile is only the DoH server.
+     */
+    fun buildDohOnly(
+        dohUrl: String,
+        socksPort: Int = LocalProxy.SOCKS_PORT,
+        options: BuildOptions = BuildOptions(),
+    ): String {
+        val url = dohUrl.trim().ifBlank { "https://dns.google/dns-query" }
+        val dohOptions = options.copy(
+            carrier = false,
+            localDns = true,
+            fakeDns = false,
+            dialerSocksPort = null,
+            engineFront = null,
+            serverDns = emptyList(),
+            remoteDns = url,
+            directDns = url,
+            rulesets = emptyList(),
+            ruleOutbounds = emptyMap(),
+            ruleGroups = emptyMap(),
+            customProxyRules = emptyList(),
+            customDirectRules = emptyList(),
+            customBlockRules = emptyList(),
+            blockAds = false,
+            bypassLan = false,
+            bypassIran = false,
+            fragmentEnabled = false,
+            domainStrategy = "AsIs",
+        )
+        return assemble(socksPort, dohOptions, forSpeedtest = false) {
+            add(buildJsonObject {
+                put("tag", "proxy")
+                put("protocol", "freedom")
+                putJsonObject("settings") { put("domainStrategy", "AsIs") }
+            })
+        }
+    }
+
     const val ENGINE_REMOTE_DNS = "8.8.8.8"
 
     fun streamDns(address: String): String {

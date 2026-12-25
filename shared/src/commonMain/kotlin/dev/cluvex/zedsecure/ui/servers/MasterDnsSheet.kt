@@ -50,15 +50,13 @@ fun MasterDnsSheet(
     var domains by remember { mutableStateOf(initial?.domains ?: "") }
     var key by remember { mutableStateOf(initial?.encryptionKey ?: "") }
     var method by remember { mutableStateOf(initial?.encryptionMethod ?: MasterDnsProfile.ENC_XOR) }
-    var resolvers by remember { mutableStateOf(initial?.resolvers ?: "") }
     var balancing by remember { mutableStateOf(initial?.balancingStrategy ?: 3) }
     var duplication by remember { mutableStateOf(initial?.packetDuplication ?: 3) }
     var compression by remember { mutableStateOf(initial?.compression ?: 0) }
     var autoDisable by remember { mutableStateOf(initial?.autoDisableDeadResolvers ?: true) }
     var advancedOpen by remember { mutableStateOf(false) }
 
-    val valid = domains.isNotBlank() && key.isNotBlank() &&
-        resolvers.split(',', '\n').any { it.trim().isNotEmpty() && !it.trim().startsWith("#") }
+    val valid = domains.isNotBlank() && key.isNotBlank()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -96,26 +94,17 @@ fun MasterDnsSheet(
                 onSelect = { method = it },
             )
 
-            val badResolvers = MasterDnsProfile.invalidResolvers(resolvers)
-            val allBad = badResolvers.isNotEmpty() &&
-                badResolvers.size == MasterDnsProfile.splitResolvers(resolvers).size
-            Field(
-                resolvers,
-                Res.string.master_dns_resolvers,
-                placeholder = "8.8.8.8\n1.1.1.1:53",
-                minLines = 2,
-                error = if (allBad) stringResource(Res.string.master_dns_resolvers_invalid) else null,
-                supporting = if (badResolvers.isNotEmpty() && !allBad) {
-                    stringResource(Res.string.master_dns_resolvers_skipped, badResolvers.joinToString(", "))
-                } else null,
-            ) { resolvers = it }
+            // No resolver field: MasterDNS uses the DNS pool directly.
+            Text(
+                stringResource(Res.string.dns_uses_pool),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             ResolverScanTools(
                 repository = repository,
                 domain = domains.split(',', '\n').map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty(),
                 recordType = "TXT",
-                current = resolvers,
                 profile = { null },
-                onResolvers = { resolvers = it },
                 onAddToPool = onAddToPool,
             )
             TextButton(onClick = { advancedOpen = !advancedOpen }) {
@@ -159,7 +148,7 @@ fun MasterDnsSheet(
                             domains = domains.trim(),
                             encryptionKey = key,
                             encryptionMethod = method,
-                            resolvers = resolvers.trim(),
+                            resolvers = "",
 
                             listenPort = initial?.listenPort ?: 18000,
                             balancingStrategy = balancing,
@@ -169,7 +158,7 @@ fun MasterDnsSheet(
                         ),
                     )
                 },
-                enabled = valid && !allBad,
+                enabled = valid,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(stringResource(Res.string.action_save), fontWeight = FontWeight.SemiBold)

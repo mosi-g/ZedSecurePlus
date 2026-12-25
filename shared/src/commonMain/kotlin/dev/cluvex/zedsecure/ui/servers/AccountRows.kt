@@ -19,14 +19,36 @@ internal fun accountKindTitle(kind: String): String = stringResource(
 )
 
 /**
+ * Tag shown on the account row: Proton is FREE, Windscribe free is
+ * 10 GB per Gmail. A premium Windscribe account gets no free tag.
+ */
+@Composable
+internal fun accountBadge(proton: Boolean, account: Subscription?): String? = when {
+    proton -> stringResource(Res.string.add_free_badge)
+    account == null || !account.windscribePremium ->
+        stringResource(Res.string.windscribe_free_badge)
+    else -> null
+}
+
+/**
  * One-line account summary: username (when stored) · plan · server count.
  * Proton does not store a username, so its row shows plan and servers only.
+ * Windscribe free rows say the 10 GB-per-Gmail allowance out loud.
  * WhiteDNS/Rakhsh rows show just the server/route count. A null account
  * is the not-added placeholder that opens add/login.
  */
 @Composable
-internal fun accountSubtitle(account: Subscription?): String {
-    if (account == null) return stringResource(Res.string.account_not_added)
+internal fun accountSubtitle(account: Subscription?, proton: Boolean = false): String {
+    if (account == null) {
+        return if (proton) {
+            stringResource(Res.string.account_not_added)
+        } else {
+            listOf(
+                stringResource(Res.string.account_not_added),
+                stringResource(Res.string.windscribe_free_per_gmail),
+            ).joinToString(" · ")
+        }
+    }
     if (account.isLantern) {
         return listOf(
             stringResource(Res.string.lantern_free_access),
@@ -36,9 +58,16 @@ internal fun accountSubtitle(account: Subscription?): String {
     if (account.isWhiteDns || account.isRakhsh) {
         return stringResource(Res.string.servers_count, account.serverCount)
     }
+    if (proton || account.isProton) {
+        return listOf(
+            stringResource(Res.string.windscribe_free),
+            stringResource(Res.string.servers_count, account.serverCount),
+        ).joinToString(" · ")
+    }
     return listOf(
         account.windscribeUsername,
         stringResource(if (account.windscribePremium) Res.string.windscribe_premium else Res.string.windscribe_free),
+        if (account.windscribePremium) "" else stringResource(Res.string.windscribe_free_per_gmail),
         stringResource(Res.string.servers_count, account.serverCount),
     ).filter { it.isNotBlank() }.joinToString(" · ")
 }

@@ -557,10 +557,7 @@ class ZedVpnService : VpnService() {
             VpnManager.onError(getString(R.string.engine_invalid_config_dnstunnel))
             stopEverything(); return
         }
-        val pool = if (appSettings.dnsPoolEnabled) {
-            appSettings.dnsPoolText.split('\n', ',').map { it.trim() }
-                .filter { it.isNotEmpty() && !it.startsWith("#") }
-        } else emptyList()
+        val pool = dnsPoolOf(appSettings)
         val controller = DnsTunnelController(
             dnsProfile,
             listenPort = LocalPorts.DNS_TUNNEL,
@@ -634,13 +631,10 @@ class ZedVpnService : VpnService() {
             stopEverything(); return
         }
 
-        val effective = if (appSettings.dnsGlobalResolverEnabled && appSettings.dnsGlobalResolvers.isNotBlank()) {
-            profile.copy(resolvers = appSettings.dnsGlobalResolvers)
-        } else profile
-        val pool = if (appSettings.dnsPoolEnabled) {
-            appSettings.dnsPoolText.split('\n', ',').map { it.trim() }
-                .filter { it.isNotEmpty() && !it.startsWith("#") }
-        } else emptyList()
+        // MasterDNS takes its resolvers directly from the DNS pool,
+        // like every other DNS engine; nothing is stored on the profile.
+        val effective = profile.copy(resolvers = "")
+        val pool = dnsPoolOf(appSettings)
         val controller = MasterDnsController(
             effective, filesDir,
             listenPort = LocalPorts.MASTER_DNS,
@@ -2466,11 +2460,11 @@ class ZedVpnService : VpnService() {
         }
     }
 
+    /** The DNS pool is the one resolver source for every DNS engine,
+     *  so it is always read; the old enable toggle no longer gates it. */
     private fun dnsPoolOf(settings: AppSettings): List<String> =
-        if (settings.dnsPoolEnabled) {
-            settings.dnsPoolText.split('\n', ',').map { it.trim() }
-                .filter { it.isNotEmpty() && !it.startsWith("#") }
-        } else emptyList()
+        settings.dnsPoolText.split('\n', ',').map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
 
     companion object {
         private const val TAG = "ZedVpnService"

@@ -63,6 +63,12 @@ data class DnsTunnelProfile(
     val isSoar: Boolean get() = engine == ENGINE_SOAR
     val isCottenDns: Boolean get() = engine == ENGINE_COTTENDNS
 
+    /** Standalone SlipNet-style DoH profile: DNS-only, no tunnel
+     *  domain/key. Legacy profiles saved as a tunnel engine with the
+     *  DoH transport and no domain are the same thing. */
+    val isDohOnly: Boolean
+        get() = engine == ENGINE_DOH || (dnsTransport == TRANSPORT_DOH && domain.isBlank())
+
     /** Display label for [engine] (DNSTT, VayDNS, NoizDNS, ...). */
     val engineLabel: String get() = labelOf(engine)
 
@@ -98,10 +104,12 @@ data class DnsTunnelProfile(
         const val ENGINE_SLIPSTREAM = "slipstream"
         const val ENGINE_SOAR = "soar"
         const val ENGINE_COTTENDNS = "cottendns"
+        const val ENGINE_DOH = "doh"
 
         /** Every engine the manual picker offers, value to display label.
          *  MasterDNS is not here: it has its own profile type and sheet.
-         *  DoH is not an engine either — it is a DNS transport below. */
+         *  DoH is not here either: it is a standalone DNS-only profile
+         *  with its own add entry, not a tunnel engine. */
         val ENGINES = listOf(
             ENGINE_DNSTT to "DNSTT",
             ENGINE_VAYDNS to "VayDNS",
@@ -118,6 +126,7 @@ data class DnsTunnelProfile(
             ENGINE_SLIPSTREAM, "slip" -> "Slipstream"
             ENGINE_SOAR -> "Soar"
             ENGINE_COTTENDNS, "cotten", "cottondns", "cotton" -> "CottenDNS"
+            ENGINE_DOH -> "DoH"
             "masterdns", "master" -> "MasterDNS"
             else -> engine.trim().uppercase()
         }
@@ -133,8 +142,11 @@ data class DnsTunnelProfile(
         const val MODE_FANOUT = "fanout"
         const val MODE_ROUND_ROBIN = "roundrobin"
 
+        /** Transports a tunnel engine can pick. DoH is deliberately
+         *  absent: standalone DoH is its own profile (ENGINE_DOH), so
+         *  no tunnel form shows the SlipNet DoH block inside it. */
         val TRANSPORTS = listOf(
-            TRANSPORT_UDP to "UDP", TRANSPORT_TCP to "TCP", TRANSPORT_DOT to "DoT", TRANSPORT_DOH to "DoH",
+            TRANSPORT_UDP to "UDP", TRANSPORT_TCP to "TCP", TRANSPORT_DOT to "DoT",
         )
         val RESOLVER_MODES = listOf(MODE_FANOUT to "Reliable", MODE_ROUND_ROBIN to "Fast")
         val RECORD_TYPES = listOf("txt", "cname", "a", "aaaa", "mx", "ns", "srv", "null", "caa")

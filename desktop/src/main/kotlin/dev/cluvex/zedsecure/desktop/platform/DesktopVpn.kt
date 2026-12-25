@@ -124,6 +124,7 @@ object DesktopVpn {
             profile.openConnectSettings() != null -> startOpenConnect(profile.name, profile.openConnectSettings()!!)
             profile.psiphonSettings() != null -> startPsiphon(profile.name, profile.psiphonSettings()!!)
             profile.isTor -> startTor(profile.name)
+            profile.dnsTunnelSettings()?.isDohOnly == true -> startXray(profile.name, profile, config)
             profile.dnsTunnelSettings() != null -> startDns(profile.name, profile.dnsTunnelSettings()!!)
             profile.masterDnsSettings() != null -> startMasterDns(profile.name, profile.masterDnsSettings()!!)
             profile.sshSettings() != null -> startSsh(profile.name, profile.sshSettings()!!)
@@ -180,7 +181,13 @@ object DesktopVpn {
         }
     }
 
-    private fun startDns(name: String, dnsProfile: DnsTunnelProfile) {
+    private fun poolResolvers(): List<String> =
+        settingsProvider().dnsPoolText.split('\n', ',').map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+
+    private fun startDns(name: String, rawProfile: DnsTunnelProfile) {
+        // Resolvers come directly from the DNS pool.
+        val dnsProfile = rawProfile.copy(resolvers = poolResolvers().take(3).joinToString(","))
         VpnManager.onStarting(name)
         thread(name = "desktop-dns") {
             val dns = DesktopDnsTunnel(dnsProfile, work, listenPort = DNS_PORT)
@@ -220,10 +227,7 @@ object DesktopVpn {
     private fun startMasterDns(name: String, profile: dev.cluvex.zedsecure.domain.config.MasterDnsProfile) {
         VpnManager.onStarting(name)
         thread(name = "desktop-masterdns") {
-            val settings = settingsProvider()
-            val effective = if (settings.dnsGlobalResolverEnabled && settings.dnsGlobalResolvers.isNotBlank()) {
-                profile.copy(resolvers = settings.dnsGlobalResolvers)
-            } else profile
+            val effective = profile.copy(resolvers = poolResolvers().joinToString(","))
             val engine = dev.cluvex.zedsecure.desktop.core.DesktopMasterDns(effective, work)
             masterDns = engine
             val port = runCatching { engine.start() }.getOrElse {
@@ -515,7 +519,8 @@ object DesktopVpn {
             carrierBypass = resolveHosts(listOf(sshProfile.host))
             return controller.start()
         }
-        outer.dnsTunnelSettings()?.let { dnsProfile ->
+        outer.dnsTunnelSettings()?.takeIf { !it.isDohOnly }?.let { rawProfile ->
+            val dnsProfile = rawProfile.copy(resolvers = poolResolvers().take(3).joinToString(","))
             val engine = DesktopDnsTunnel(dnsProfile, work, listenPort = DNS_PORT)
             outerDns = engine
             carrierBypass = resolveHosts(dnsResolverHosts(dnsProfile))
@@ -613,7 +618,12 @@ object DesktopVpn {
     private fun xrayJsonOf(
         profile: dev.cluvex.zedsecure.domain.config.VpnProfile,
         options: dev.cluvex.zedsecure.domain.config.XrayJsonBuilder.BuildOptions,
-    ): String = if (profile.isProxyChain) {
+    ): String = if (profile.dnsTunnelSettings()?.isDohOnly == true) {
+        dev.cluvex.zedsecure.domain.config.XrayJsonBuilder.buildDohOnly(
+            profile.dnsTunnelSettings()!!.dohUrl,
+            options = options,
+        )
+    } else if (profile.isProxyChain) {
         chainConfigProvider(profile, options) ?: error("Proxy chain members are unavailable")
     } else {
         profile.toXrayConfigJson(options)

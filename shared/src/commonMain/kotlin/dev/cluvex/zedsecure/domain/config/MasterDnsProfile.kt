@@ -65,8 +65,10 @@ data class MasterDnsProfile(
         append('"')
     }
 
+    /** Resolvers come from the DNS pool at connect time, so a stored
+     *  profile needs only domains and key. */
     val isValid: Boolean
-        get() = domains.isNotBlank() && encryptionKey.isNotBlank() && resolversText().isNotBlank()
+        get() = domains.isNotBlank() && encryptionKey.isNotBlank()
 
     companion object {
         fun splitResolvers(raw: String): List<String> =

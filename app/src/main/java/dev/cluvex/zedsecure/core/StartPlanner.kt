@@ -184,6 +184,7 @@ class StartPlanner(context: Context) {
         RakhshMeta.parse(profile.note) != null -> KIND_RAKHSH
         profile.isCrossChain -> VpnManager.KIND_CROSS_CHAIN
         profile.psiphonSettings() != null -> VpnManager.KIND_PSIPHON
+        profile.dnsTunnelSettings()?.isDohOnly == true -> VpnManager.KIND_XRAY
         profile.dnsTunnelSettings() != null -> VpnManager.KIND_DNS_TUNNEL
         profile.masterDnsSettings() != null -> VpnManager.KIND_MASTERDNS
         profile.openConnectSettings() != null -> VpnManager.KIND_OPENCONNECT
@@ -296,11 +297,20 @@ class StartPlanner(context: Context) {
         }
         profile.dnsTunnelSettings()?.let { dnsTunnel ->
             val s = settingsRepository.settings.value
-            var effective = dnsTunnel
-
-            if (s.dnsGlobalResolverEnabled && s.dnsGlobalResolvers.isNotBlank()) {
-                effective = effective.copy(resolvers = s.dnsGlobalResolvers)
+            if (dnsTunnel.isDohOnly) {
+                // Standalone DoH: DNS-only Xray config, direct egress.
+                // No tunnel domain/key exists to dial.
+                return XrayJsonBuilder.buildDohOnly(
+                    dnsTunnel.dohUrl,
+                    socksPort = s.effectiveLocalProxyPort,
+                    options = s.buildOptions(GeoAssetsRepository(appContext).allPresent(), carrier),
+                )
             }
+            // Resolvers are not stored on the profile any more: every
+            // DNS engine takes them directly from the DNS pool at
+            // connect time (DnsTunnelController pool), so the stored
+            // list is cleared here instead of being a fallback.
+            var effective = dnsTunnel.copy(resolvers = "")
 
             val workers = when (s.dnsWorkerMode) {
                 "two" -> 2; "three" -> 3; "five" -> 5; else -> 0

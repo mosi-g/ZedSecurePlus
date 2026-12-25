@@ -66,21 +66,36 @@ class DnsTunnelController(
         }
         val listenAddr = "$listenHost:$port"
 
-        val effective = if (pool.isNotEmpty()) {
+        // Every DNS engine takes its resolvers directly from the DNS
+        // pool. There is no per-profile resolver list any more, and no
+        // silent fallback: an empty pool is an explicit failure. The
+        // one exception is a tunnel dialing over a DoH transport,
+        // which needs no resolver IPs at all.
+        if (pool.isEmpty() && settings.dnsTransport != DnsTunnelProfile.TRANSPORT_DOH) {
+            lastError = "DNS pool is empty: add resolvers to the DNS pool first"
+            Log.e(TAG, lastError!!)
+            return -1
+        }
+        val effective = if (pool.isNotEmpty() &&
+            settings.dnsTransport != DnsTunnelProfile.TRANSPORT_DOH
+        ) {
             // Process cores fan out over resolvers themselves, so hand
             // them a wider verified slice of the pool than zeddns gets.
+            val want = if (processCore != null) POOL_RESOLVERS_FOR_CORE else 3
             val fastest = DnsProbe.fastest(
                 pool,
-                count = if (processCore != null) POOL_RESOLVERS_FOR_CORE else 3,
+                count = want,
 
                 tunnelDomain = settings.domain,
                 fullVerification = poolFullVerification,
             )
-            if (fastest.isNotEmpty()) {
-                Log.i(TAG, "DNS pool picked: ${fastest.joinToString()}")
-                settings.copy(resolvers = fastest.joinToString(","))
-            } else settings
-        } else settings
+            // A probe that answers nothing can be a false negative on
+            // a filtered network; still hand the core pool entries
+            // rather than any stored/profile resolver.
+            val picked = fastest.ifEmpty { pool.take(want) }
+            Log.i(TAG, "DNS pool picked: ${picked.joinToString()}")
+            settings.copy(resolvers = picked.joinToString(","))
+        } else settings.copy(resolvers = "")
 
         val dnsAddr = resolveResolverHosts(effective).dnsAddress()
         if (processCore != null) {

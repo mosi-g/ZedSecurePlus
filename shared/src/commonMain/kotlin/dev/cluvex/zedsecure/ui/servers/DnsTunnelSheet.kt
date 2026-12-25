@@ -86,7 +86,6 @@ fun DnsTunnelSheet(
     var domain by remember { mutableStateOf(initial?.domain ?: "") }
     var publicKey by remember { mutableStateOf(initial?.publicKey ?: "") }
     var transport by remember { mutableStateOf(initial?.dnsTransport ?: initialTransport ?: DnsTunnelProfile.TRANSPORT_UDP) }
-    var resolvers by remember { mutableStateOf(initial?.resolvers ?: "") }
     var dohUrl by remember { mutableStateOf(initial?.dohUrl ?: "") }
     var resolverMode by remember { mutableStateOf(initial?.resolverMode ?: DnsTunnelProfile.MODE_FANOUT) }
     var spread by remember { mutableStateOf(initial?.rrSpreadCount ?: 3) }
@@ -165,14 +164,29 @@ fun DnsTunnelSheet(
     var sshServerKey by remember { mutableStateOf(initial?.sshHostKey ?: "") }
     var forwardDns by remember { mutableStateOf(initial?.forwardDnsThroughSsh ?: false) }
 
-    fun current(): DnsTunnelProfile = DnsTunnelProfile(
+    // Standalone DoH (its own add entry, or a legacy profile saved
+    // with the DoH transport): only the SlipNet block below exists.
+    // Nothing above or below it may interfere with saving/working.
+    val isDoh = engine == DnsTunnelProfile.ENGINE_DOH ||
+        transport == DnsTunnelProfile.TRANSPORT_DOH
+
+    fun current(): DnsTunnelProfile = if (isDoh) {
+        DnsTunnelProfile(
+            engine = DnsTunnelProfile.ENGINE_DOH,
+            domain = "",
+            publicKey = "",
+            dnsTransport = DnsTunnelProfile.TRANSPORT_DOH,
+            resolvers = "",
+            dohUrl = dohUrl.trim(),
+        )
+    } else DnsTunnelProfile(
         engine = engine,
         domain = domain.trim(),
         publicKey = publicKey.trim(),
         dnsTransport = transport,
-        resolvers = resolvers.split('\n', ',')
-            .map { it.trim() }.filter { it.isNotEmpty() }.joinToString(","),
-        dohUrl = dohUrl.trim(),
+        // No per-profile resolvers: engines use the DNS pool directly.
+        resolvers = "",
+        dohUrl = "",
         resolverMode = resolverMode,
         rrSpreadCount = spread,
         authoritative = authoritative,
@@ -201,8 +215,6 @@ fun DnsTunnelSheet(
     )
 
     val isVaydns = engine == DnsTunnelProfile.ENGINE_VAYDNS
-    val isDoh = transport == DnsTunnelProfile.TRANSPORT_DOH
-    val multiResolver = resolvers.contains(",") || resolvers.contains("\n")
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -223,36 +235,40 @@ fun DnsTunnelSheet(
                 fontWeight = FontWeight.Bold,
             )
 
-            PickerField(
-                label = stringResource(Res.string.dns_tunnel_engine),
-                options = DnsTunnelProfile.ENGINES,
-                selected = engine,
-                onSelect = { engine = it },
-            )
+            if (!isDoh) {
+                PickerField(
+                    label = stringResource(Res.string.dns_tunnel_engine),
+                    options = DnsTunnelProfile.ENGINES,
+                    selected = engine,
+                    onSelect = { engine = it },
+                )
+            }
             Field(
                 name,
                 if (isDoh) Res.string.doh_profile_name else Res.string.manual_remark,
                 placeholder = if (isDoh) "My VPN Server" else null,
             ) { name = it }
-            Field(domain, Res.string.dns_tunnel_domain, placeholder = "t.example.com") { domain = it }
-            Field(publicKey, Res.string.dns_tunnel_pubkey) { publicKey = it }
+            if (!isDoh) {
+                Field(domain, Res.string.dns_tunnel_domain, placeholder = "t.example.com") { domain = it }
+                Field(publicKey, Res.string.dns_tunnel_pubkey) { publicKey = it }
 
-            Label(Res.string.dns_tunnel_transport)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                DnsTunnelProfile.TRANSPORTS.forEachIndexed { i, (value, display) ->
-                    SegmentedButton(
-                        selected = transport == value,
-                        onClick = { transport = value },
-                        shape = SegmentedButtonDefaults.itemShape(i, DnsTunnelProfile.TRANSPORTS.size),
-                    ) { Text(display) }
+                Label(Res.string.dns_tunnel_transport)
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    DnsTunnelProfile.TRANSPORTS.forEachIndexed { i, (value, display) ->
+                        SegmentedButton(
+                            selected = transport == value,
+                            onClick = { transport = value },
+                            shape = SegmentedButtonDefaults.itemShape(i, DnsTunnelProfile.TRANSPORTS.size),
+                        ) { Text(display) }
+                    }
                 }
-            }
 
-            Text(
-                stringResource(Res.string.dns_tunnel_transport_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+                Text(
+                    stringResource(Res.string.dns_tunnel_transport_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
 
             if (isDoh) {
                 // Exactly the SlipNet DoH profile block: preset server
@@ -404,44 +420,46 @@ fun DnsTunnelSheet(
                     )
                 }
             } else {
-                Field(
-                    resolvers, Res.string.dns_tunnel_resolver,
-                    placeholder = "8.8.8.8, 1.1.1.1", minLines = 2,
-                ) { resolvers = it }
+                // No resolver field: this engine uses the DNS pool
+                // directly. Scan/device finds land in the pool.
+                Text(
+                    stringResource(Res.string.dns_uses_pool),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 ResolverScanTools(
                     repository = repository,
                     domain = domain,
                     recordType = if (isVaydns) recordType.uppercase() else "TXT",
-                    current = resolvers,
                     profile = {
                         current().takeIf { it.domain.isNotBlank() }
                             ?.let { VpnProfile.fromDnsTunnel(it, id = "scan-preview", addedAt = 0L, name = name.trim()) }
                     },
-                    onResolvers = { resolvers = it },
                     onAddToPool = onAddToPool,
                 )
 
-                if (multiResolver) {
-                    Label(Res.string.dns_tunnel_resolver_mode)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DnsTunnelProfile.RESOLVER_MODES.forEach { (value, display) ->
-                            FilterChip(
-                                selected = resolverMode == value,
-                                onClick = { resolverMode = value },
-                                label = { Text(display) },
-                            )
-                        }
-                    }
-                    if (resolverMode == DnsTunnelProfile.MODE_ROUND_ROBIN) {
-                        Stepper(
-                            labelRes = Res.string.dns_tunnel_spread,
-                            value = spread, min = 1, max = 5,
-                            onChange = { spread = it },
+                Label(Res.string.dns_tunnel_resolver_mode)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DnsTunnelProfile.RESOLVER_MODES.forEach { (value, display) ->
+                        FilterChip(
+                            selected = resolverMode == value,
+                            onClick = { resolverMode = value },
+                            label = { Text(display) },
                         )
                     }
                 }
+                if (resolverMode == DnsTunnelProfile.MODE_ROUND_ROBIN) {
+                    Stepper(
+                        labelRes = Res.string.dns_tunnel_spread,
+                        value = spread, min = 1, max = 5,
+                        onChange = { spread = it },
+                    )
+                }
             }
 
+            // Below the SlipNet DoH block there is nothing: no
+            // authoritative/query-size/SOCKS/SSH fields for DoH.
+            if (!isDoh) {
             if (engine == DnsTunnelProfile.ENGINE_DNSTT) {
                 SwitchRow(Res.string.dns_tunnel_authoritative, authoritative) { authoritative = it }
                 if (authoritative) Warn(Res.string.dns_tunnel_authoritative_warn)
@@ -551,9 +569,14 @@ fun DnsTunnelSheet(
                     SwitchRow(Res.string.dns_ssh_forward, forwardDns) { forwardDns = it }
                 }
             }
+            }
 
             Button(
-                enabled = dev.cluvex.zedsecure.core.SshHostKeys.isFingerprint(sshServerKey),
+                enabled = if (isDoh) {
+                    dohUrl.trim().startsWith("http", ignoreCase = true)
+                } else {
+                    dev.cluvex.zedsecure.core.SshHostKeys.isFingerprint(sshServerKey)
+                },
                 onClick = {
                     onSave(
                         name.trim(),

@@ -653,6 +653,8 @@
     <string name="windscribe_account">Account</string>
     <string name="windscribe_premium">Premium</string>
     <string name="windscribe_free">Free</string>
+    <string name="windscribe_free_badge">10 GB FREE</string>
+    <string name="windscribe_free_per_gmail">10 GB free per Gmail</string>
     <string name="windscribe_email">Email: %1$s</string>
     <string name="windscribe_traffic">Traffic: %1$s of %2$s</string>
     <string name="windscribe_traffic_used">Traffic used: %1$s</string>
@@ -848,6 +850,7 @@
     <string name="dns_override_sum">Force a fixed resolver list across all DNS-tunnel profiles.</string>
     <string name="dns_resolver_ips">Resolver IPs</string>
     <string name="dns_pool_group">DNS pool</string>
+    <string name="dns_uses_pool">Resolvers come from the DNS pool. This engine uses the DNS pool directly.</string>
     <string name="dns_pool_enable">DNS pool</string>
     <string name="dns_pool_enable_sum">Auto-pick the fastest resolvers on each connect.</string>
     <string name="dns_pool_list">Resolver pool</string>

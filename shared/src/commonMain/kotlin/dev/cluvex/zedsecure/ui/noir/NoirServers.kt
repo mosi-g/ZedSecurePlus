@@ -113,6 +113,7 @@ import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 import dev.cluvex.zedsecure.ui.platform.onSecondaryClick
 import dev.cluvex.zedsecure.ui.platform.rememberAppSheetState
 import dev.cluvex.zedsecure.ui.servers.accountNotAddedSubtitle
+import dev.cluvex.zedsecure.ui.servers.accountBadge
 import dev.cluvex.zedsecure.ui.servers.accountSubtitle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -145,6 +146,7 @@ private class NoirServersAddEntry(
     val onClick: () -> Unit,
     val free: Boolean = false,
     val subtitle: String? = null,
+    val badge: String? = null,
 )
 
 @Composable
@@ -916,7 +918,9 @@ fun NoirServersAddSheet(
                     add(
                         NoirServersAddEntry(
                             GlassIcons.Globe, Res.string.account_windscribe, onWindscribe,
+                            free = true,
                             subtitle = accountSubtitle(null),
+                            badge = accountBadge(proton = false, account = null),
                         ),
                     )
                 } else {
@@ -924,7 +928,9 @@ fun NoirServersAddSheet(
                         add(
                             NoirServersAddEntry(
                                 GlassIcons.Globe, Res.string.account_windscribe, { onAccount(account) },
+                                free = accountBadge(proton = false, account = account) != null,
                                 subtitle = accountSubtitle(account),
+                                badge = accountBadge(proton = false, account = account),
                             ),
                         )
                     }
@@ -934,7 +940,9 @@ fun NoirServersAddSheet(
                     add(
                         NoirServersAddEntry(
                             GlassIcons.Shield, Res.string.proton_add_title, onProton,
-                            subtitle = accountSubtitle(null),
+                            free = true,
+                            subtitle = accountSubtitle(null, proton = true),
+                            badge = accountBadge(proton = true, account = null),
                         ),
                     )
                 } else {
@@ -942,7 +950,9 @@ fun NoirServersAddSheet(
                         add(
                             NoirServersAddEntry(
                                 GlassIcons.Shield, Res.string.proton_add_title, { onAccount(account) },
-                                subtitle = accountSubtitle(account),
+                                free = true,
+                                subtitle = accountSubtitle(account, proton = true),
+                                badge = accountBadge(proton = true, account = account),
                             ),
                         )
                     }
@@ -1017,7 +1027,7 @@ fun NoirServersAddSheet(
                 NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_noizdns, onClick = { onDnsTunnel("noizdns", null) }),
                 NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_vaydns, onClick = { onDnsTunnel("vaydns", null) }),
                 NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_slipstream, onClick = { onDnsTunnel("slipstream", null) }),
-                NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_doh, onClick = { onDnsTunnel("dnstt", "doh") }),
+                NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_doh, onClick = { onDnsTunnel("doh", "doh") }),
                 NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_soar, onClick = { onDnsTunnel("soar", null) }),
                 NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_cottendns, onClick = { onDnsTunnel("cottendns", null) }),
                 NoirServersAddEntry(GlassIcons.Antenna, Res.string.master_dns_add_title, onMasterDns),
@@ -1583,7 +1593,9 @@ private fun ServersAddRow(entry: NoirServersAddEntry, free: String) {
                 )
             }
         }
-        if (entry.free) {
+        if (entry.badge != null) {
+            ServersTag(entry.badge, color = c.onAccent, container = c.accent)
+        } else if (entry.free) {
             ServersTag(free, color = c.onAccent, container = c.accent)
         }
         Icon(GlassIcons.ChevronRight, contentDescription = null, tint = c.text3, modifier = Modifier.size(13.dp))

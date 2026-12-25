@@ -1148,46 +1148,24 @@ private fun DnsProtocolsPage(
                 art = SettingsArts.Scanner,
             ) { onOpenScanner() }
         }
-        SettingsGroup(stringResource(Res.string.dns_global_resolver_group)) {
-            SettingsSwitchRow(
-                title = stringResource(Res.string.dns_override),
-                summary = stringResource(Res.string.dns_override_sum),
-                checked = s.dnsGlobalResolverEnabled,
-                onCheckedChange = { v -> onUpdate { it.copy(dnsGlobalResolverEnabled = v) } },
-            )
-            if (s.dnsGlobalResolverEnabled) {
-                SettingsEditRow(
-                    title = stringResource(Res.string.dns_resolver_ips),
-                    value = s.dnsGlobalResolvers,
-                    placeholder = "8.8.8.8, 1.1.1.1",
-                    onValueChanged = { v -> onUpdate { it.copy(dnsGlobalResolvers = v) } },
-                )
-            }
-        }
-
         SettingsGroup(stringResource(Res.string.dns_pool_group)) {
-            SettingsSwitchRow(
-                title = stringResource(Res.string.dns_pool_enable),
-                summary = stringResource(Res.string.dns_pool_enable_sum),
-                checked = s.dnsPoolEnabled,
-                onCheckedChange = { v -> onUpdate { it.copy(dnsPoolEnabled = v) } },
+            // The pool is always the resolver source for DNS engines:
+            // no enable toggle and no separate global override.
+            SettingsEditRow(
+                title = stringResource(Res.string.dns_pool_list),
+                value = s.dnsPoolText,
+                placeholder = "8.8.8.8\n1.1.1.1",
+                onValueChanged = { v -> onUpdate { it.copy(dnsPoolEnabled = true, dnsPoolText = v) } },
             )
-            if (s.dnsPoolEnabled) {
-                SettingsEditRow(
-                    title = stringResource(Res.string.dns_pool_list),
-                    value = s.dnsPoolText,
-                    placeholder = "8.8.8.8\n1.1.1.1",
-                    onValueChanged = { v -> onUpdate { it.copy(dnsPoolText = v) } },
-                )
-                SettingsSwitchRow(
-                    title = stringResource(Res.string.dns_pool_verify),
-                    summary = stringResource(
-                        if (s.dnsPoolFullVerification) Res.string.dns_pool_verify_on else Res.string.dns_pool_verify_off,
-                    ),
-                    checked = s.dnsPoolFullVerification,
-                    onCheckedChange = { v -> onUpdate { it.copy(dnsPoolFullVerification = v) } },
-                )
-            }
+            SettingsSwitchRow(
+                title = stringResource(Res.string.dns_pool_verify),
+                summary = stringResource(
+                    if (s.dnsPoolFullVerification) Res.string.dns_pool_verify_on
+                    else Res.string.dns_pool_verify_off,
+                ),
+                checked = s.dnsPoolFullVerification,
+                onCheckedChange = { v -> onUpdate { it.copy(dnsPoolFullVerification = v) } },
+            )
         }
 
         SettingsGroup(stringResource(Res.string.dns_remote_group)) {

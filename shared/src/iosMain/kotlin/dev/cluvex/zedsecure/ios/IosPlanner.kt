@@ -201,6 +201,20 @@ internal object IosPlanner {
                 )
             }
             profile.dnsTunnelSettings()?.let { dnsTunnel ->
+                if (dnsTunnel.isDohOnly) {
+                    return named.copy(
+                        kind = VpnManager.KIND_XRAY,
+                        engine = TunnelRequest.ENGINE_XRAY,
+                        xray = secured(
+                            XrayJsonBuilder.buildDohOnly(
+                                dnsTunnel.dohUrl,
+                                LocalProxy.SOCKS_PORT,
+                                options(config, settings),
+                            ),
+                        ),
+                        dns = engineDns,
+                    )
+                }
                 val effective = dnsTunnelFor(dnsTunnel)
                 val port = LocalPorts.DNS_TUNNEL
                 return named.copy(
@@ -217,7 +231,8 @@ internal object IosPlanner {
                 val dir = "$container/masterdns".also { IosFiles.mkdirs(it) }
                 val port = LocalPorts.MASTER_DNS
                 IosFiles.writeText("$dir/client_config.toml", master.copy(listenPort = port).toToml("127.0.0.1"))
-                IosFiles.writeText("$dir/client_resolvers.txt", master.resolversText())
+                // Resolvers come directly from the DNS pool.
+                IosFiles.writeText("$dir/client_resolvers.txt", poolResolvers().joinToString("\n"))
                 return named.copy(
                     kind = VpnManager.KIND_MASTERDNS,
                     engine = TunnelRequest.ENGINE_MASTERDNS,
@@ -402,11 +417,13 @@ internal object IosPlanner {
             ),
         )
 
+        private fun poolResolvers(): List<String> =
+            settings.dnsPoolText.split('\n', ',').map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("#") }
+
         private fun dnsTunnelFor(profile: DnsTunnelProfile): DnsTunnelProfile {
-            var effective = profile
-            if (settings.dnsGlobalResolverEnabled && settings.dnsGlobalResolvers.isNotBlank()) {
-                effective = effective.copy(resolvers = settings.dnsGlobalResolvers)
-            }
+            // Resolvers come directly from the DNS pool.
+            var effective = profile.copy(resolvers = poolResolvers().take(3).joinToString(","))
             val workers = when (settings.dnsWorkerMode) {
                 "two" -> 2
                 "three" -> 3
