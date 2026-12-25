@@ -38,6 +38,11 @@ class DnsTunnelController(
 
     /** Scratch dir for process cores (generated configs); null = cache-less default. */
     private val workDir: File? = null,
+
+    /** CottenDNS: called with the encryption method that actually
+     *  opened SOCKS when auto-try found a different one than stored,
+     *  so the caller can persist it on the profile. */
+    private val onEncryptionMethodProven: ((Int) -> Unit)? = null,
 ) {
     private var session: zeddns.Session? = null
     @Volatile private var process: Process? = null
@@ -53,6 +58,12 @@ class DnsTunnelController(
      *  disconnect cancels a core still scanning/retrying at once
      *  instead of waiting out the ready timeout. */
     @Volatile private var cancelled = false
+
+    /** CottenDNS MTU-failure rounds seen in core output (UDP, then
+     *  TCP). Two rounds with no valid resolver means this encryption
+     *  method does not match the server; abort the attempt instead
+     *  of waiting out the core's retry loop / ready timeout. */
+    @Volatile private var mtuFailureRounds = 0
 
     @Synchronized
     fun start(): Int {
@@ -129,6 +140,55 @@ class DnsTunnelController(
      */
     private fun startProcessCore(coreFile: String, listenAddr: String, port: Int, dnsAddr: String): Int {
         val engine = normalizeEngine(settings.engine)
+        if (engine != ENGINE_COTTENDNS) {
+            return startProcessCoreAttempt(coreFile, listenAddr, port, dnsAddr, settings.encryptionMethod)
+        }
+        // CottenDNS encryption-method auto-try: the stored/manual
+        // method first, then 5 (panel default), then the rest. A
+        // method whose MTU tests find no valid resolver is aborted
+        // early; the first that opens SOCKS wins and is persisted.
+        val stored = settings.encryptionMethod.coerceIn(0, 5)
+        val order = (listOf(stored, 5) + (0..5)).distinct()
+        for ((index, method) in order.withIndex()) {
+            if (cancelled) {
+                lastError = "$engine start cancelled"
+                Log.i(TAG, lastError!!)
+                return -1
+            }
+            Log.i(TAG, "cottendns encryption-method attempt ${index + 1}/${order.size}: method=$method")
+            val result = startProcessCoreAttempt(coreFile, listenAddr, port, dnsAddr, method)
+            if (result >= 0) {
+                if (method != stored) {
+                    Log.i(TAG, "cottendns encryption-method $method proven (stored was $stored); persisting")
+                    runCatching { onEncryptionMethodProven?.invoke(method) }
+                }
+                return result
+            }
+            if (cancelled) return -1
+            // Only MTU/no-valid-resolver failure is a method mismatch
+            // signal; other failures (core missing, launch error)
+            // would repeat identically for every method.
+            if (!lastAttemptMtuFailed) return -1
+            Log.w(TAG, "cottendns encryption-method $method failed MTU tests; trying next")
+        }
+        lastError = "cottendns: no encryption method (tried ${order.joinToString()}) passed MTU tests; " +
+            "check the DNS pool resolvers and re-import the profile link"
+        Log.e(TAG, lastError!!)
+        return -1
+    }
+
+    @Volatile private var lastAttemptMtuFailed = false
+
+    private fun startProcessCoreAttempt(
+        coreFile: String,
+        listenAddr: String,
+        port: Int,
+        dnsAddr: String,
+        encryptionMethod: Int,
+    ): Int {
+        val engine = normalizeEngine(settings.engine)
+        lastAttemptMtuFailed = false
+        mtuFailureRounds = 0
         if (upstreamSocks != null && engine != ENGINE_NOIZDNS) {
             // Only noizdns can chain its transport through a SOCKS5.
             // Starting the others direct would silently bypass the
@@ -160,14 +220,14 @@ class DnsTunnelController(
             // in the whitedns.profile encryption_method field.
             cmd += listOf(
                 "--encryption-method",
-                settings.encryptionMethod.coerceIn(0, 5).toString(),
+                encryptionMethod.coerceIn(0, 5).toString(),
             )
         }
         if (upstreamSocks != null) {
             cmd += listOf("--upstream-socks", upstreamSocks)
         }
         Log.i(TAG, "starting $engine core $coreFile on $listenAddr (resolvers=$dnsAddr, domain=${settings.domain}" +
-            (if (engine == ENGINE_COTTENDNS) ", encryption-method=${settings.encryptionMethod}" else "") + ")")
+            (if (engine == ENGINE_COTTENDNS) ", encryption-method=$encryptionMethod" else "") + ")")
         val tail = ArrayDeque<String>()
         val started = try {
             val pb = ProcessBuilder(cmd).directory(dir).redirectErrorStream(true)
@@ -191,6 +251,9 @@ class DnsTunnelController(
                             tail.addLast(line.take(300))
                             while (tail.size > 8) tail.removeFirst()
                         }
+                        if (line.contains("No valid connections found after MTU testing")) {
+                            mtuFailureRounds++
+                        }
                         Log.i(TAG, line.take(300))
                     }
                 }
@@ -202,14 +265,25 @@ class DnsTunnelController(
             if (cancelled) {
                 lastError = "$engine start cancelled"
                 Log.i(TAG, lastError!!)
-                stop()
+                killProcess()
+                return -1
+            }
+            if (engine == ENGINE_COTTENDNS && mtuFailureRounds >= 2) {
+                // UDP and TCP MTU rounds both found no valid
+                // resolver: this encryption method does not match
+                // the server. Abort now instead of the core's
+                // endless retry / the 90s ready timeout.
+                lastAttemptMtuFailed = true
+                lastError = "$engine encryption-method $encryptionMethod: MTU tests found no valid resolver"
+                Log.w(TAG, lastError!!)
+                killProcess()
                 return -1
             }
             if (!isRunning) {
                 val detail = synchronized(tail) { tail.lastOrNull() }
                 lastError = "$engine core exited during startup" + (detail?.let { ": $it" } ?: "")
                 Log.e(TAG, lastError!!)
-                stop()
+                killProcess()
                 return -1
             }
             val ok = runCatching {
@@ -226,12 +300,27 @@ class DnsTunnelController(
         lastError = "$engine core did not open its SOCKS port in ${CORE_READY_TIMEOUT_MS / 1000}s" +
             if (engine == ENGINE_COTTENDNS) {
                 " (MTU tests found no valid resolver: check the DNS pool resolvers" +
-                    " and that encryption-method ${settings.encryptionMethod} matches the server;" +
+                    " and that encryption-method $encryptionMethod matches the server;" +
                     " re-import the profile link if it was created before the method was stored)"
             } else ""
+        if (engine == ENGINE_COTTENDNS) lastAttemptMtuFailed = mtuFailureRounds > 0
         Log.e(TAG, lastError!!)
-        stop()
+        killProcess()
         return -1
+    }
+
+    /** Kill the process core without marking the start cancelled
+     *  (auto-try moves on to the next method). */
+    private fun killProcess() {
+        val p = process
+        process = null
+        boundPort = 0
+        if (p != null) {
+            runCatching { p.destroy() }
+            runCatching {
+                if (!p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly()
+            }
+        }
     }
 
     // NOT @Synchronized: start() holds the monitor for up to the

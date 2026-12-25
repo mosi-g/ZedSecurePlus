@@ -569,6 +569,9 @@ class ZedVpnService : VpnService() {
             // filesDir/dnscore; dnstt/vaydns ignore both (zeddns AAR).
             nativeLibDir = java.io.File(applicationInfo.nativeLibraryDir),
             workDir = java.io.File(filesDir, "dnscore"),
+            onEncryptionMethodProven = { method ->
+                persistDnsTunnelMethod(dnsProfile, method)
+            },
         )
         dnsTunnel = controller
         val port = controller.start()
@@ -641,21 +644,61 @@ class ZedVpnService : VpnService() {
             maxListenPort = LocalPorts.MASTER_DNS_MAX,
             pool = pool,
             poolFullVerification = appSettings.dnsPoolFullVerification,
+            onEncryptionMethodProven = { method ->
+                persistMasterDnsMethod(profile, method)
+            },
         )
         masterDns = controller
-        val port = controller.start()
+        val port = controller.startWithAutoMethod(
+            MASTERDNS_IDLE_TIMEOUT_MS, MASTERDNS_MAX_WAIT_MS,
+        )
         if (port < 0) {
             if (controller.stopped) return
             VpnManager.onError(masterDnsError(controller))
             stopEverything(); return
         }
-
-        if (!controller.awaitReady(MASTERDNS_IDLE_TIMEOUT_MS, MASTERDNS_MAX_WAIT_MS)) {
-            if (controller.stopped) return
-            VpnManager.onError(masterDnsError(controller))
-            stopEverything(); return
-        }
         bridgeEngine(descriptor, port, tunMtu)
+    }
+
+    /** Auto-try proved a different CottenDNS encryption method:
+     *  save it on the matching stored profile so the next connect
+     *  uses it directly. */
+    private fun persistDnsTunnelMethod(
+        profile: dev.cluvex.zedsecure.domain.config.DnsTunnelProfile,
+        method: Int,
+    ) {
+        runCatching {
+            val repo = (application as dev.cluvex.zedsecure.ZedSecureApp).container.configRepository
+            val match = repo.profiles.value.firstOrNull { candidate ->
+                val s = candidate.dnsTunnelSettings()
+                s != null && s.engine == profile.engine && s.domain == profile.domain
+            } ?: return
+            repo.addDnsTunnel(
+                match.dnsTunnelSettings()!!.copy(encryptionMethod = method),
+                match.name,
+                match.id,
+            )
+            Log.i(TAG, "persisted cottendns encryption-method $method on profile ${match.name}")
+        }
+    }
+
+    private fun persistMasterDnsMethod(
+        profile: dev.cluvex.zedsecure.domain.config.MasterDnsProfile,
+        method: Int,
+    ) {
+        runCatching {
+            val repo = (application as dev.cluvex.zedsecure.ZedSecureApp).container.configRepository
+            val match = repo.profiles.value.firstOrNull { candidate ->
+                val s = candidate.masterDnsSettings()
+                s != null && s.domains == profile.domains
+            } ?: return
+            repo.addMasterDns(
+                match.masterDnsSettings()!!.copy(encryptionMethod = method),
+                match.name,
+                match.id,
+            )
+            Log.i(TAG, "persisted masterdns encryption-method $method on profile ${match.name}")
+        }
     }
 
     private fun masterDnsError(c: MasterDnsController): String = when (val f = c.failure) {

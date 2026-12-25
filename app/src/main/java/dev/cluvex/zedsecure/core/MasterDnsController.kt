@@ -20,6 +20,10 @@ class MasterDnsController(
     private val pool: List<String> = emptyList(),
 
     private val poolFullVerification: Boolean = false,
+
+    /** Called with the encryption method that actually became
+     *  ready when auto-try found a different one than stored. */
+    private val onEncryptionMethodProven: ((Int) -> Unit)? = null,
 ) {
     @Volatile private var started = false
     @Volatile private var boundPort: Int = 0
@@ -82,6 +86,60 @@ class MasterDnsController(
         }
         val effective = prescreen(resolveResolverHosts(applyPool(settings)))
         return launch(effective)
+    }
+
+    /**
+     * Encryption-method auto-try, same failure mode as CottenDNS:
+     * a wrong DATA_ENCRYPTION_METHOD makes every resolver fail the
+     * MTU tests (NoUsableResolver). Try the stored/manual method
+     * first, then 5, then the rest; first ready wins and is
+     * persisted via [onEncryptionMethodProven]. User stop cancels
+     * the whole sequence. Returns the SOCKS port or -1.
+     */
+    fun startWithAutoMethod(idleTimeoutMs: Long, maxTimeoutMs: Long): Int {
+        val stored = settings.encryptionMethod.coerceIn(0, 5)
+        if (!settings.isValid) {
+            fail("domains and key are required")
+            return -1
+        }
+        if (pool.isEmpty()) {
+            fail("DNS pool is empty: add resolvers to the DNS pool first")
+            return -1
+        }
+        // Pool selection once; only the method changes per attempt.
+        val base = prescreen(resolveResolverHosts(applyPool(settings)))
+        val order = (listOf(stored, 5) + (0..5)).distinct()
+        for ((index, method) in order.withIndex()) {
+            if (stopped) return -1
+            Log.i(TAG, "masterdns encryption-method attempt ${index + 1}/${order.size}: method=$method")
+            failure = null
+            val effective = base.copy(encryptionMethod = method)
+            val port = launch(effective)
+            if (port < 0) return -1
+            if (awaitReady(idleTimeoutMs, maxTimeoutMs)) {
+                if (method != stored) {
+                    Log.i(TAG, "masterdns encryption-method $method proven (stored was $stored); persisting")
+                    runCatching { onEncryptionMethodProven?.invoke(method) }
+                }
+                return port
+            }
+            if (stopped) return -1
+            if (failure !is Failure.NoUsableResolver) return -1
+            Log.w(TAG, "masterdns encryption-method $method: no usable resolver; trying next")
+            teardownCore()
+        }
+        return -1
+    }
+
+    /** Stop the core between auto-try attempts without marking the
+     *  controller user-stopped. */
+    private fun teardownCore() {
+        stopLogTail()
+        runCatching { masterdns.Masterdns.stop() }
+        started = false
+        ready = false
+        boundPort = 0
+        resetProgress()
     }
 
     @Synchronized
