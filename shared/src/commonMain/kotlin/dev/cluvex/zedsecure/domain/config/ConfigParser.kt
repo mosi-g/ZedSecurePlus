@@ -804,6 +804,10 @@ object DnsTunnelLink {
                 dnsTransport = if (isDoh) DnsTunnelProfile.TRANSPORT_DOH else DnsTunnelProfile.TRANSPORT_UDP,
                 resolvers = plainResolvers.joinToString(","),
                 dohUrl = dohUrl,
+                // CottenDNS carries encryption_method in the profile;
+                // dropping it left the core on its default (1) while
+                // the panel server runs e.g. 5, so it never connected.
+                encryptionMethod = encryptionMethodOf(objects),
             ),
         )
     }

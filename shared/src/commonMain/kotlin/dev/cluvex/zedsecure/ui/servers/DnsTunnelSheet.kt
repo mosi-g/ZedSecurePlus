@@ -212,6 +212,8 @@ fun DnsTunnelSheet(
         sshKeyPassphrase = sshKeyPass,
         sshHostKey = dev.cluvex.zedsecure.core.SshHostKeys.pinsOf(sshServerKey).joinToString(","),
         forwardDnsThroughSsh = forwardDns,
+        // No UI field: keep the imported CottenDNS method on edit.
+        encryptionMethod = initial?.encryptionMethod ?: 1,
     )
 
     val isVaydns = engine == DnsTunnelProfile.ENGINE_VAYDNS

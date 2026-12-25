@@ -56,6 +56,12 @@ data class DnsTunnelProfile(
     val sshHostKey: String = "",
 
     val forwardDnsThroughSsh: Boolean = false,
+
+    /** CottenDNS DATA_ENCRYPTION_METHOD (0..5), carried by the
+     *  whitedns.profile encryption_method field; must match the
+     *  server or the tunnel never handshakes. Default 1 is the
+     *  core's own default for profiles that do not carry it. */
+    val encryptionMethod: Int = 1,
 ) {
     val isVaydns: Boolean get() = engine == ENGINE_VAYDNS
     val isNoizDns: Boolean get() = engine == ENGINE_NOIZDNS

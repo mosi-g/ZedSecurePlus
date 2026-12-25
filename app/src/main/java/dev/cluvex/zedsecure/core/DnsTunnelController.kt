@@ -149,6 +149,14 @@ class DnsTunnelController(
             "--pubkey", settings.publicKey.trim(),
             "--workdir", dir.absolutePath,
         )
+        if (engine == ENGINE_COTTENDNS) {
+            // Must match the server's DATA_ENCRYPTION_METHOD, carried
+            // in the whitedns.profile encryption_method field.
+            cmd += listOf(
+                "--encryption-method",
+                settings.encryptionMethod.coerceIn(0, 5).toString(),
+            )
+        }
         if (upstreamSocks != null) {
             cmd += listOf("--upstream-socks", upstreamSocks)
         }
