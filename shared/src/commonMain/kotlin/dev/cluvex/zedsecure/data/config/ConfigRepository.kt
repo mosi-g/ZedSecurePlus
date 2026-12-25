@@ -2078,6 +2078,9 @@ class ConfigRepository(private val store: KeyValueStore) {
 
     private fun gephSecretKey(subId: String) = "geph_secret_$subId"
     private fun firefoxAuthKey(subId: String) = "firefox_auth_$subId"
+    // Legacy gateway-era Amnezia auth key; WARP flow stores no auth,
+    // kept only so removeSubscription can clean old installs.
+    private fun amneziaAuthKey(subId: String) = "amnezia_auth_$subId"
 
     /** Saved Geph account secret for [subId] (or the Geph sub). */
     fun storedGephSecret(subId: String?): String? {
@@ -2356,7 +2359,6 @@ class ConfigRepository(private val store: KeyValueStore) {
     fun clearProtonAuth(subId: String?) {
         val id = accountSubId(subId, Subscription.KIND_PROTON) ?: return
         store.remove(protonAuthKey(id))
-        store.remove(amneziaAuthKey(id))
     }
 
     /** Direct <-> over-Aether for a whole account subscription
