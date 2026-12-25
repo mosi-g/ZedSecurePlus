@@ -1556,7 +1556,7 @@ class ZedVpnService : VpnService() {
 
     private fun moveSingBoxServers() {
         if (!connected) return
-        val moved = runCatching { libv2ray.Libv2ray.networkChanged() }.getOrDefault(0L)
+        val moved = if (XrayController.coreSupported) runCatching { libv2ray.Libv2ray.networkChanged() }.getOrDefault(0L) else 0L
         if (moved > 0) LogBus.append("I/Network: the network changed; moved $moved sing-box connections to the new one")
     }
 

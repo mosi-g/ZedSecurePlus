@@ -1,6 +1,7 @@
 package dev.cluvex.zedsecure.core
 
 import android.content.Context
+import android.os.Build
 import dev.cluvex.zedsecure.core.AppLog as Log
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
@@ -27,15 +28,32 @@ object XrayController {
     var lastError: String? = null
         private set
 
+    /**
+     * The bundled Xray core is arm64-only. On x86_64 devices (emulators,
+     * Chromebooks) it runs under ARM translation, where its Go runtime
+     * reads a system register the translator does not implement and the
+     * whole process dies with SIGILL; runCatching cannot catch that.
+     * Refuse to touch the core there instead of crashing at startup.
+     */
+    val coreSupported: Boolean
+        get() = Build.SUPPORTED_ABIS.firstOrNull()?.startsWith("arm") == true
+
     fun runtimeReport(limit: Int = 12): String =
-        runCatching { Libv2ray.runtimeReport(limit.toLong()) }.getOrElse { "unavailable: ${it.message}" }
+        if (!coreSupported) "unavailable: x86_64 translation"
+        else runCatching { Libv2ray.runtimeReport(limit.toLong()) }.getOrElse { "unavailable: ${it.message}" }
 
     fun cryptoAcceleration(): String =
-        runCatching { Libv2ray.cryptoAcceleration() }.getOrElse { "" }
+        if (!coreSupported) ""
+        else runCatching { Libv2ray.cryptoAcceleration() }.getOrElse { "" }
 
     @Synchronized
     fun init(context: Context) {
         if (initialized) return
+        if (!coreSupported) {
+            lastError = "Xray core is arm64-only and cannot run under x86_64 translation"
+            Log.e(TAG, lastError!!)
+            return
+        }
 
         CoreCrashLog.install(context)
         val assets = File(context.filesDir, "assets").apply { mkdirs() }.absolutePath

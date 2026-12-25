@@ -27,6 +27,10 @@ object FrontCore {
 
     @Synchronized
     fun start(context: Context, configJson: String): Boolean {
+        if (!XrayController.coreSupported) {
+            lastError = "Xray core is arm64-only and cannot run under x86_64 translation"
+            return false
+        }
         XrayController.init(context)
         stopLocked()
         lastError = null

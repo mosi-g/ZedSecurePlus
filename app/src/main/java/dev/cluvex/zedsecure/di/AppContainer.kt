@@ -47,7 +47,7 @@ class AppContainer(context: Context) {
         CoreProbe.measureDelay = { url -> XrayController.measureDelay(url) }
         CoreProbe.measureDelayDetailed = { url -> XrayController.measureDelayDetailed(url) }
         CoreProbe.measureOutboundDelay = { cfg, url ->
-            runCatching { Libv2ray.measureOutboundDelay(cfg, url) }.getOrDefault(-1L)
+            if (dev.cluvex.zedsecure.core.XrayController.coreSupported) runCatching { Libv2ray.measureOutboundDelay(cfg, url) }.getOrDefault(-1L) else -1L
         }
         dev.cluvex.zedsecure.data.net.PingService.probeOptions = {
             dev.cluvex.zedsecure.domain.config.XrayJsonBuilder.BuildOptions(useSystemCa = settingsRepository.settings.value.useSystemCa)
@@ -194,17 +194,17 @@ class AppContainer(context: Context) {
         }
 
         dev.cluvex.zedsecure.core.AutoSelect.readStatus = {
-            runCatching { Libv2ray.autoSelectStatus() }.getOrNull()
+            if (dev.cluvex.zedsecure.core.XrayController.coreSupported) runCatching { Libv2ray.autoSelectStatus() }.getOrNull() else null
         }
         dev.cluvex.zedsecure.core.AutoSelect.pinMember = { group, member ->
-            runCatching { Libv2ray.autoSelectPin(group, member) }.getOrDefault(false)
+            if (dev.cluvex.zedsecure.core.XrayController.coreSupported) runCatching { Libv2ray.autoSelectPin(group, member) }.getOrDefault(false) else false
         }
         dev.cluvex.zedsecure.core.AutoSelect.networkChanged = {
-            runCatching { Libv2ray.autoSelectNetworkChanged() }
+            if (dev.cluvex.zedsecure.core.XrayController.coreSupported) runCatching { Libv2ray.autoSelectNetworkChanged() }
         }
         dev.cluvex.zedsecure.core.AutoSelect.supportsPinning = true
         dev.cluvex.zedsecure.core.ConnectionFeed.reader = { after ->
-            runCatching { Libv2ray.recentConnections(after) }.getOrNull()
+            if (dev.cluvex.zedsecure.core.XrayController.coreSupported) runCatching { Libv2ray.recentConnections(after) }.getOrNull() else null
         }
         dev.cluvex.zedsecure.core.ConnectionFeed.source = { active ->
             dev.cluvex.zedsecure.core.SingBoxEngine.watchConnections(active)
