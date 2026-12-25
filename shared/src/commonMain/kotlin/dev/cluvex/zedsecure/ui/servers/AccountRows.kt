@@ -17,8 +17,7 @@ internal fun accountKindTitle(kind: String): String = stringResource(
     when (kind) {
         Subscription.KIND_RAKHSH -> Res.string.rakhsh_add_title
         Subscription.KIND_GEPH -> Res.string.geph_add_title
-        Subscription.KIND_FIREFOX -> Res.string.firefox_add_title
-        Subscription.KIND_VPNGATE -> Res.string.vpngate_add_title
+        Subscription.KIND_AMNEZIA -> Res.string.amnezia_add_title
         else -> Res.string.whitedns_add_title
     },
 )
@@ -66,13 +65,13 @@ internal fun accountSubtitle(account: Subscription?, proton: Boolean = false): S
             stringResource(Res.string.servers_count, account.serverCount),
         ).joinToString(" · ")
     }
-    if (account.isFirefox) {
+    if (account.isAmnezia) {
         return listOf(
-            stringResource(Res.string.firefox_free_quota),
+            stringResource(Res.string.amnezia_free_access),
             stringResource(Res.string.servers_count, account.serverCount),
         ).joinToString(" · ")
     }
-    if (account.isWhiteDns || account.isRakhsh || account.isVpnGate) {
+    if (account.isWhiteDns || account.isRakhsh) {
         return stringResource(Res.string.servers_count, account.serverCount)
     }
     if (proton || account.isProton) {
@@ -95,15 +94,12 @@ internal fun accountNotAddedSubtitle(): String =
     stringResource(Res.string.account_not_added_tap)
 
 /**
- * Badge for a kind account row, localized: Geph / Firefox
- * are FREE (Firefox with its 50 GB quota named in the sheet),
- * VPN Gate is volunteer-run.
+ * Badge for a kind account row, localized: Geph / Amnezia are FREE.
  */
 @Composable
 internal fun accountKindBadge(kind: String): String? = when (kind) {
-    Subscription.KIND_GEPH, Subscription.KIND_FIREFOX ->
+    Subscription.KIND_GEPH, Subscription.KIND_AMNEZIA ->
         stringResource(Res.string.add_free_badge)
-    Subscription.KIND_VPNGATE -> stringResource(Res.string.vpngate_volunteer_badge)
     else -> null
 }
 

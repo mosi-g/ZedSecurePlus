@@ -102,9 +102,6 @@ internal object IosPlanner {
         if (profile.isGeph) {
             throw UnsupportedOnIosException("Geph is not available on iOS yet")
         }
-        if (profile.isFirefox) {
-            throw UnsupportedOnIosException("Firefox VPN is not available on iOS yet")
-        }
         if (profile.isWsTunnel) {
             throw UnsupportedOnIosException("WS tunnel is not available on iOS yet")
         }
@@ -280,9 +277,6 @@ internal object IosPlanner {
             }
             if (inner.isGeph || outer.isGeph) {
                 throw UnsupportedOnIosException("Geph is not available on iOS yet")
-            }
-            if (inner.isFirefox || outer.isFirefox) {
-                throw UnsupportedOnIosException("Firefox VPN is not available on iOS yet")
             }
             val innerKind = kindOf(inner)
             val outerKind = kindOf(outer)

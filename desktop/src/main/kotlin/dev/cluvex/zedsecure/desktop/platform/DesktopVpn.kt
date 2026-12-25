@@ -120,8 +120,6 @@ object DesktopVpn {
                 VpnManager.onError("Lantern is not available on desktop yet")
             profile.isGeph ->
                 VpnManager.onError("Geph is not available on desktop yet")
-            profile.isFirefox ->
-                VpnManager.onError("Firefox VPN is not available on desktop yet")
             profile.isWsTunnel ->
                 VpnManager.onError("WS tunnel is not available on desktop yet")
             profile.ikev2Settings() != null -> startIkev2(profile.name, profile.ikev2Settings()!!)
@@ -461,10 +459,6 @@ object DesktopVpn {
         }
         if (inner.isGeph || outer.isGeph) {
             VpnManager.onError("Geph is not available on desktop yet")
-            return
-        }
-        if (inner.isFirefox || outer.isFirefox) {
-            VpnManager.onError("Firefox VPN is not available on desktop yet")
             return
         }
         if (inner.isTor && !dev.cluvex.zedsecure.core.tor.TorConfigBuilder.supportsUpstreamProxy(settingsProvider())) {

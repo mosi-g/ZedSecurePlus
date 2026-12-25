@@ -22,8 +22,8 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Shared scaffold for the account sheets (Geph / Firefox / VPN Gate /
- * Amnezia Free), mirroring WhiteDnsSheet: Noir gets its own sheet
+ * Shared scaffold for the account sheets (Geph / Amnezia),
+ * mirroring WhiteDnsSheet: Noir gets its own sheet
  * chrome, every other theme the plain modal sheet. Content is the
  * same column either way; [title] is only drawn by the scaffold.
  */

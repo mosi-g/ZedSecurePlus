@@ -13,16 +13,12 @@ import dev.cluvex.zedsecure.crypto.ZsxCrypto
 import dev.cluvex.zedsecure.crypto.ZsxExpiredException
 import dev.cluvex.zedsecure.crypto.ZsxMetadata
 import dev.cluvex.zedsecure.crypto.ZsxSealRequest
-import dev.cluvex.zedsecure.domain.config.FirefoxApi
-import dev.cluvex.zedsecure.domain.config.FirefoxError
-import dev.cluvex.zedsecure.domain.config.FirefoxException
-import dev.cluvex.zedsecure.domain.config.FirefoxProfileSettings
-import dev.cluvex.zedsecure.domain.config.FirefoxServer
-import dev.cluvex.zedsecure.domain.config.FirefoxStoredAuth
 import dev.cluvex.zedsecure.domain.config.GephProfile
+import dev.cluvex.zedsecure.domain.config.AmneziaEndpoint
+import dev.cluvex.zedsecure.domain.config.AmneziaScanSettings
+import dev.cluvex.zedsecure.domain.config.AmneziaWarpIdentity
+import dev.cluvex.zedsecure.domain.config.AmneziaWarpStored
 import dev.cluvex.zedsecure.domain.config.AmneziaLink
-import dev.cluvex.zedsecure.domain.config.VpnGate
-import dev.cluvex.zedsecure.domain.config.VpnGateMeta
 import dev.cluvex.zedsecure.domain.config.AutoMember
 import dev.cluvex.zedsecure.domain.config.AutoSelectNoMembersException
 import dev.cluvex.zedsecure.domain.config.AutoSelectBuild
@@ -96,6 +92,8 @@ class CrossChainUnsupportedException(val reason: String, val engine: String) :
 
 class CrossChainUdpUnsupportedException(val protocol: String, val carrier: String) :
     Exception("$protocol needs UDP, which $carrier cannot relay")
+
+private const val AMNEZIA_WARP_PENDING_KEY = "amnezia_warp_pending"
 
 class ConfigRepository(private val store: KeyValueStore) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -686,10 +684,7 @@ class ConfigRepository(private val store: KeyValueStore) {
     private fun runsOverAether(profile: VpnProfile): Boolean = when (val src = profile.source) {
         is ProfileSource.Psiphon -> src.settings.overAether
         is ProfileSource.Tor -> src.overAether
-        // Firefox dials its control plane and CONNECT edge through
-        // the carrier SOCKS, so it chains exactly like Psiphon.
         // Geph deliberately has no branch: no upstream-proxy setting.
-        is ProfileSource.Firefox -> src.settings.overAether
         else -> false
     }
 
@@ -700,7 +695,6 @@ class ConfigRepository(private val store: KeyValueStore) {
     private fun chosenAetherId(profile: VpnProfile): String = when (val src = profile.source) {
         is ProfileSource.Psiphon -> src.settings.aetherProfileId
         is ProfileSource.Tor -> src.aetherProfileId
-        is ProfileSource.Firefox -> src.settings.aetherProfileId
         else -> _subscriptions.value.firstOrNull { it.id == profile.subscriptionId }
             ?.aetherProfileId.orEmpty()
     }
@@ -758,9 +752,7 @@ class ConfigRepository(private val store: KeyValueStore) {
         // WStunnel/Stealth always dial direct: the wstunnel core takes
         // no upstream proxy, and the wrapper itself is the bypass.
         val protonOverAether = dev.cluvex.zedsecure.domain.config.ProtonMeta.parse(profile.note)?.second == true
-        val vpnGateOverAether = VpnGateMeta.parse(profile.note)?.overAether == true
-        if (((windscribe != null && windscribe.overAether) || protonOverAether ||
-                vpnGateOverAether) &&
+        if (((windscribe != null && windscribe.overAether) || protonOverAether) &&
             !profile.isAether && !profile.isCrossChain && !profile.isWsTunnel
         ) {
             val outer = aetherCarrierFor(profile, syntheticId = "windscribe-aether-carrier")
@@ -797,7 +789,7 @@ class ConfigRepository(private val store: KeyValueStore) {
         // of after the carrier has already connected.
         val aether = inner.aetherSettings()
         if (aether != null && !aether.overMasque &&
-            (outer.isPsiphon || outer.isTor || outer.isLantern || outer.isGeph || outer.isFirefox)
+            (outer.isPsiphon || outer.isTor || outer.isLantern || outer.isGeph)
         ) {
             return CrossChainUdpUnsupportedException("WireGuard", outer.name)
         }
@@ -1831,166 +1823,14 @@ class ConfigRepository(private val store: KeyValueStore) {
             .getOrThrow().serverCount
     }
 
-    // ── VPN Gate account ─────────────────────────────────────────────
-    // VPN Gate: volunteer OpenVPN relays from the public CSV list.
-    // The sheet fetches the list, shows VpnGate.WARNING, and installs
-    // the rows the user picked (or the top N); refresh re-fetches and
-    // updates exactly the added hostnames. It is an
-    // account subscription, so refresh runs through
-    // refreshAccountSubscription and background auto-update skips them.
-
-    /** Fetch the live VPN Gate relay list for the sheet to display. */
-    suspend fun fetchVpnGateServers(
-        sort: VpnGate.Sort = VpnGate.Sort.SCORE,
-        countryShort: String? = null,
-    ): List<VpnGate.Server> = withContext(Dispatchers.IO) {
-        VpnGate.fetch(sort, countryShort)
-    }
-
-    /**
-     * Install the picked VPN Gate relays as one subscription,
-     * replacing any previous VPN Gate install in place (profile
-     * identities, pings and counters survive per hostname). Each
-     * profile is validated by [VpnGate.validateConfig] and built
-     * through the normal OpenVPN -> sing-box path with the shared
-     * vpn/vpn login; relays that fail validation are skipped, and
-     * if none survive the previous install is left untouched.
-     * [overAether] null keeps the current Direct/Over-Aether mode.
-     */
-    fun installVpnGateSubscription(
-        servers: List<VpnGate.Server>,
-        overAether: Boolean? = null,
-        existingSubId: String? = null,
-        aetherProfileId: String = "",
-    ): Subscription {
-        val picked = servers.distinctBy { it.hostName }.take(VpnGate.MAX_INSTALL)
-        require(picked.isNotEmpty()) { "vpngate subscription: no servers selected" }
-        val existing = existingSubId?.let { id -> _subscriptions.value.firstOrNull { it.id == id } }
-            ?: _subscriptions.value.firstOrNull { it.isVpnGate }
-        val subId = existing?.id ?: newId()
-        val previous = _profiles.value.filter { it.subscriptionId == subId }
-        val previousActive = previous.firstOrNull { it.id == _activeId.value }
-        val now = currentTimeMillis()
-        val effectiveOverAether = overAether ?: existing?.windscribeOverAether ?: false
-        val built = picked.mapNotNull { server ->
-            val old = previous.firstOrNull {
-                VpnGateMeta.parse(it.note)?.hostName == server.hostName
-            }
-            runCatching {
-                val fragment = OvpnConfig.toSingBoxFragment(
-                    server.validatedConfig(),
-                    name = server.displayName,
-                    username = VpnGate.USERNAME,
-                    password = VpnGate.PASSWORD,
-                )
-                val singBoxServer = SingBoxJson.servers(fragment).firstOrNull()
-                    ?: throw IllegalArgumentException("no OpenVPN server in the profile")
-                VpnProfile.fromSingBox(
-                    server = singBoxServer,
-                    id = old?.id ?: newId(),
-                    addedAt = old?.addedAt ?: now,
-                    subscriptionId = subId,
-                    name = server.displayName,
-                ).copy(
-                    countryCode = server.countryShort.takeIf { it.length == 2 },
-                    note = VpnGateMeta.encode(server, effectiveOverAether),
-                    lastPingMs = old?.lastPingMs ?: server.pingMs,
-                    bytesDown = old?.bytesDown ?: 0,
-                    bytesUp = old?.bytesUp ?: 0,
-                )
-            }.getOrNull()
-        }
-        if (built.isEmpty()) {
-            throw VpnGate.VpnGateException(
-                VpnGate.Error.BAD_CONFIG,
-                "none of the selected relays passed validation",
-            )
-        }
-        val anchor = _profiles.value.indexOfFirst { it.subscriptionId == subId }
-        val rest = _profiles.value.filterNot { it.subscriptionId == subId }
-        _profiles.value = if (anchor < 0) rest + built
-            else rest.subList(0, anchor.coerceAtMost(rest.size)) + built +
-                rest.subList(anchor.coerceAtMost(rest.size), rest.size)
-        persistProfiles()
-        val sub = (existing ?: Subscription(
-            id = subId,
-            name = "VPN Gate",
-            url = "vpngate://public",
-        )).copy(
-            name = existing?.name?.takeIf { it.isNotBlank() } ?: "VPN Gate",
-            url = "vpngate://public",
-            kind = Subscription.KIND_VPNGATE,
-            windscribeOverAether = effectiveOverAether,
-            aetherProfileId = aetherProfileId.ifBlank { existing?.aetherProfileId.orEmpty() },
-            lastUpdated = now,
-            serverCount = built.size,
-        )
-        _subscriptions.value = if (existing == null) _subscriptions.value + sub
-            else _subscriptions.value.map { if (it.id == subId) sub else it }
-        persistSubscriptions()
-        val keepActive = previousActive?.let { old -> built.firstOrNull { it.id == old.id } }
-        if (keepActive != null) setActive(keepActive.id)
-        else if (_activeId.value == null || profile(_activeId.value!!) == null) {
-            setActive(built.firstOrNull()?.id ?: _profiles.value.firstOrNull()?.id)
-        }
-        return sub
-    }
-
-    /** Fetch the list and install its top [topN] relays in one call. */
-    suspend fun installVpnGateTopN(
-        topN: Int = VpnGate.DEFAULT_TOP_N,
-        sort: VpnGate.Sort = VpnGate.Sort.SCORE,
-        countryShort: String? = null,
-        overAether: Boolean? = null,
-        existingSubId: String? = null,
-        aetherProfileId: String = "",
-    ): Subscription {
-        val servers = fetchVpnGateServers(sort, countryShort)
-        return installVpnGateSubscription(
-            servers = servers.take(topN.coerceIn(1, VpnGate.MAX_INSTALL)),
-            overAether = overAether,
-            existingSubId = existingSubId,
-            aetherProfileId = aetherProfileId,
-        )
-    }
-
-    /**
-     * Refresh VPN Gate: re-fetch the list and update the relays that
-     * were added (matched by hostname). Relays that vanished from the
-     * list are dropped; if every added relay vanished, the old
-     * install is kept and the refresh fails instead of emptying it.
-     */
-    private suspend fun refreshVpnGateSubscription(sub: Subscription): Int {
-        val addedHosts = _profiles.value
-            .filter { it.subscriptionId == sub.id }
-            .mapNotNull { VpnGateMeta.parse(it.note)?.hostName }
-        if (addedHosts.isEmpty()) {
-            throw IllegalStateException("vpngate subscription: no added relays to refresh")
-        }
-        val fetched = fetchVpnGateServers()
-        val byHost = fetched.associateBy { it.hostName }
-        val matched = addedHosts.mapNotNull { byHost[it] }
-        if (matched.isEmpty()) {
-            throw VpnGate.VpnGateException(
-                VpnGate.Error.NO_SERVERS,
-                "the added relays are no longer in the VPN Gate list",
-            )
-        }
-        return installVpnGateSubscription(matched, existingSubId = sub.id).serverCount
-    }
-
-    // ── Geph / Firefox accounts ──────────────────────────────────────
+    // ── Geph account ─────────────────────────────────────────────────
     // Geph: one profile (exit pin only) under a KIND_GEPH
     // subscription; the account secret is sealed in the store keyed
     // by sub id, like the Proton session, and only the Android
     // planner unseals it into the engine config. Direct only: the
     // geph5 core has no upstream-proxy setting.
-    // Firefox: one profile (exit choice) under KIND_FIREFOX; the
-    // Mozilla session is sealed the same way and refresh re-mints
-    // OAuth/ProxyPass and re-fetches the exit list, like Proton.
 
     private fun gephSecretKey(subId: String) = "geph_secret_$subId"
-    private fun firefoxAuthKey(subId: String) = "firefox_auth_$subId"
 
     /** Saved Geph account secret for [subId] (or the Geph sub). */
     fun storedGephSecret(subId: String?): String? {
@@ -2068,162 +1908,146 @@ class ConfigRepository(private val store: KeyValueStore) {
         return sub
     }
 
-    /** Saved Firefox session for [subId] (or the Firefox sub). */
-    fun storedFirefoxAuth(subId: String?): FirefoxStoredAuth? {
-        val id = accountSubId(subId, Subscription.KIND_FIREFOX) ?: return null
-        val raw = store.getString(firefoxAuthKey(id)) ?: return null
-        return FirefoxStoredAuth.fromStoredJson(Ikev2Profile.openSecret(raw))
-    }
 
-    /** Persist a rotated Firefox session (ProxyPass/OAuth refresh). */
-    fun updateFirefoxAuth(subId: String?, auth: FirefoxStoredAuth) {
-        val id = accountSubId(subId, Subscription.KIND_FIREFOX) ?: return
-        if (!auth.isUsable) return
-        store.putString(firefoxAuthKey(id), Ikev2Profile.sealSecret(auth.toStoredJson()))
-    }
+    // ── Amnezia account ──────────────────────────────────────────────
+    // One on-device WARP identity (sealed in the store, like the
+    // Geph secret) plus the BPB-scanned AmneziaWG profiles under a
+    // KIND_AMNEZIA subscription. Refresh rescans with the stored
+    // identity and settings; the identity itself is never recreated
+    // unless the account is removed.
 
-    /** Drop the saved Firefox session (expired, or other account). */
-    fun clearFirefoxAuth(subId: String?) {
-        val id = accountSubId(subId, Subscription.KIND_FIREFOX) ?: return
-        store.remove(firefoxAuthKey(id))
+    private fun amneziaWarpKey(subId: String) = "amnezia_warp_$subId"
+
+    /** Saved Amnezia identity + scan settings, if any. */
+    fun storedAmneziaWarp(subId: String? = null): AmneziaWarpStored? {
+        val id = accountSubId(subId, Subscription.KIND_AMNEZIA)
+        val raw = (id?.let { store.getString(amneziaWarpKey(it)) }
+            ?: store.getString(AMNEZIA_WARP_PENDING_KEY)) ?: return null
+        return AmneziaWarpStored.fromStoredJson(Ikev2Profile.openSecret(raw))
     }
 
     /**
-     * Install or refresh the Firefox account: one profile carrying
-     * the exit choice in [settings]; [servers] is the fetched exit
-     * list (its size is the row's server count, the choice itself
-     * lives in the profile). The session is sealed, never a
-     * password; quota lands in the subscription usage fields.
+     * Keep a freshly registered identity before any profile exists,
+     * so a failed scan does not burn another registration (and its
+     * rate limit) next time the sheet opens.
      */
-    fun installFirefoxSubscription(
-        auth: FirefoxStoredAuth,
-        servers: List<FirefoxServer>,
-        settings: FirefoxProfileSettings,
+    fun savePendingAmneziaWarp(stored: AmneziaWarpStored) {
+        store.putString(
+            AMNEZIA_WARP_PENDING_KEY,
+            Ikev2Profile.sealSecret(stored.toStoredJson()),
+        )
+    }
+
+    /** Drop the saved Amnezia identity (account removed / replaced). */
+    fun clearAmneziaWarp(subId: String? = null) {
+        accountSubId(subId, Subscription.KIND_AMNEZIA)
+            ?.let { store.remove(amneziaWarpKey(it)) }
+        store.remove(AMNEZIA_WARP_PENDING_KEY)
+    }
+
+    /**
+     * Install or refresh the Amnezia account: [scored] endpoints
+     * (best first, with their measured delay) become AmneziaWG
+     * profiles under one subscription; the identity and the scan
+     * settings that produced them are sealed for the next refresh.
+     */
+    fun installAmneziaSubscription(
+        identity: AmneziaWarpIdentity,
+        scored: List<Pair<AmneziaEndpoint, Double?>>,
+        settings: AmneziaScanSettings,
         existingSubId: String? = null,
     ): Subscription {
-        require(auth.isUsable) { "firefox subscription: no usable session" }
+        require(identity.isUsable) { "amnezia subscription: identity is not usable" }
+        require(scored.isNotEmpty()) { "amnezia subscription: no endpoints" }
         val existing = existingSubId?.let { id -> _subscriptions.value.firstOrNull { it.id == id } }
-            ?: _subscriptions.value.firstOrNull { it.isFirefox }
+            ?: _subscriptions.value.firstOrNull { it.isAmnezia }
         val subId = existing?.id ?: newId()
         val previous = _profiles.value.filter { it.subscriptionId == subId }
         val previousActive = previous.firstOrNull { it.id == _activeId.value }
-        val old = previous.firstOrNull()
         val now = currentTimeMillis()
-        val label = listOf(settings.countryCode.uppercase(), settings.city)
-            .filter { it.isNotBlank() }.joinToString(" · ")
-        val built = VpnProfile.fromFirefox(
-            settings = settings,
-            id = old?.id ?: newId(),
-            addedAt = old?.addedAt ?: now,
-            name = if (label.isBlank()) "Firefox VPN · Auto" else "Firefox VPN · $label",
-            subscriptionId = subId,
-        ).copy(
-            note = dev.cluvex.zedsecure.domain.config.FirefoxMeta.encode(settings),
-            lastPingMs = old?.lastPingMs,
-            bytesDown = old?.bytesDown ?: 0,
-            bytesUp = old?.bytesUp ?: 0,
-        )
+        val junk = if (settings.junkPackets) settings.junkPacketCount else 0
+        val built = scored.distinctBy { it.first.display }.mapNotNull { (endpoint, delayMs) ->
+            val old = previous.firstOrNull {
+                it.address == endpoint.ip && it.port == endpoint.port
+            }
+            runCatching {
+                val name = "Amnezia · ${endpoint.display}"
+                val link = ShareLink.build(
+                    identity.serverConfig(endpoint, name, junkPacketCount = junk),
+                )
+                VpnProfile.fromLink(
+                    link = link,
+                    id = old?.id ?: newId(),
+                    addedAt = old?.addedAt ?: now,
+                    subscriptionId = subId,
+                ).copy(
+                    name = name,
+                    lastPingMs = delayMs?.toInt() ?: old?.lastPingMs,
+                    bytesDown = old?.bytesDown ?: 0,
+                    bytesUp = old?.bytesUp ?: 0,
+                )
+            }.getOrNull()
+        }
+        if (built.isEmpty()) {
+            throw IllegalStateException("amnezia subscription: no profile could be built")
+        }
         val anchor = _profiles.value.indexOfFirst { it.subscriptionId == subId }
         val rest = _profiles.value.filterNot { it.subscriptionId == subId }
         _profiles.value = if (anchor < 0) rest + built
             else rest.subList(0, anchor.coerceAtMost(rest.size)) + built +
                 rest.subList(anchor.coerceAtMost(rest.size), rest.size)
         persistProfiles()
-        val quotaMax = auth.quotaMaxBytes.takeIf { it > 0 }
-        val quotaUsed = if (quotaMax != null && auth.quotaRemainingBytes >= 0) {
-            (quotaMax - auth.quotaRemainingBytes).coerceAtLeast(0)
-        } else {
-            null
-        }
         val sub = (existing ?: Subscription(
             id = subId,
-            name = "Firefox VPN",
-            url = "firefox://account",
+            name = "Amnezia",
+            url = "amnezia://warp",
         )).copy(
-            name = "Firefox VPN",
-            url = "firefox://account",
-            kind = Subscription.KIND_FIREFOX,
-            windscribeOverAether = settings.overAether,
-            aetherProfileId = settings.aetherProfileId.ifBlank { existing?.aetherProfileId.orEmpty() },
-            download = quotaUsed ?: existing?.download,
-            total = quotaMax ?: existing?.total,
+            name = "Amnezia",
+            url = "amnezia://warp",
+            kind = Subscription.KIND_AMNEZIA,
             lastUpdated = now,
-            serverCount = servers.size.coerceAtLeast(1),
+            serverCount = built.size,
         )
         _subscriptions.value = if (existing == null) _subscriptions.value + sub
             else _subscriptions.value.map { if (it.id == subId) sub else it }
         persistSubscriptions()
-        store.putString(firefoxAuthKey(subId), Ikev2Profile.sealSecret(auth.toStoredJson()))
-        if (previousActive != null && previousActive.id == built.id) {
-            setActive(built.id)
-        } else if (_activeId.value == null || profile(_activeId.value!!) == null) {
-            setActive(built.id)
+        store.putString(
+            amneziaWarpKey(subId),
+            Ikev2Profile.sealSecret(
+                AmneziaWarpStored(identity, settings.sanitized()).toStoredJson(),
+            ),
+        )
+        store.remove(AMNEZIA_WARP_PENDING_KEY)
+        val keepActive = previousActive?.let { old -> built.firstOrNull { it.id == old.id } }
+        if (keepActive != null) setActive(keepActive.id)
+        else if (_activeId.value == null || profile(_activeId.value!!) == null) {
+            setActive(built.first().id)
         }
         return sub
     }
 
     /**
-     * Refresh Firefox from the sealed session: re-mint OAuth and the
-     * ProxyPass, re-fetch exits, reinstall keeping the exit choice.
-     * An expired session is dropped and reported; the sheet then
-     * asks for sign-in again. [socksPort] routes the control plane
-     * through a local SOCKS (Over Aether) when a carrier is up.
+     * Refresh Amnezia: rescan endpoints with the stored identity and
+     * settings (BPB method, through the Xray core) and reinstall the
+     * top profiles. A scan that finds nothing keeps the old profiles
+     * and fails, instead of emptying the account.
      */
-    suspend fun refreshFirefoxSubscription(
-        subId: String,
-        socksPort: Int? = null,
-    ): Subscription {
-        val stored = storedFirefoxAuth(subId)
-            ?: throw IllegalStateException("firefox subscription: sign in to refresh")
-        val settings = _profiles.value
-            .firstOrNull { it.subscriptionId == subId }
-            ?.firefoxSettings() ?: FirefoxProfileSettings()
-        val result = try {
-            FirefoxApi(socksPort).refresh(stored)
-        } catch (e: FirefoxException) {
-            if (e.error == FirefoxError.EXPIRED || e.error == FirefoxError.BAD_CREDENTIALS) {
-                clearFirefoxAuth(subId)
-            }
-            throw e
+    suspend fun refreshAmneziaSubscription(subId: String): Subscription {
+        val stored = storedAmneziaWarp(subId)
+            ?: throw IllegalStateException("amnezia subscription: no stored identity")
+        val scored = dev.cluvex.zedsecure.data.net.AmneziaWarpScanner
+            .scan(stored.identity, stored.settings)
+        if (scored.isEmpty()) {
+            throw IllegalStateException(
+                "amnezia subscription: scan found no working endpoint",
+            )
         }
-        return installFirefoxSubscription(
-            auth = result.auth,
-            servers = result.servers,
-            settings = settings,
+        return installAmneziaSubscription(
+            identity = stored.identity,
+            scored = scored.map { it.endpoint to it.medianMs },
+            settings = stored.settings,
             existingSubId = subId,
         )
-    }
-
-    /** Direct <-> Over Aether for the Firefox account, applied now. */
-    fun setFirefoxOverAether(
-        subscriptionId: String,
-        overAether: Boolean,
-        aetherProfileId: String? = null,
-    ) {
-        _subscriptions.value = _subscriptions.value.map {
-            if (it.id == subscriptionId) it.copy(
-                windscribeOverAether = overAether,
-                aetherProfileId = aetherProfileId ?: it.aetherProfileId,
-            ) else it
-        }
-        persistSubscriptions()
-        _profiles.value = _profiles.value.map { profile ->
-            val settings = profile.firefoxSettings()
-            if (profile.subscriptionId != subscriptionId || settings == null) {
-                profile
-            } else {
-                val updated = settings.copy(
-                    overAether = overAether,
-                    aetherProfileId = aetherProfileId ?: settings.aetherProfileId,
-                )
-                profile.copy(
-                    source = ProfileSource.Firefox(updated),
-                    note = dev.cluvex.zedsecure.domain.config.FirefoxMeta.encode(updated),
-                    transportLabel = if (overAether) "Firefox · Aether" else "Firefox",
-                )
-            }
-        }
-        persistProfiles()
     }
 
     // ── persisted account sessions (Windscribe / Proton) ─────────────
@@ -2272,7 +2096,7 @@ class ConfigRepository(private val store: KeyValueStore) {
     }
 
     /** Direct <-> over-Aether for a whole account subscription
-     *  (Windscribe buckets, Proton, VPN Gate). */
+     *  (Windscribe buckets, Proton). */
 
     fun setWindscribeOverAether(
         subscriptionId: String,
@@ -2304,23 +2128,10 @@ class ConfigRepository(private val store: KeyValueStore) {
                             note = dev.cluvex.zedsecure.domain.config.ProtonMeta.encode(host, overAether),
                         )
                     }
-                ?: VpnGateMeta.parse(profile.note)
-                    ?.let { meta ->
-                        profile.copy(
-                            note = VpnGateMeta.encode(meta.hostName, meta.ip, overAether),
-                        )
-                    }
                 ?: profile
         }
         persistProfiles()
     }
-
-    /** Direct <-> over-Aether for the VPN Gate subscription. */
-    fun setVpnGateOverAether(
-        subscriptionId: String,
-        overAether: Boolean,
-        aetherProfileId: String? = null,
-    ) = setWindscribeOverAether(subscriptionId, overAether, aetherProfileId)
 
     fun update(profile: VpnProfile) {
         _profiles.update { list -> list.map { if (it.id == profile.id) profile else it } }
@@ -2825,7 +2636,7 @@ class ConfigRepository(private val store: KeyValueStore) {
         if (!sessionStillNeeded) store.remove(windscribeSessionKey(id))
         store.remove(protonAuthKey(id))
         store.remove(gephSecretKey(id))
-        store.remove(firefoxAuthKey(id))
+        store.remove(amneziaWarpKey(id))
         // Legacy Amnezia Free auth (feature removed): clean old installs.
         store.remove("amnezia_auth_$id")
         if (alsoRemoveServers) removeAll { it.subscriptionId == id }
@@ -2872,8 +2683,6 @@ class ConfigRepository(private val store: KeyValueStore) {
                     reinstallRakhshSubscription(sub.id)
                 } else if (sub.isLantern) {
                     installLanternSubscription().serverCount
-                } else if (sub.isVpnGate) {
-                    refreshVpnGateSubscription(sub)
                 } else if (sub.isGeph) {
                     // No server list to re-fetch: the core fetches
                     // exits itself. Refresh just proves the sealed
@@ -2881,8 +2690,8 @@ class ConfigRepository(private val store: KeyValueStore) {
                     val profile = _profiles.value.firstOrNull { it.subscriptionId == sub.id }
                     val settings = profile?.gephSettings() ?: GephProfile()
                     installGephSubscription(settings, existingSubId = sub.id).serverCount
-                } else if (sub.isFirefox) {
-                    refreshFirefoxSubscription(sub.id).serverCount
+                } else if (sub.isAmnezia) {
+                    refreshAmneziaSubscription(sub.id).serverCount
                 } else if (sub.isWindscribe) {
                     val stored = storedWindscribeSession(sub.id)
                         ?: throw IllegalStateException("windscribe subscription: sign in to refresh")

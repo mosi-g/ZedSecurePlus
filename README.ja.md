@@ -41,6 +41,7 @@ Android ではすべてのエンジンを使えます。Linux、Windows、macOS 
 ## 機能
 
 - 共有リンク、サブスクリプション、Xray および sing-box の JSON、`.ovpn`、Amnezia の `vpn://`、QR コードをインポートできます
+- Amnezia（WARP）アカウント：ID はデバイス上で作成され、エンドポイントは BPB 方式のスキャナーで Xray トンネル越しの実遅延プローブにより測定され、最速のものが AmneziaWG プロファイルとしてインストールされます。実装は本プロジェクトのオリジナルコードで、AGPL-3.0-or-later の下でライセンスされています
 - 自動選択により、トンネルを最も速いサーバーに保ち、障害時には自動でフェイルオーバーします
 - 双方向のチェーンに対応しています（例：Xray over Tor、Tor over Xray）
 - アプリごとのルーティング、geoip/geosite ルールエディター、root 化デバイスでの SNI スプーフィング

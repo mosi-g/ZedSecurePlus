@@ -308,7 +308,6 @@ class AppAiBridge(
         is ProfileSource.Tor -> "tor"
         is ProfileSource.Lantern -> "lantern"
         is ProfileSource.Geph -> "geph"
-        is ProfileSource.Firefox -> "firefox"
         is ProfileSource.Ssh -> "ssh"
         is ProfileSource.DnsTunnel -> "dnstunnel"
         is ProfileSource.MasterDns -> "masterdns"

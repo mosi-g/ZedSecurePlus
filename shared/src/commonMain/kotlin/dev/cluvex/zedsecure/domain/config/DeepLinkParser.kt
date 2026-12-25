@@ -225,7 +225,6 @@ data class DeepLinkPreview(
             is ProfileSource.Aether -> "Aether"
             is ProfileSource.WsTunnel -> if (source.settings.isStealth) "Stealth" else "WStunnel"
             is ProfileSource.Geph -> "Geph"
-            is ProfileSource.Firefox -> "Firefox VPN"
             is ProfileSource.Link, is ProfileSource.RawJson, is ProfileSource.Sealed -> "Config"
         }
     }

@@ -72,7 +72,6 @@ object ZedLink {
         is ProfileSource.WsTunnel,
         // Account credentials are never shareable.
         is ProfileSource.Geph,
-        is ProfileSource.Firefox,
         -> false
     }
 }

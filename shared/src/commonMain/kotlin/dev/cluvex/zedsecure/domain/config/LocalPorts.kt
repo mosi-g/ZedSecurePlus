@@ -40,16 +40,13 @@ object LocalPorts {
     const val GEPH = 10940
     const val GEPH_HTTP = 10941
 
-    // Firefox's local SOCKS (TCP-only CONNECT forwarder); clear of Geph.
-    const val FIREFOX = 10950
-
     fun isInternal(port: Int): Boolean =
         port == XRAY_SOCKS || port == XRAY_HTTP || port == SNI_SPOOF || port == DESKTOP_METRICS ||
             port == PSIPHON_SOCKS || port == PSIPHON_HTTP || port == TOR_SOCKS || port == CHAIN_CARRIER ||
             port in SSH..SSH_MAX || port in DNS_TUNNEL..DNS_TUNNEL_MAX ||
             port in MASTER_DNS..MASTER_DNS_MAX || port in SSH_OVER_DNS..SSH_OVER_DNS_MAX ||
             port == AETHER || port == AETHER_EGRESS || port == LANTERN || port == LANTERN_HTTP ||
-            port == GEPH || port == GEPH_HTTP || port == FIREFOX
+            port == GEPH || port == GEPH_HTTP
 
     fun localProxyPort(requested: Int): Int =
         if (requested == XRAY_SOCKS || requested in 1024..65534 && !isInternal(requested) && !isInternal(requested + 1)) requested

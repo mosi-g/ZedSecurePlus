@@ -103,9 +103,6 @@ class StartPlanner(context: Context) {
         if (profile.isGeph && !GephController.isSupported(appContext)) {
             return Plan.Failure(appContext.getString(R.string.geph_missing))
         }
-        if (profile.isFirefox && configRepository.storedFirefoxAuth(profile.subscriptionId) == null) {
-            return Plan.Failure(appContext.getString(R.string.firefox_no_session))
-        }
         if (profile.isWsTunnel && !WsTunnelController.isSupported(appContext)) {
             return Plan.Failure(appContext.getString(R.string.wstunnel_missing))
         }
@@ -202,7 +199,6 @@ class StartPlanner(context: Context) {
         profile.isAether -> VpnManager.KIND_AETHER
         profile.isLantern -> VpnManager.KIND_LANTERN
         profile.isGeph -> VpnManager.KIND_GEPH
-        profile.isFirefox -> VpnManager.KIND_FIREFOX
         profile.isWsTunnel -> VpnManager.KIND_WSTUNNEL
         else -> VpnManager.KIND_XRAY
     }
@@ -257,23 +253,6 @@ class StartPlanner(context: Context) {
                 dev.cluvex.zedsecure.domain.config.GephProfile.serializer(),
                 settings.copy(secret = secret),
             )
-        }
-        profile.firefoxSettings()?.let { settings ->
-            val auth = configRepository.storedFirefoxAuth(profile.subscriptionId)
-                ?: throw IllegalStateException("firefox profile has no stored session")
-            return org.json.JSONObject().apply {
-                put("subId", profile.subscriptionId)
-                put(
-                    "settings",
-                    org.json.JSONObject(
-                        kotlinx.serialization.json.Json.encodeToString(
-                            dev.cluvex.zedsecure.domain.config.FirefoxProfileSettings.serializer(),
-                            settings,
-                        ),
-                    ),
-                )
-                put("auth", org.json.JSONObject(auth.toStoredJson()))
-            }.toString()
         }
         profile.wsTunnelSettings()?.let { ws ->
             // Wrapper like SNI spoof: the xray/sing-box config (OpenVPN
@@ -584,7 +563,6 @@ class StartPlanner(context: Context) {
             VpnManager.KIND_AETHER,
             VpnManager.KIND_LANTERN,
             VpnManager.KIND_GEPH,
-            VpnManager.KIND_FIREFOX,
             KIND_RAKHSH,
         )
     }

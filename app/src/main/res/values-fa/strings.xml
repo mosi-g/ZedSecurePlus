@@ -696,7 +696,4 @@
     <string name="rakhsh_invalid">کانفیگ ورودی Rakhsh معتبر نیست: %1$s</string>
     <string name="rakhsh_start_failed">Rakhsh نتوانست شروع شود (کد %1$d)</string>
     <string name="geph_missing">هستهٔ Geph برای این دستگاه موجود نیست (فقط arm64)</string>
-    <string name="firefox_no_session">هیچ نشست Firefox ذخیره نشده است. حساب Firefox را باز کنید و دوباره وارد شوید.</string>
-    <string name="firefox_no_servers">الان هیچ خروجی Firefox در دسترس نیست. از صفحهٔ حساب دوباره سرورها را دریافت کنید.</string>
-    <string name="firefox_failed">Firefox VPN وصل نشد. حساب و سهمیه را بررسی و دوباره تلاش کنید.</string>
 </resources>

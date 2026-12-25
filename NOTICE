@@ -420,25 +420,17 @@ pinned commit. The corresponding source is the pinned commit above;
 the full license text is in that repository's LICENSE file. See also
 native/geph/README.md.
 
-Firefox VPN / Mozilla account flow
-----------------------------------
-No Mozilla code is shipped. The FxA sign-in, Guardian entitlement /
-ProxyPass and exit-list mechanism (Mozilla's client code is MPL-2.0)
-was studied and reimplemented in this repository; account creation is
-not automated and sign-up opens Mozilla's official page. Firefox and
-Mozilla are trademarks of the Mozilla Foundation; this project is
-not affiliated with or endorsed by Mozilla.
-
-VPN Gate
---------
-No VPN Gate code is shipped. The public relay list is fetched at
-runtime from https://www.vpngate.net and the volunteer relays are run
-by their operators, not by this project.
-
-Amnezia Free (WARP-based)
--------------------------
+Amnezia account (WARP-based)
+----------------------------
 No Amnezia or Cloudflare code is shipped. A free Cloudflare WARP
-WireGuard account is registered at runtime (wgcf-style mechanism,
-reimplemented in this repository) and used through AmneziaWG junk
-packets. Amnezia and Cloudflare are trademarks of their owners;
-this project is not affiliated with or endorsed by either.
+WireGuard identity is registered at runtime on the device
+(wgcf-style mechanism) and used through AmneziaWG junk packets;
+candidate endpoints are scanned with real-delay probes through an
+Xray WireGuard tunnel and the fastest are installed as AmneziaWG
+profiles. The registration and scanner implementation is original
+code in this repository, licensed under AGPL-3.0-or-later like the
+rest of the project (see COPYRIGHT). The endpoint candidate ranges
+and ports follow the public BPB Warp Scanner lists (method/data
+reference only; no BPB code is copied). Amnezia and Cloudflare are
+trademarks of their owners; this project is not affiliated with or
+endorsed by either.

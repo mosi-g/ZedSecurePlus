@@ -55,17 +55,14 @@ data class Subscription(
     /** Rakhsh (mosi VPN) account: profiles carry the entry TOML in their note. */
     val isRakhsh: Boolean get() = kind == KIND_RAKHSH
 
-    /** VPN Gate volunteer OpenVPN nodes picked from the public list. */
-    val isVpnGate: Boolean get() = kind == KIND_VPNGATE
-
     /** Geph: one geph5 account (secret sealed in the repository). */
     val isGeph: Boolean get() = kind == KIND_GEPH
 
-    /** Firefox VPN: one Mozilla account (session sealed in the repository). */
-    val isFirefox: Boolean get() = kind == KIND_FIREFOX
+    /** Amnezia: on-device WARP identity + BPB-scanned AmneziaWG profiles. */
+    val isAmnezia: Boolean get() = kind == KIND_AMNEZIA
     val isAccount: Boolean get() =
-        isWindscribe || isProton || isLantern || isWhiteDns || isRakhsh || isVpnGate ||
-            isGeph || isFirefox
+        isWindscribe || isProton || isLantern || isWhiteDns || isRakhsh ||
+            isGeph || isAmnezia
 
     companion object {
         const val KIND_WINDSCRIBE = "windscribe"
@@ -73,9 +70,8 @@ data class Subscription(
         const val KIND_LANTERN = "lantern"
         const val KIND_WHITEDNS = "whitedns"
         const val KIND_RAKHSH = "rakhsh"
-        const val KIND_VPNGATE = "vpngate"
         const val KIND_GEPH = "geph"
-        const val KIND_FIREFOX = "firefox"
+        const val KIND_AMNEZIA = "amnezia-warp"
     }
 }
 

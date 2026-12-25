@@ -34,7 +34,6 @@ object ServerIdentity {
         is ProfileSource.AutoSelect,
         // Account engines: identity is the account, not a config.
         is ProfileSource.Geph,
-        is ProfileSource.Firefox,
         -> null
         else -> ZedLink.build("", src)
     }
