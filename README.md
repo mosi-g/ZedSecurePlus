@@ -159,14 +159,13 @@ in [Where each part comes from](#where-each-part-comes-from) and [NOTICE](NOTICE
   a country filter, tick-to-pick or top-N install, and Direct / Over
   Aether. Relay configs are validated before install; refresh updates the
   relays you added.
-- **Amnezia Free**: one AmneziaWG profile from Amnezia's free gateway
-  (unofficial client; the mechanism was studied from the open-source
-  amnezia-client, GPL-3.0, and reimplemented — no code copied), with
-  captcha resume, expiry and refresh. The issued config is split-tunnel
-  and its routes are kept verbatim. **Not usable yet**: the gateway RSA
-  public key is injected into Amnezia's app at build time and is not
-  published, and none is configured here, so the sheet says so plainly
-  instead of pretending — no key was invented.
+- **Amnezia Free**: registers a free Cloudflare WARP WireGuard account
+  (wgcf-style registration mechanism, reimplemented — no code copied)
+  and installs it as AmneziaWG profiles with junk packets (Jc/Jmin/Jmax;
+  S1/S2 stay 0 and H1-H4 standard because the WARP peer is stock
+  WireGuard), one per endpoint port, so it can connect where plain
+  WARP is fingerprint-blocked. Refresh registers a fresh account.
+  Direct / Over Aether both work.
 
 ### DNS tunnels, WhiteDNS / Soar, DNS pool
 
@@ -252,7 +251,7 @@ the mechanism was studied and the code written here; that is stated explicitly.
 | Geph account flow | Modelled on Mlm VPN | — | Mechanism only; registration/validation code written here against upstream's protocol, no code copied |
 | Firefox VPN account flow | Mozilla FxA/Guardian mechanism (client code MPL-2.0) | MPL-2.0 (Mozilla's code) | Mechanism studied and reimplemented here; no Mozilla code copied, no automatic account creation |
 | VPN Gate relay list | [VPN Gate](https://www.vpngate.net) public list | — (volunteer relays) | List fetched at runtime; relay configs validated here before install |
-| Amnezia Free gateway flow | [amnezia-vpn/amnezia-client](https://github.com/amnezia-vpn/amnezia-client) mechanism | GPL-3.0 (that app) | Mechanism only; gateway client written here, no code copied; gateway public key is not published upstream and none is invented here |
+| Amnezia Free (WARP-based) | WARP registration mechanism (wgcf-style) | — | Mechanism only; registration client written here, no code copied; exit is Cloudflare WARP |
 | Rakhsh / shabdiz | [CluvexStudio/rakhsh](https://github.com/CluvexStudio/rakhsh), via mosi VPN | AGPL-3.0-only | Vendored sources in `native/`, licence files kept with them |
 | Xray, sing-box, Psiphon, Tor, AmneziaWG, OpenConnect, hev-socks5-tunnel, zeptun, fonts, icons, resolver list, … | Upstream ZedSecure's engines | MPL-2.0 / GPL-3.0 / BSD / MIT / OFL … | Unchanged from upstream; full list in [NOTICE](NOTICE) |
 

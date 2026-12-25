@@ -8,23 +8,14 @@ import dev.cluvex.zedsecure.platform.KeyValueStore
 import dev.cluvex.zedsecure.platform.currentTimeMillis
 import dev.cluvex.zedsecure.platform.HttpTextResponse
 import dev.cluvex.zedsecure.platform.httpGetResponse
-import dev.cluvex.zedsecure.platform.httpPostBytes
 import dev.cluvex.zedsecure.platform.newId
-import dev.cluvex.zedsecure.platform.secureRandomBytes
 import dev.cluvex.zedsecure.crypto.ZsxCrypto
 import dev.cluvex.zedsecure.crypto.ZsxExpiredException
 import dev.cluvex.zedsecure.crypto.ZsxMetadata
 import dev.cluvex.zedsecure.crypto.ZsxSealRequest
-import dev.cluvex.zedsecure.domain.config.AmneziaCaptcha
-import dev.cluvex.zedsecure.domain.config.AmneziaCaptchaRequiredException
-import dev.cluvex.zedsecure.domain.config.AmneziaFree
-import dev.cluvex.zedsecure.domain.config.AmneziaFreeApi
+import dev.cluvex.zedsecure.domain.config.AmneziaWarpApi
 import dev.cluvex.zedsecure.domain.config.AmneziaFreeMeta
-import dev.cluvex.zedsecure.domain.config.AmneziaFreeOutcome
-import dev.cluvex.zedsecure.domain.config.AmneziaFreePending
 import dev.cluvex.zedsecure.domain.config.AmneziaFreeResult
-import dev.cluvex.zedsecure.domain.config.AmneziaGatewayResponse
-import dev.cluvex.zedsecure.domain.config.AmneziaGatewayTransport
 import dev.cluvex.zedsecure.domain.config.FirefoxApi
 import dev.cluvex.zedsecure.domain.config.FirefoxError
 import dev.cluvex.zedsecure.domain.config.FirefoxException
@@ -109,19 +100,11 @@ class CrossChainUnsupportedException(val reason: String, val engine: String) :
 class CrossChainUdpUnsupportedException(val protocol: String, val carrier: String) :
     Exception("$protocol needs UDP, which $carrier cannot relay")
 
-/** Result of installing/refreshing Amnezia Free (captcha may intervene). */
-sealed interface AmneziaInstallOutcome {
-    data class Installed(
-        val subscription: Subscription,
-        val result: AmneziaFreeResult,
-    ) : AmneziaInstallOutcome
-
-    /** Show [captcha] to the user, then re-call with [pending] + solution. */
-    data class Captcha(
-        val captcha: AmneziaCaptcha,
-        val pending: AmneziaFreePending,
-    ) : AmneziaInstallOutcome
-}
+/** Result of installing/refreshing Amnezia Free (WARP-based). */
+data class AmneziaInstallOutcome(
+    val subscription: Subscription,
+    val result: AmneziaFreeResult,
+)
 
 class ConfigRepository(private val store: KeyValueStore) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -1862,9 +1845,8 @@ class ConfigRepository(private val store: KeyValueStore) {
     // VPN Gate: volunteer OpenVPN relays from the public CSV list.
     // The sheet fetches the list, shows VpnGate.WARNING, and installs
     // the rows the user picked (or the top N); refresh re-fetches and
-    // updates exactly the added hostnames. Amnezia Free: one AWG
-    // profile issued by the Amnezia gateway (see AmneziaFree.kt for
-    // the envelope and for what upstream does not publish). Both are
+    // updates exactly the added hostnames. Amnezia Free: AWG profiles
+    // from a free WARP registration (see AmneziaFree.kt). Both are
     // account subscriptions, so refresh runs through
     // refreshAccountSubscription and background auto-update skips them.
 
@@ -2009,201 +1991,76 @@ class ConfigRepository(private val store: KeyValueStore) {
     }
 
     /**
-     * Bytes-carrying gateway transport (the text HTTP helpers
-     * UTF-8-decode bodies and would corrupt the encrypted reply).
-     * Defaults to the platform bytes POST; a per-call transport can
-     * also be passed to [installAmneziaFreeSubscription]. The
-     * gateway public key is still not public (see AmneziaFree), so
-     * installs fail with MISSING_PUBLIC_KEY until one is configured.
-     */
-    var amneziaGatewayTransport: AmneziaGatewayTransport? =
-        object : AmneziaGatewayTransport {
-            override suspend fun post(
-                url: String,
-                headers: Map<String, String>,
-                body: String,
-            ): AmneziaGatewayResponse {
-                val reply = httpPostBytes(url, headers, body)
-                return AmneziaGatewayResponse(reply.code, reply.body)
-            }
-        }
-
-    /**
-     * The configured gateway RSA public key (PKIX PEM), or "" when
-     * none is configured. Upstream injects the production key at
-     * build time and does not publish it in source, so it arrives
-     * through configuration here; it is a public key, stored plain.
-     */
-    fun amneziaGatewayPublicKeyPem(): String =
-        store.getString(KEY_AMNEZIA_GATEWAY_PEM) ?: AmneziaFree.GATEWAY_PUBLIC_KEY_PEM
-
-    fun setAmneziaGatewayPublicKeyPem(pem: String?) {
-        if (pem.isNullOrBlank()) store.remove(KEY_AMNEZIA_GATEWAY_PEM)
-        else store.putString(KEY_AMNEZIA_GATEWAY_PEM, pem.trim())
-    }
-
-    private fun amneziaAuthKey(subId: String) = "amnezia_auth_$subId"
-
-    /** Stored auth_data JSON for [subId] (or the Amnezia Free sub), sealed at rest. */
-    fun storedAmneziaAuthData(subId: String?): String? {
-        val id = subId ?: _subscriptions.value.firstOrNull { it.isAmneziaFree }?.id ?: return null
-        val raw = store.getString(amneziaAuthKey(id)) ?: return null
-        return Ikev2Profile.openSecret(raw).takeIf { it.isNotBlank() }
-    }
-
-    fun clearAmneziaAuthData(subId: String?) {
-        val id = subId ?: _subscriptions.value.firstOrNull { it.isAmneziaFree }?.id ?: return
-        store.remove(amneziaAuthKey(id))
-    }
-
-    /** Stable per-install UUID sent as installation_uuid, like upstream. */
-    private fun amneziaInstallationUuid(): String {
-        store.getString(KEY_AMNEZIA_INSTALLATION_UUID)?.takeIf { it.isNotBlank() }?.let { return it }
-        val bytes = secureRandomBytes(16)
-        bytes[6] = ((bytes[6].toInt() and 0x0f) or 0x40).toByte()
-        bytes[8] = ((bytes[8].toInt() and 0x3f) or 0x80).toByte()
-        val hex = "0123456789abcdef"
-        val uuid = buildString {
-            bytes.forEachIndexed { index, byte ->
-                if (index == 4 || index == 6 || index == 8 || index == 10) append('-')
-                val v = byte.toInt() and 0xff
-                append(hex[v ushr 4])
-                append(hex[v and 0x0f])
-            }
-        }
-        store.putString(KEY_AMNEZIA_INSTALLATION_UUID, uuid)
-        return uuid
-    }
-
-    /**
-     * Install or refresh Amnezia Free: one gateway-issued AWG
-     * profile under a KIND_AMNEZIA_FREE subscription, expiry in
-     * [Subscription.expireAt], auth_data stored sealed for refresh.
-     * When the gateway asks for a captcha the outcome is
-     * [AmneziaInstallOutcome.Captcha]: show the image, then call
-     * again with the same pending state and the user's solution
-     * (the pending keypair must be reused). [userCountryCode] may
-     * be blank on refresh, where the stored country is reused.
+     * Install or refresh Amnezia Free: register a fresh free WARP
+     * account and install its AmneziaWG profiles (one per endpoint
+     * port) under a KIND_AMNEZIA_FREE subscription. Refresh always
+     * re-registers, so a dead/blocked config is replaced wholesale.
      * [overAether] null keeps the current Direct/Over-Aether mode.
      */
     suspend fun installAmneziaFreeSubscription(
-        userCountryCode: String = "",
-        serverCountryCode: String = "",
         overAether: Boolean? = null,
-        captchaId: String = "",
-        captchaSolution: String = "",
-        pending: AmneziaFreePending? = null,
         existingSubId: String? = null,
         aetherProfileId: String = "",
-        gatewayPublicKeyPem: String? = null,
-        transport: AmneziaGatewayTransport? = null,
     ): AmneziaInstallOutcome = withContext(Dispatchers.IO) {
         val existing = existingSubId?.let { id -> _subscriptions.value.firstOrNull { it.id == id } }
             ?: _subscriptions.value.firstOrNull { it.isAmneziaFree }
-        val api = AmneziaFreeApi(
-            gatewayPublicKeyPem = gatewayPublicKeyPem ?: amneziaGatewayPublicKeyPem(),
-            transport = transport ?: amneziaGatewayTransport,
-            installationUuid = amneziaInstallationUuid(),
-        )
-        val outcome = api.requestConfig(
-            userCountryCode = userCountryCode.ifBlank { existing?.amneziaUserCountryCode.orEmpty() },
-            serverCountryCode = serverCountryCode.ifBlank { existing?.amneziaServerCountryCode.orEmpty() },
-            authDataJson = storedAmneziaAuthData(existing?.id).orEmpty(),
-            captchaId = captchaId,
-            captchaSolution = captchaSolution,
-            pending = pending,
-        )
-        when (outcome) {
-            is AmneziaFreeOutcome.Captcha ->
-                AmneziaInstallOutcome.Captcha(outcome.captcha, outcome.pending)
-            is AmneziaFreeOutcome.Done -> {
-                val result = outcome.result
-                val subId = existing?.id ?: newId()
-                val previous = _profiles.value.filter { it.subscriptionId == subId }
-                val previousActive = previous.firstOrNull { it.id == _activeId.value }
-                val old = previous.firstOrNull()
-                val now = currentTimeMillis()
-                val effectiveOverAether = overAether ?: existing?.windscribeOverAether ?: false
-                val name = if (result.serverCountryCode.isNotBlank()) {
-                    "Amnezia Free · ${result.serverCountryCode}"
-                } else {
-                    "Amnezia Free"
-                }
-                val built = VpnProfile.fromAnyLink(
-                    link = ShareLink.build(result.serverConfig.copy(remark = name)),
-                    id = old?.id ?: newId(),
-                    addedAt = old?.addedAt ?: now,
-                    name = name,
-                    subscriptionId = subId,
-                ).copy(
-                    countryCode = result.serverCountryCode.takeIf { it.length == 2 },
-                    note = AmneziaFreeMeta.encode(result.hostName, effectiveOverAether),
-                    lastPingMs = old?.lastPingMs,
-                    bytesDown = old?.bytesDown ?: 0,
-                    bytesUp = old?.bytesUp ?: 0,
-                )
-                val anchor = _profiles.value.indexOfFirst { it.subscriptionId == subId }
-                val rest = _profiles.value.filterNot { it.subscriptionId == subId }
-                _profiles.value = if (anchor < 0) rest + built
-                    else rest.subList(0, anchor.coerceAtMost(rest.size)) + built +
-                        rest.subList(anchor.coerceAtMost(rest.size), rest.size)
-                persistProfiles()
-                val sub = (existing ?: Subscription(
-                    id = subId,
-                    name = name,
-                    url = "amnezia-free://awg",
-                )).copy(
-                    name = name,
-                    url = "amnezia-free://awg",
-                    kind = Subscription.KIND_AMNEZIA_FREE,
-                    windscribeOverAether = effectiveOverAether,
-                    aetherProfileId = aetherProfileId.ifBlank { existing?.aetherProfileId.orEmpty() },
-                    amneziaUserCountryCode = result.userCountryCode,
-                    amneziaServerCountryCode = result.serverCountryCode,
-                    expireAt = result.expiresAtMs,
-                    lastUpdated = now,
-                    serverCount = 1,
-                )
-                _subscriptions.value = if (existing == null) _subscriptions.value + sub
-                    else _subscriptions.value.map { if (it.id == subId) sub else it }
-                persistSubscriptions()
-                if (result.authDataJson.isNotBlank()) {
-                    store.putString(
-                        amneziaAuthKey(subId),
-                        Ikev2Profile.sealSecret(result.authDataJson),
-                    )
-                }
-                if (previousActive != null && previousActive.id == built.id) {
-                    setActive(built.id)
-                } else if (_activeId.value == null || profile(_activeId.value!!) == null) {
-                    setActive(built.id)
-                }
-                AmneziaInstallOutcome.Installed(sub, result)
-            }
+        val result = AmneziaWarpApi().register()
+        val subId = existing?.id ?: newId()
+        val previous = _profiles.value.filter { it.subscriptionId == subId }
+        val previousActivePort = previous.firstOrNull { it.id == _activeId.value }?.port
+        val now = currentTimeMillis()
+        val effectiveOverAether = overAether ?: existing?.windscribeOverAether ?: false
+        val built = result.serverConfigs.map { config ->
+            val old = previous.firstOrNull { it.port == config.port }
+            VpnProfile.fromAnyLink(
+                link = ShareLink.build(config),
+                id = old?.id ?: newId(),
+                addedAt = old?.addedAt ?: now,
+                name = config.remark,
+                subscriptionId = subId,
+            ).copy(
+                note = AmneziaFreeMeta.encode(result.hostName, effectiveOverAether),
+                lastPingMs = old?.lastPingMs,
+                bytesDown = old?.bytesDown ?: 0,
+                bytesUp = old?.bytesUp ?: 0,
+            )
         }
+        val anchor = _profiles.value.indexOfFirst { it.subscriptionId == subId }
+        val rest = _profiles.value.filterNot { it.subscriptionId == subId }
+        _profiles.value = if (anchor < 0) rest + built
+            else rest.subList(0, anchor.coerceAtMost(rest.size)) + built +
+                rest.subList(anchor.coerceAtMost(rest.size), rest.size)
+        persistProfiles()
+        val sub = (existing ?: Subscription(
+            id = subId,
+            name = "Amnezia Free",
+            url = "amnezia-free://warp",
+        )).copy(
+            name = "Amnezia Free",
+            url = "amnezia-free://warp",
+            kind = Subscription.KIND_AMNEZIA_FREE,
+            windscribeOverAether = effectiveOverAether,
+            aetherProfileId = aetherProfileId.ifBlank { existing?.aetherProfileId.orEmpty() },
+            expireAt = null,
+            lastUpdated = now,
+            serverCount = built.size,
+        )
+        _subscriptions.value = if (existing == null) _subscriptions.value + sub
+            else _subscriptions.value.map { if (it.id == subId) sub else it }
+        persistSubscriptions()
+        val active = built.firstOrNull { it.port == previousActivePort } ?: built.first()
+        if (previousActivePort != null || _activeId.value == null ||
+            profile(_activeId.value!!) == null
+        ) {
+            setActive(active.id)
+        }
+        AmneziaInstallOutcome(sub, result)
     }
 
-    /**
-     * Force an Amnezia Free re-issue now (new keypair, same account),
-     * regardless of the stored expiry. Captcha handling is the same
-     * as [installAmneziaFreeSubscription].
-     */
+    /** Force a fresh WARP registration now, replacing the configs. */
     suspend fun refreshAmneziaFreeSubscription(
         subId: String,
-        captchaId: String = "",
-        captchaSolution: String = "",
-        pending: AmneziaFreePending? = null,
-        gatewayPublicKeyPem: String? = null,
-        transport: AmneziaGatewayTransport? = null,
-    ): AmneziaInstallOutcome = installAmneziaFreeSubscription(
-        captchaId = captchaId,
-        captchaSolution = captchaSolution,
-        pending = pending,
-        existingSubId = subId,
-        gatewayPublicKeyPem = gatewayPublicKeyPem,
-        transport = transport,
-    )
-
+    ): AmneziaInstallOutcome = installAmneziaFreeSubscription(existingSubId = subId)
 
     // ── Geph / Firefox accounts ──────────────────────────────────────
     // Geph: one profile (exit pin only) under a KIND_GEPH
@@ -3112,25 +2969,9 @@ class ConfigRepository(private val store: KeyValueStore) {
                 } else if (sub.isVpnGate) {
                     refreshVpnGateSubscription(sub)
                 } else if (sub.isAmneziaFree) {
-                    // Like upstream, a still-valid issued config is
-                    // not re-issued on every refresh: only an expired
-                    // (or unknown-expiry) one goes back to the
-                    // gateway, which may ask for a captcha the sheet
-                    // then has to solve.
-                    val expiresAt = sub.expireAt
-                    val hasProfile = _profiles.value.any { it.subscriptionId == sub.id }
-                    if (hasProfile && expiresAt != null &&
-                        expiresAt - currentTimeMillis() > 3_600_000L
-                    ) {
-                        sub.serverCount.coerceAtLeast(1)
-                    } else {
-                        when (val outcome = installAmneziaFreeSubscription(existingSubId = sub.id)) {
-                            is AmneziaInstallOutcome.Installed -> 1
-                            is AmneziaInstallOutcome.Captcha -> throw AmneziaCaptchaRequiredException(
-                                outcome.captcha, outcome.pending,
-                            )
-                        }
-                    }
+                    // Refresh re-registers a fresh free WARP account.
+                    installAmneziaFreeSubscription(existingSubId = sub.id)
+                        .subscription.serverCount
                 } else if (sub.isGeph) {
                     // No server list to re-fetch: the core fetches
                     // exits itself. Refresh just proves the sealed
@@ -3582,8 +3423,6 @@ class ConfigRepository(private val store: KeyValueStore) {
         private const val KEY_SUBS = "subscriptions"
         private const val KEY_ACTIVE = "active_id"
         private const val KEY_AUTO_PICK = "auto_pick:"
-        private const val KEY_AMNEZIA_GATEWAY_PEM = "amnezia_gateway_pem"
-        private const val KEY_AMNEZIA_INSTALLATION_UUID = "amnezia_installation_uuid"
         private const val STAGING = "staging:"
 
         private const val EXTRA = "extra:"

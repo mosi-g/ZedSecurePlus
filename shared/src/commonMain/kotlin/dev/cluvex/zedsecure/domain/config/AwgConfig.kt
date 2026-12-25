@@ -71,6 +71,25 @@ data class AwgConfig(val values: Map<String, String> = emptyMap()) {
             ),
         )
 
+        /**
+         * Junk packets only, for a stock WireGuard peer (WARP):
+         * S1/S2 must stay 0 and H1-H4 standard or the peer drops
+         * the handshake; the junk breaks its fixed-size signature.
+         */
+        fun warpDefaults(junkPacketCount: Int = (4..6).random()): AwgConfig = AwgConfig(
+            linkedMapOf(
+                "jc" to junkPacketCount.toString(),
+                "jmin" to "40",
+                "jmax" to "70",
+                "s1" to "0",
+                "s2" to "0",
+                "h1" to "1",
+                "h2" to "2",
+                "h3" to "3",
+                "h4" to "4",
+            ),
+        )
+
         fun from(raw: Map<String, String>): AwgConfig {
             val out = LinkedHashMap<String, String>()
             for (k in KEYS) {

@@ -435,12 +435,10 @@ No VPN Gate code is shipped. The public relay list is fetched at
 runtime from https://www.vpngate.net and the volunteer relays are run
 by their operators, not by this project.
 
-Amnezia Free gateway flow
+Amnezia Free (WARP-based)
 -------------------------
-No Amnezia code is shipped. The free-gateway mechanism was studied
-from the open-source amnezia-client (GPL-3.0) and reimplemented in
-this repository. The production gateway RSA public key is injected
-into Amnezia's app at build time and is not published upstream; none
-is included or invented here, so the feature stays inert until a key
-is configured. Amnezia is a trademark of its owner; this project is
-not affiliated with or endorsed by Amnezia.
+No Amnezia or Cloudflare code is shipped. A free Cloudflare WARP
+WireGuard account is registered at runtime (wgcf-style mechanism,
+reimplemented in this repository) and used through AmneziaWG junk
+packets. Amnezia and Cloudflare are trademarks of their owners;
+this project is not affiliated with or endorsed by either.
