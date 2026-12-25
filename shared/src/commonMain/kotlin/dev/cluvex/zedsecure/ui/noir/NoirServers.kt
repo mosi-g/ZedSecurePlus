@@ -1121,10 +1121,6 @@ fun NoirServersAddSheet(
             Res.string.add_group_dns,
             free,
             listOf(
-                NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_dnstt, onClick = { onDnsTunnel("dnstt", null) }),
-                NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_noizdns, onClick = { onDnsTunnel("noizdns", null) }),
-                NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_vaydns, onClick = { onDnsTunnel("vaydns", null) }),
-                NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_slipstream, onClick = { onDnsTunnel("slipstream", null) }),
                 NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_doh, onClick = { onDnsTunnel("doh", "doh") }),
                 NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_soar, onClick = { onDnsTunnel("soar", null) }),
                 NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_cottendns, onClick = { onDnsTunnel("cottendns", null) }),

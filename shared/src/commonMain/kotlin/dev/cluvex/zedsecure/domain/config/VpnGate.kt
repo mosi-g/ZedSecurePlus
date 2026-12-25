@@ -26,6 +26,9 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 object VpnGate {
     const val API_URL = "https://www.vpngate.net/api/iphone/"
 
+    /** Same official list on the bare host; tried when www is filtered. */
+    val API_URLS = listOf(API_URL, "https://vpngate.net/api/iphone/")
+
     /** Shown by the sheet before install; keep the meaning if localized. */
     const val WARNING =
         "VPN Gate servers are run by volunteers, not by a VPN company. " +
@@ -103,19 +106,27 @@ object VpnGate {
         sort: Sort = Sort.SCORE,
         countryShort: String? = null,
     ): List<Server> {
-        val response = try {
-            httpGetResponse(
-                API_URL,
-                userAgent = AppInfo.userAgent,
-                connectTimeoutMs = 15_000,
-                readTimeoutMs = 30_000,
-            )
-        } catch (e: Exception) {
-            throw VpnGateException(Error.NETWORK, e.message.orEmpty())
+        // Short timeouts + both official hosts: on a filtered line the
+        // old 15s+30s single-host fetch looked hung forever and the
+        // sheet stayed locked. Each host gets one bounded try.
+        var lastError = ""
+        var response: dev.cluvex.zedsecure.platform.HttpTextResponse? = null
+        for (url in API_URLS) {
+            try {
+                val attempt = httpGetResponse(
+                    url,
+                    userAgent = AppInfo.userAgent,
+                    connectTimeoutMs = 8_000,
+                    readTimeoutMs = 20_000,
+                )
+                if (attempt.code in 200..299) { response = attempt; break }
+                lastError = "HTTP ${attempt.code}"
+            } catch (e: Exception) {
+                lastError = e.message.orEmpty()
+            }
         }
-        if (response.code !in 200..299) {
-            throw VpnGateException(Error.NETWORK, "HTTP ${response.code}")
-        }
+        val response = response
+            ?: throw VpnGateException(Error.NETWORK, lastError)
         val servers = parseCsv(response.body)
         val filtered = if (countryShort.isNullOrBlank()) {
             servers

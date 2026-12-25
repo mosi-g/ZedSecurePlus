@@ -2410,4 +2410,16 @@
     <string name="amnezia_free_err_expired">کانفیگ صادرشده دیگر فعال نیست. تازه‌اش کنید.</string>
     <string name="amnezia_free_err_config">ثبت WARP رد شد.</string>
     <string name="amnezia_free_err_country">کشور خود را با کد دوحرفی وارد کنید (مثلاً IR).</string>
+    <string name="amnezia_panel_title">پنل AmneziaWG</string>
+    <string name="amnezia_panel_hint">پکت‌های اضافی (Jc/Jmin/Jmax) هندشیک را پنهان می‌کنند. برای WARP باید S1/S2 صفر و H1-H4 برابر ۱ تا ۴ بمانند، وگرنه سرور WireGuard هندشیک را رد می‌کند.</string>
+    <string name="amnezia_panel_unsafe">هشدار: S/H الان برای WARP امن نیستند؛ این کانفیگ به احتمال زیاد به WARP وصل نمی‌شود.</string>
+    <string name="amnezia_panel_dns">DNS (با کاما جدا کن)</string>
+    <string name="amnezia_panel_allowed">AllowedIPs</string>
+    <string name="amnezia_panel_allowed_full">تونل کامل</string>
+    <string name="amnezia_panel_allowed_v4">فقط IPv4</string>
+    <string name="amnezia_panel_allowed_custom">دستی</string>
+    <string name="amnezia_panel_custom_ips">AllowedIPs دستی (با کاما جدا کن)</string>
+    <string name="amnezia_panel_count">تعداد اندپوینت (اسکن N تای برتر)</string>
+    <string name="amnezia_panel_export">کپی کانفیگ اول (.conf)</string>
+    <string name="amnezia_panel_regenerate">ساخت دوباره با این پارامترها</string>
 </resources>

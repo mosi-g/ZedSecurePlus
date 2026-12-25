@@ -3219,10 +3219,6 @@ private fun AddServerSheet(
             if (LocalPlatform.current.supportsSniSpoof) Option(Res.drawable.ic_bolt, Res.string.snispoof_add_title, onSniSpoof)
 
             OptionGroup(Res.string.add_group_dns)
-            Option(Res.drawable.ic_public, Res.string.dns_add_dnstt, onClick = { onDnsTunnel("dnstt", null) })
-            Option(Res.drawable.ic_public, Res.string.dns_add_noizdns, onClick = { onDnsTunnel("noizdns", null) })
-            Option(Res.drawable.ic_public, Res.string.dns_add_vaydns, onClick = { onDnsTunnel("vaydns", null) })
-            Option(Res.drawable.ic_public, Res.string.dns_add_slipstream, onClick = { onDnsTunnel("slipstream", null) })
             Option(Res.drawable.ic_public, Res.string.dns_add_doh, onClick = { onDnsTunnel("doh", "doh") })
             Option(Res.drawable.ic_public, Res.string.dns_add_soar, onClick = { onDnsTunnel("soar", null) })
             Option(Res.drawable.ic_public, Res.string.dns_add_cottendns, onClick = { onDnsTunnel("cottendns", null) })
@@ -3439,10 +3435,6 @@ private fun GlassAddServerSheet(
             }
         }
         dev.cluvex.zedsecure.ui.glass.GlassSheetGroup(stringResource(Res.string.add_group_dns)) {
-            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_dnstt), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("dnstt", null) })
-            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_noizdns), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("noizdns", null) })
-            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_vaydns), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("vaydns", null) })
-            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_slipstream), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("slipstream", null) })
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_doh), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("doh", "doh") })
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_soar), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("soar", null) })
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_cottendns), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("cottendns", null) })

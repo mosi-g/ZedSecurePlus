@@ -2003,10 +2003,12 @@ class ConfigRepository(private val store: KeyValueStore) {
         overAether: Boolean? = null,
         existingSubId: String? = null,
         aetherProfileId: String = "",
+        params: dev.cluvex.zedsecure.domain.config.AmneziaParams =
+            dev.cluvex.zedsecure.domain.config.AmneziaParams(),
     ): AmneziaInstallOutcome = withContext(Dispatchers.IO) {
         val existing = existingSubId?.let { id -> _subscriptions.value.firstOrNull { it.id == id } }
             ?: _subscriptions.value.firstOrNull { it.isAmneziaFree }
-        val result = AmneziaWarpApi().register()
+        val result = AmneziaWarpApi(params.normalized()).register()
         val subId = existing?.id ?: newId()
         val previous = _profiles.value.filter { it.subscriptionId == subId }
         val previousActive = previous.firstOrNull { it.id == _activeId.value }

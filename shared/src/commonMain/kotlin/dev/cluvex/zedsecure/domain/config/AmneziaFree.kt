@@ -60,6 +60,95 @@ object AmneziaFree {
 
 enum class AmneziaFreeError { NETWORK, RATE_LIMITED, HTTP, CONFIG }
 
+/**
+ * Full AmneziaWG panel parameters (mechanism like public AWG config
+ * generators, e.g. amnezia-config-gen, AGPL-3.0 -- studied, no code
+ * copied). Defaults are WARP-safe: junk packets only, S1/S2 = 0 and
+ * H1-H4 = 1..4, because the WARP peer is stock WireGuard. Changing
+ * S/H away from those values is allowed in the panel but will very
+ * likely break the handshake; the sheet warns about exactly that.
+ */
+data class AmneziaParams(
+    val jc: Int = 5,
+    val jmin: Int = 40,
+    val jmax: Int = 70,
+    val s1: Int = 0,
+    val s2: Int = 0,
+    val h1: Int = 1,
+    val h2: Int = 2,
+    val h3: Int = 3,
+    val h4: Int = 4,
+    val mtu: Int = 1280,
+    val dns: String = "1.1.1.1, 1.0.0.1",
+    /** full = 0.0.0.0/0 + ::/0, v4 = IPv4 only, custom = [allowedIps]. */
+    val allowedMode: String = "full",
+    val allowedIps: String = "",
+    val keepalive: Int = 25,
+    val endpointCount: Int = AmneziaFree.TOP_ENDPOINTS,
+) {
+    val warpSafe: Boolean
+        get() = s1 == 0 && s2 == 0 && h1 == 1 && h2 == 2 && h3 == 3 && h4 == 4
+
+    fun normalized(): AmneziaParams = copy(
+        jc = jc.coerceIn(0, 128),
+        jmin = jmin.coerceIn(0, 1280),
+        jmax = jmax.coerceIn(jmin.coerceIn(0, 1280), 1280),
+        s1 = s1.coerceIn(0, 256), s2 = s2.coerceIn(0, 256),
+        mtu = mtu.coerceIn(576, 1500),
+        keepalive = keepalive.coerceIn(0, 120),
+        endpointCount = endpointCount.coerceIn(1, 10),
+    )
+
+    fun awg(): AwgConfig = AwgConfig(
+        linkedMapOf(
+            "jc" to jc.toString(), "jmin" to jmin.toString(),
+            "jmax" to jmax.toString(), "s1" to s1.toString(),
+            "s2" to s2.toString(), "h1" to h1.toString(),
+            "h2" to h2.toString(), "h3" to h3.toString(),
+            "h4" to h4.toString(),
+        ),
+    )
+
+    fun dnsServers(): List<String> =
+        dns.split(',').map { it.trim() }.filter { it.isNotBlank() }
+            .ifEmpty { listOf("1.1.1.1") }
+
+    fun allowedIpList(): List<String> = when (allowedMode) {
+        "v4" -> listOf("0.0.0.0/0")
+        "custom" -> allowedIps.split(',')
+            .map { it.trim() }.filter { it.isNotBlank() }
+            .ifEmpty { listOf("0.0.0.0/0", "::/0") }
+        else -> listOf("0.0.0.0/0", "::/0")
+    }
+}
+
+/** Export one generated config as a standard AmneziaWG .conf text. */
+fun amneziaConfText(config: ServerConfig): String = buildString {
+    appendLine("[Interface]")
+    appendLine("PrivateKey = ${config.secretKey}")
+    if (config.localAddresses.isNotEmpty()) {
+        appendLine("Address = ${config.localAddresses.joinToString(", ")}")
+    }
+    if (config.dnsServers.isNotEmpty()) {
+        appendLine("DNS = ${config.dnsServers.joinToString(", ")}")
+    }
+    config.wireguardMtu?.let { appendLine("MTU = $it") }
+    for ((key, value) in config.awg.entries) {
+        appendLine("${AwgConfig.CONF_NAME[key] ?: key} = $value")
+    }
+    appendLine()
+    appendLine("[Peer]")
+    appendLine("PublicKey = ${config.peerPublicKey}")
+    config.preSharedKey?.takeIf { it.isNotBlank() }
+        ?.let { appendLine("PresharedKey = $it") }
+    appendLine(
+        "AllowedIPs = " + config.allowedIps
+            .ifEmpty { listOf("0.0.0.0/0", "::/0") }.joinToString(", "),
+    )
+    appendLine("Endpoint = ${config.address}:${config.port}")
+    config.wireguardKeepalive?.let { appendLine("PersistentKeepalive = $it") }
+}
+
 class AmneziaFreeException(
     val error: AmneziaFreeError,
     val detail: String = "",
@@ -75,7 +164,7 @@ class AmneziaFreeResult(
 }
 
 @OptIn(ExperimentalEncodingApi::class)
-class AmneziaWarpApi {
+class AmneziaWarpApi(private val params: AmneziaParams = AmneziaParams()) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     suspend fun register(): AmneziaFreeResult {
@@ -102,6 +191,8 @@ class AmneziaWarpApi {
                     "CF-Client-Version" to AmneziaFree.CLIENT_VERSION,
                 ),
                 body,
+                connectTimeoutMs = 15_000,
+                readTimeoutMs = 30_000,
             )
         } catch (e: Exception) {
             throw AmneziaFreeException(AmneziaFreeError.NETWORK, e.message.orEmpty())
@@ -147,7 +238,7 @@ class AmneziaWarpApi {
             add("$v4/32")
             if (v6 != null) add("$v6/128")
         }
-        val endpoints = scanEndpoints(host, ports, reservedBytes)
+        val endpoints = scanEndpoints(host, ports, reservedBytes, params.endpointCount)
         val configs = endpoints.map { (endpointHost, port) ->
             ServerConfig(
                 protocol = Protocol.AMNEZIAWG,
@@ -157,12 +248,12 @@ class AmneziaWarpApi {
                 secretKey = keyPair.privateKey,
                 peerPublicKey = peerPublicKey,
                 reserved = reserved,
-                wireguardMtu = 1280,
-                awg = AwgConfig.warpDefaults(),
+                wireguardMtu = params.mtu,
+                awg = params.awg(),
                 localAddresses = localAddresses,
-                dnsServers = listOf("1.1.1.1", "1.0.0.1"),
-                wireguardKeepalive = 25,
-                allowedIps = listOf("0.0.0.0/0", "::/0"),
+                dnsServers = params.dnsServers(),
+                wireguardKeepalive = params.keepalive,
+                allowedIps = params.allowedIpList(),
             )
         }
         return AmneziaFreeResult(configs, host)
@@ -181,6 +272,7 @@ class AmneziaWarpApi {
         issuedHost: String,
         ports: List<Int>,
         reservedBytes: ByteArray?,
+        topCount: Int = AmneziaFree.TOP_ENDPOINTS,
     ): List<Pair<String, Int>> = coroutineScope {
         val payload = ByteArray(148).also { packet ->
             secureRandomBytes(148).copyInto(packet)
@@ -204,7 +296,7 @@ class AmneziaWarpApi {
         val answered = probed.filter { it.third >= 0 }
             .sortedBy { it.third }
             .map { it.first to it.second }
-        val ranked = if (answered.size >= AmneziaFree.TOP_ENDPOINTS) {
+        val ranked = if (answered.size >= topCount) {
             answered
         } else {
             val tcpRanked = AmneziaFree.ENDPOINT_IPS.map { ip ->
@@ -217,9 +309,9 @@ class AmneziaWarpApi {
                 .flatMap { (ip, _) -> scanPorts.map { port -> ip to port } }
             (answered + tcpRanked).distinct()
         }
-        val top = ranked.take(AmneziaFree.TOP_ENDPOINTS).toMutableList()
+        val top = ranked.take(topCount).toMutableList()
         var fill = 0
-        while (top.size < AmneziaFree.TOP_ENDPOINTS) {
+        while (top.size < topCount) {
             val port = ports[fill % ports.size]
             val candidate = issuedHost to port
             if (candidate !in top) top.add(candidate)

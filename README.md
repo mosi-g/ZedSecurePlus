@@ -251,7 +251,7 @@ the mechanism was studied and the code written here; that is stated explicitly.
 | Geph account flow | Modelled on Mlm VPN | — | Mechanism only; registration/validation code written here against upstream's protocol, no code copied |
 | Firefox VPN account flow | Mozilla FxA/Guardian mechanism (client code MPL-2.0) | MPL-2.0 (Mozilla's code) | Mechanism studied and reimplemented here; no Mozilla code copied, no automatic account creation |
 | VPN Gate relay list | [VPN Gate](https://www.vpngate.net) public list | — (volunteer relays) | List fetched at runtime; relay configs validated here before install |
-| Amnezia Free (WARP-based) | WARP registration mechanism (wgcf-style) | — | Mechanism only; registration client written here, no code copied; exit is Cloudflare WARP |
+| Amnezia Free (WARP-based) | WARP registration mechanism (wgcf-style); panel parameters modelled on amnezia-config-gen (https://github.com/HereIamGosu/amnezia-config-gen) | AGPL-3.0 (that project) | Mechanism only; registration client and panel written here, no code copied; exit is Cloudflare WARP |
 | Rakhsh / shabdiz | [CluvexStudio/rakhsh](https://github.com/CluvexStudio/rakhsh), via mosi VPN | AGPL-3.0-only | Vendored sources in `native/`, licence files kept with them |
 | Xray, sing-box, Psiphon, Tor, AmneziaWG, OpenConnect, hev-socks5-tunnel, zeptun, fonts, icons, resolver list, … | Upstream ZedSecure's engines | MPL-2.0 / GPL-3.0 / BSD / MIT / OFL … | Unchanged from upstream; full list in [NOTICE](NOTICE) |
 

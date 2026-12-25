@@ -240,7 +240,7 @@ class FirefoxApi(private val socksPort: Int? = null) {
         }
         val authPw = fxAuthPw(cleanEmail, password)
         val body = """{"email":${fxJsonString(cleanEmail)},"authPW":"${authPw.toHex()}",""" +
-            """"reason":"login","service":"vpn"}"""
+            """"reason":"login"}"""
         val response = call("POST", "${FirefoxMeta.FXA_BASE}/account/login", jsonHeaders(), body)
         val parsed = fxParseObject(response.body)
         if (response.code !in 200..299 || parsed == null) {
@@ -392,6 +392,12 @@ class FirefoxApi(private val socksPort: Int? = null) {
     private fun jsonHeaders(): Map<String, String> = mapOf(
         "Content-Type" to "application/json",
         "Accept" to "application/json",
+        // FxA answers 406 to locales it does not serve; pin en-US.
+        // Origin/Referer make the call look like the official
+        // accounts page, which is what onepw login expects.
+        "Accept-Language" to "en-US",
+        "Origin" to "https://accounts.firefox.com",
+        "Referer" to "https://accounts.firefox.com/",
         "User-Agent" to FX_USER_AGENT,
     )
 
@@ -442,11 +448,17 @@ class FirefoxApi(private val socksPort: Int? = null) {
         val errno = parsed?.fxLong("errno") ?: 0
         val message = parsed?.fxStr("message").orEmpty()
         return when {
-            code == 451 -> FirefoxException(FirefoxError.REGION_BLOCKED, "FxA HTTP 451")
-            // 102 incorrect password, 103 unknown account, 104 unverified.
-            errno == 102L || errno == 103L || code == 400 ->
+            code == 451 || code == 406 -> FirefoxException(
+                FirefoxError.REGION_BLOCKED,
+                "FxA HTTP $code; try Over Aether or another tunnel first",
+            )
+            // FxA errno: 102 unknown account, 103 incorrect password,
+            // 104 unconfirmed account, 125 blocked, 149 cannot login.
+            errno == 102L || errno == 103L ->
                 FirefoxException(FirefoxError.BAD_CREDENTIALS, message.ifBlank { "HTTP $code" })
             errno == 104L -> FirefoxException(FirefoxError.EMAIL_UNVERIFIED, message)
+            errno == 125L || errno == 149L || code == 429 ->
+                FirefoxException(FirefoxError.REGION_BLOCKED, message.ifBlank { "HTTP $code" })
             else -> FirefoxException(FirefoxError.CONFIG, message.ifBlank { "HTTP $code errno $errno" })
         }
     }

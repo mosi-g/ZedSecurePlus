@@ -29,6 +29,7 @@ import dev.cluvex.zedsecure.domain.config.VpnGate
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
 import dev.cluvex.zedsecure.ui.components.PickerField
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -67,6 +68,7 @@ fun VpnGateSheet(
         )
     }
     var busy by remember { mutableStateOf(false) }
+    var fetchJob by remember { mutableStateOf<Job?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
 
@@ -89,15 +91,24 @@ fun VpnGateSheet(
         if (busy) return
         busy = true
         error = null
-        scope.launch {
+        fetchJob = scope.launch {
             try {
                 servers = repository.fetchVpnGateServers(sort)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                error = errNetwork
             } catch (e: Exception) {
                 error = errorText(e)
             } finally {
                 busy = false
+                fetchJob = null
             }
         }
+    }
+
+    fun cancelFetch() {
+        fetchJob?.cancel()
+        fetchJob = null
+        busy = false
     }
 
     LaunchedEffect(Unit) { fetch() }
@@ -225,11 +236,18 @@ fun VpnGateSheet(
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
 
+        // While fetching this is Cancel, and Mode/sort above stay
+        // usable: a slow list must never lock the whole sheet.
         OutlinedButton(
-            onClick = { fetch() },
-            enabled = !busy,
+            onClick = { if (busy) cancelFetch() else fetch() },
             modifier = Modifier.fillMaxWidth(),
-        ) { Text(stringResource(Res.string.vpngate_fetch)) }
+        ) {
+            Text(
+                stringResource(
+                    if (busy) Res.string.action_cancel else Res.string.vpngate_fetch,
+                ),
+            )
+        }
         Button(
             onClick = { install(shown.take(VpnGate.DEFAULT_TOP_N)) },
             enabled = !busy && shown.isNotEmpty(),
@@ -307,7 +325,6 @@ fun VpnGateSheet(
         if (existingSubId != null) {
             OutlinedButton(
                 onClick = onDismiss,
-                enabled = !busy,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(Res.string.close)) }
         }

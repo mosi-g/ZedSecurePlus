@@ -2440,4 +2440,16 @@
     <string name="amnezia_free_err_expired">The issued config is no longer active. Refresh it.</string>
     <string name="amnezia_free_err_config">WARP registration was refused.</string>
     <string name="amnezia_free_err_country">Enter your country as a 2-letter code (for example IR).</string>
+    <string name="amnezia_panel_title">AmneziaWG panel</string>
+    <string name="amnezia_panel_hint">Junk packets (Jc/Jmin/Jmax) hide the handshake. S1/S2 and H1-H4 must stay 0 and 1-4 for WARP, or the stock WireGuard peer drops the handshake.</string>
+    <string name="amnezia_panel_unsafe">Warning: S/H are not WARP-safe now; this config will very likely not connect to WARP.</string>
+    <string name="amnezia_panel_dns">DNS (comma separated)</string>
+    <string name="amnezia_panel_allowed">AllowedIPs</string>
+    <string name="amnezia_panel_allowed_full">Full tunnel</string>
+    <string name="amnezia_panel_allowed_v4">IPv4 only</string>
+    <string name="amnezia_panel_allowed_custom">Custom</string>
+    <string name="amnezia_panel_custom_ips">Custom AllowedIPs (comma separated)</string>
+    <string name="amnezia_panel_count">Endpoint count (scan top N)</string>
+    <string name="amnezia_panel_export">Copy first config (.conf)</string>
+    <string name="amnezia_panel_regenerate">Regenerate with these parameters</string>
 </resources>
