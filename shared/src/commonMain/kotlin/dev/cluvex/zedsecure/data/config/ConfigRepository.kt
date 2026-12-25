@@ -1614,15 +1614,31 @@ class ConfigRepository(private val store: KeyValueStore) {
     ): Result<Subscription> = withContext(Dispatchers.IO) {
         runCatching {
             val link = url.trim()
+            // The panel hands out two shapes: an https subscription
+            // link to fetch, and a direct profile link
+            // (soar:// / cottendns:// / masterdns:// + base64 JSON)
+            // that IS the config. A direct link is imported as-is,
+            // never fetched; it is stored as the account url so a
+            // refresh simply re-imports the same profile.
+            val directLines = link.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            val direct = directLines.isNotEmpty() && directLines.all { line ->
+                line.substringBefore("://", "").lowercase() in
+                    setOf("soar", "cottendns", "masterdns")
+            }
             require(
-                link.startsWith("https://", ignoreCase = true) ||
+                direct ||
+                    link.startsWith("https://", ignoreCase = true) ||
                     link.startsWith("http://", ignoreCase = true),
-            ) { "whitedns subscription: paste the panel subscription link" }
+            ) { "whitedns subscription: paste the panel subscription or profile link" }
             val existing = existingSubId?.let { id -> _subscriptions.value.firstOrNull { it.id == id } }
                 ?: _subscriptions.value.firstOrNull { it.isWhiteDns && it.url == link }
             val subId = existing?.id ?: newId()
-            val host = link.substringAfter("://").substringBefore('/')
-                .substringBefore('?').substringBefore('#').substringAfter('@')
+            val host = if (direct) {
+                "WhiteDNS"
+            } else {
+                link.substringAfter("://").substringBefore('/')
+                    .substringBefore('?').substringBefore('#').substringAfter('@')
+            }
             val sub = (existing ?: Subscription(
                 id = subId,
                 name = host.ifBlank { "WhiteDNS" },
@@ -1636,14 +1652,22 @@ class ConfigRepository(private val store: KeyValueStore) {
                 persistSubscriptions()
             }
             try {
-                val response = runCatching { fetch(link, sub.userAgent) }
-                    .getOrElse { throw SubscriptionUnreachableException(it) }
-                val meta = SubscriptionHeaders.parse(response.headers)
+                val body: String
+                val meta: SubscriptionMeta
+                if (direct) {
+                    body = directLines.joinToString("\n")
+                    meta = SubscriptionMeta()
+                } else {
+                    val response = runCatching { fetch(link, sub.userAgent) }
+                        .getOrElse { throw SubscriptionUnreachableException(it) }
+                    body = response.body
+                    meta = SubscriptionHeaders.parse(response.headers)
+                }
                 val previous = _profiles.value.filter { it.subscriptionId == subId }
                 val previousActive = _activeId.value
                 val staging = STAGING + subId
                 val added = try {
-                    importText(response.body, subscriptionId = staging).getOrThrow()
+                    importText(body, subscriptionId = staging).getOrThrow()
                 } catch (e: Exception) {
                     _profiles.update { list -> list.filterNot { it.subscriptionId == staging } }
                     persistProfiles()
