@@ -110,7 +110,7 @@ object VpnGate {
         // old 15s+30s single-host fetch looked hung forever and the
         // sheet stayed locked. Each host gets one bounded try.
         var lastError = ""
-        var response: dev.cluvex.zedsecure.platform.HttpTextResponse? = null
+        var fetched: dev.cluvex.zedsecure.platform.HttpTextResponse? = null
         for (url in API_URLS) {
             try {
                 val attempt = httpGetResponse(
@@ -119,13 +119,13 @@ object VpnGate {
                     connectTimeoutMs = 8_000,
                     readTimeoutMs = 20_000,
                 )
-                if (attempt.code in 200..299) { response = attempt; break }
+                if (attempt.code in 200..299) { fetched = attempt; break }
                 lastError = "HTTP ${attempt.code}"
             } catch (e: Exception) {
                 lastError = e.message.orEmpty()
             }
         }
-        val response = response
+        val response = fetched
             ?: throw VpnGateException(Error.NETWORK, lastError)
         val servers = parseCsv(response.body)
         val filtered = if (countryShort.isNullOrBlank()) {
