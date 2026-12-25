@@ -8,7 +8,6 @@ import dev.cluvex.zedsecure.data.net.GeoPreference
 import dev.cluvex.zedsecure.data.net.NetworkInfo
 import dev.cluvex.zedsecure.data.net.NetworkInfoRepository
 import dev.cluvex.zedsecure.domain.config.ProfileCountry
-import dev.cluvex.zedsecure.platform.countryDisplayName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
@@ -29,12 +28,13 @@ internal class ServerFlag(val country: String?, val locating: Boolean) {
 
 internal fun serverFlagOf(info: NetworkInfo, serverCountry: String?, showExit: Boolean): ServerFlag =
     if (showExit) {
-        // The exit lookup is the truth when it answers, but it is a
-        // one-shot network probe: when it comes back empty the known
-        // server country still beats a generic placeholder flag.
-        val country = info.countryCode ?: serverCountry
-        ServerFlag(country, locating = country == null && (info.loading || info.placeLoading))
+        // Connected: the flag is the real exit result only, never the
+        // server name/metadata. Until the lookup answers (or if it
+        // fails) the flag stays in its neutral locating state.
+        val country = info.countryCode?.trim()?.uppercase()?.takeIf { it.length == 2 }
+        ServerFlag(country, locating = country == null)
     } else {
+        // Not connected: selected-server preview from metadata.
         ServerFlag(serverCountry, locating = false)
     }
 
@@ -55,20 +55,6 @@ internal fun profileCountryFromName(name: String?): String? {
     ProfileCountry.fromFlag(text)?.let { return it }
     val match = protonProfileName.find(text) ?: windscribeProfileName.find(text) ?: return null
     return match.groupValues[1].uppercase()
-}
-
-/**
- * Fill in the exit country from the connected profile when the exit-IP
- * lookup has not produced one, so the flag/board/sheet show the server
- * country instead of a generic placeholder. A lookup result, whenever
- * it arrives, replaces this (it is re-derived from the raw info).
- */
-internal fun NetworkInfo.withExitCountryFallback(serverCountry: String?, serverName: String?): NetworkInfo {
-    if (!countryCode.isNullOrBlank()) return this
-    val fallback = serverCountry?.trim()?.uppercase()?.takeIf { it.length == 2 }
-        ?: profileCountryFromName(serverName)
-        ?: return this
-    return copy(countryCode = fallback, country = country ?: countryDisplayName(fallback))
 }
 
 class HomeViewModel(
@@ -123,6 +109,18 @@ class HomeViewModel(
         if (pingLoopJob?.isActive == true) return
         pingLoopJob = viewModelScope.launch {
             while (true) {
+                if (_info.value.countryCode.isNullOrBlank() && job?.isActive != true &&
+                    placeJob?.isActive != true
+                ) {
+                    // Exit country still unknown: keep asking the exit
+                    // lookup (the flag follows it, not the server name).
+                    placeJob = launch {
+                        val fresh = withContext(Dispatchers.IO) {
+                            repository.fetchInfo(preferredIpApiUrl, force = true)
+                        }
+                        _info.update { withPlace(it, fresh).copy(placeLoading = false) }
+                    }
+                }
                 if (job?.isActive != true && pingJob?.isActive != true) {
                     pingJob = launch {
                         val outcome = withContext(Dispatchers.IO) {

@@ -49,8 +49,14 @@ class DnsTunnelController(
 
     @Volatile var lastError: String? = null
 
+    /** Set by stop() from any thread; start() polls it so a user
+     *  disconnect cancels a core still scanning/retrying at once
+     *  instead of waiting out the ready timeout. */
+    @Volatile private var cancelled = false
+
     @Synchronized
     fun start(): Int {
+        cancelled = false
         lastError = null
         val processCore = PROCESS_CORES[normalizeEngine(settings.engine)]
         if (settings.domain.isBlank() || (settings.publicKey.isBlank() && normalizeEngine(settings.engine) != ENGINE_SLIPSTREAM)) {
@@ -160,7 +166,8 @@ class DnsTunnelController(
         if (upstreamSocks != null) {
             cmd += listOf("--upstream-socks", upstreamSocks)
         }
-        Log.i(TAG, "starting $engine core $coreFile on $listenAddr (resolvers=$dnsAddr, domain=${settings.domain})")
+        Log.i(TAG, "starting $engine core $coreFile on $listenAddr (resolvers=$dnsAddr, domain=${settings.domain}" +
+            (if (engine == ENGINE_COTTENDNS) ", encryption-method=${settings.encryptionMethod}" else "") + ")")
         val tail = ArrayDeque<String>()
         val started = try {
             val pb = ProcessBuilder(cmd).directory(dir).redirectErrorStream(true)
@@ -192,6 +199,12 @@ class DnsTunnelController(
 
         val deadline = System.currentTimeMillis() + CORE_READY_TIMEOUT_MS
         while (System.currentTimeMillis() < deadline) {
+            if (cancelled) {
+                lastError = "$engine start cancelled"
+                Log.i(TAG, lastError!!)
+                stop()
+                return -1
+            }
             if (!isRunning) {
                 val detail = synchronized(tail) { tail.lastOrNull() }
                 lastError = "$engine core exited during startup" + (detail?.let { ": $it" } ?: "")
@@ -210,14 +223,22 @@ class DnsTunnelController(
             }
             Thread.sleep(250)
         }
-        lastError = "$engine core did not open its SOCKS port in ${CORE_READY_TIMEOUT_MS / 1000}s"
+        lastError = "$engine core did not open its SOCKS port in ${CORE_READY_TIMEOUT_MS / 1000}s" +
+            if (engine == ENGINE_COTTENDNS) {
+                " (MTU tests found no valid resolver: check the DNS pool resolvers" +
+                    " and that encryption-method ${settings.encryptionMethod} matches the server;" +
+                    " re-import the profile link if it was created before the method was stored)"
+            } else ""
         Log.e(TAG, lastError!!)
         stop()
         return -1
     }
 
-    @Synchronized
+    // NOT @Synchronized: start() holds the monitor for up to the
+    // ready timeout (CottenDNS scan+MTU), and stop() must interrupt
+    // it immediately, not queue behind it for ~90s.
     fun stop() {
+        cancelled = true
         val s = session
         session = null
         val p = process

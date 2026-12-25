@@ -163,6 +163,7 @@ fun DnsTunnelSheet(
     var sshKeyPass by remember { mutableStateOf(initial?.sshKeyPassphrase ?: "") }
     var sshServerKey by remember { mutableStateOf(initial?.sshHostKey ?: "") }
     var forwardDns by remember { mutableStateOf(initial?.forwardDnsThroughSsh ?: false) }
+    var encryptionMethod by remember { mutableStateOf(initial?.encryptionMethod ?: 1) }
 
     // Standalone DoH (its own add entry, or a legacy profile saved
     // with the DoH transport): only the SlipNet block below exists.
@@ -212,8 +213,7 @@ fun DnsTunnelSheet(
         sshKeyPassphrase = sshKeyPass,
         sshHostKey = dev.cluvex.zedsecure.core.SshHostKeys.pinsOf(sshServerKey).joinToString(","),
         forwardDnsThroughSsh = forwardDns,
-        // No UI field: keep the imported CottenDNS method on edit.
-        encryptionMethod = initial?.encryptionMethod ?: 1,
+        encryptionMethod = encryptionMethod,
     )
 
     val isVaydns = engine == DnsTunnelProfile.ENGINE_VAYDNS
@@ -253,6 +253,17 @@ fun DnsTunnelSheet(
             if (!isDoh) {
                 Field(domain, Res.string.dns_tunnel_domain, placeholder = "t.example.com") { domain = it }
                 Field(publicKey, Res.string.dns_tunnel_pubkey) { publicKey = it }
+                if (engine == DnsTunnelProfile.ENGINE_COTTENDNS) {
+                    // Must match the server (panel profiles carry 5).
+                    // Editable so a profile imported before the method
+                    // was stored can be fixed without re-importing.
+                    PickerField(
+                        label = "Encryption method (0-5, panel = 5)",
+                        options = (0..5).map { it.toString() to it.toString() },
+                        selected = encryptionMethod.toString(),
+                        onSelect = { encryptionMethod = it.toIntOrNull() ?: 1 },
+                    )
+                }
 
                 Label(Res.string.dns_tunnel_transport)
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {

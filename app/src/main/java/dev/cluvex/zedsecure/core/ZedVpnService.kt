@@ -1811,6 +1811,12 @@ class ZedVpnService : VpnService() {
         stopNetworkTypeWatch()
         stopUnderlyingWatch()
         stopAutoSelectSession()
+        // Front/Xray first: while they run, a dead engine SOCKS makes
+        // Xray flood app/dns EOF errors for the whole teardown.
+        XrayController.stop()
+        FrontCore.stop()
+        ZepTunCore.stop()
+        HevTunCore.stop()
         psiphon?.stop(); psiphon = null
         dnsTunnel?.stop(); dnsTunnel = null
         masterDns?.stop(); masterDns = null
@@ -1829,10 +1835,6 @@ class ZedVpnService : VpnService() {
         outerTor?.stop(); outerTor = null
         outerSsh?.stop(); outerSsh = null
         outerDnsTunnel?.stop(); outerDnsTunnel = null
-        ZepTunCore.stop()
-        HevTunCore.stop()
-        FrontCore.stop()
-        XrayController.stop()
     }
 
     private fun resetSessionState() {

@@ -133,7 +133,7 @@ class MasterDnsController(
         val begin = System.currentTimeMillis()
         lastActivityAt = begin
         while (true) {
-            if (!started) return false
+            if (stopped || !started) return false
             if (portAccepts(listenHost, boundPort, timeoutMs = 500)) {
                 ready = true
                 lastProbeAt = System.currentTimeMillis()
@@ -167,7 +167,8 @@ class MasterDnsController(
         }
     }
 
-    @Synchronized
+    // Not @Synchronized: must interrupt a launching/awaiting core
+    // immediately on user disconnect.
     fun stop() {
         stopped = true
         stopLogTail()

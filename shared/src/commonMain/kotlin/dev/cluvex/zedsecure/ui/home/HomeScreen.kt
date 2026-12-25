@@ -215,9 +215,9 @@ fun HomeScreen(
         if (!live) {
             heldInfo
         } else {
-            heldInfo
-                .withExitCountryFallback(bentoActive?.country, bentoActive?.name ?: activeConfigName)
-                .let { if (trafficSeen && it.fault != null) it.copy(fault = null) else it }
+            // Exit info is shown exactly as the lookup returned it;
+            // no country is ever filled in from the server name.
+            heldInfo.let { if (trafficSeen && it.fault != null) it.copy(fault = null) else it }
         }
     }
 
