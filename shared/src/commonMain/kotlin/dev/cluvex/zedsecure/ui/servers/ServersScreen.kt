@@ -393,6 +393,14 @@ fun ServersScreen(
     var showRakhsh by remember { mutableStateOf(false) }
     var rakhshTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var showLanternAccount by remember { mutableStateOf(false) }
+    var showGeph by remember { mutableStateOf(false) }
+    var gephTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
+    var showFirefox by remember { mutableStateOf(false) }
+    var firefoxTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
+    var showVpnGate by remember { mutableStateOf(false) }
+    var vpnGateTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
+    var showAmneziaFree by remember { mutableStateOf(false) }
+    var amneziaFreeTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var showDnsTunnel by remember { mutableStateOf(false) }
     var dnsEngine by remember { mutableStateOf<String?>(null) }
     var dnsTransport by remember { mutableStateOf<String?>(null) }
@@ -438,6 +446,18 @@ fun ServersScreen(
         } else if (account.isRakhsh) {
             rakhshTarget = account
             showRakhsh = true
+        } else if (account.isGeph) {
+            gephTarget = account
+            showGeph = true
+        } else if (account.isFirefox) {
+            firefoxTarget = account
+            showFirefox = true
+        } else if (account.isVpnGate) {
+            vpnGateTarget = account
+            showVpnGate = true
+        } else if (account.isAmneziaFree) {
+            amneziaFreeTarget = account
+            showAmneziaFree = true
         }
     }
 
@@ -1814,7 +1834,10 @@ fun ServersScreen(
                     val primary = buckets.firstOrNull { it.windscribeProtocol == "WireGuard" } ?: buckets.first()
                     primary.copy(serverCount = buckets.sumOf { it.serverCount })
                 }
-                collapsed + subscriptions.filter { it.isProton || it.isLantern || it.isWhiteDns || it.isRakhsh }
+                collapsed + subscriptions.filter {
+                    it.isProton || it.isLantern || it.isWhiteDns || it.isRakhsh ||
+                        it.isGeph || it.isFirefox || it.isVpnGate || it.isAmneziaFree
+                }
             },
             onAccount = { account ->
                 showAddSheet = false
@@ -1922,6 +1945,26 @@ fun ServersScreen(
                 showAddSheet = false
                 rakhshTarget = null
                 showRakhsh = true
+            },
+            onGeph = {
+                showAddSheet = false
+                gephTarget = null
+                showGeph = true
+            },
+            onFirefox = {
+                showAddSheet = false
+                firefoxTarget = null
+                showFirefox = true
+            },
+            onVpnGate = {
+                showAddSheet = false
+                vpnGateTarget = null
+                showVpnGate = true
+            },
+            onAmneziaFree = {
+                showAddSheet = false
+                amneziaFreeTarget = null
+                showAmneziaFree = true
             },
         )
     }
@@ -2146,6 +2189,80 @@ fun ServersScreen(
         )
     }
 
+    if (showGeph) {
+        GephSheet(
+            repository = repository,
+            existingSubId = gephTarget?.id,
+            onDismiss = {
+                showGeph = false
+                gephTarget = null
+            },
+            onAdded = {
+                showGeph = false
+                gephTarget = null
+                toastRes(Res.string.geph_added)
+                onServerActivated()
+            },
+        )
+    }
+
+    if (showFirefox) {
+        FirefoxSheet(
+            repository = repository,
+            existingSubId = firefoxTarget?.id,
+            initialOverAether = firefoxTarget?.windscribeOverAether ?: false,
+            initialAetherProfileId = firefoxTarget?.aetherProfileId.orEmpty(),
+            onDismiss = {
+                showFirefox = false
+                firefoxTarget = null
+            },
+            onAdded = {
+                showFirefox = false
+                firefoxTarget = null
+                toastRes(Res.string.firefox_added)
+                onServerActivated()
+            },
+        )
+    }
+
+    if (showVpnGate) {
+        VpnGateSheet(
+            repository = repository,
+            existingSubId = vpnGateTarget?.id,
+            initialOverAether = vpnGateTarget?.windscribeOverAether ?: false,
+            initialAetherProfileId = vpnGateTarget?.aetherProfileId.orEmpty(),
+            onDismiss = {
+                showVpnGate = false
+                vpnGateTarget = null
+            },
+            onAdded = {
+                showVpnGate = false
+                vpnGateTarget = null
+                toastRes(Res.string.vpngate_added)
+                onServerActivated()
+            },
+        )
+    }
+
+    if (showAmneziaFree) {
+        AmneziaFreeSheet(
+            repository = repository,
+            existingSubId = amneziaFreeTarget?.id,
+            initialOverAether = amneziaFreeTarget?.windscribeOverAether ?: false,
+            initialAetherProfileId = amneziaFreeTarget?.aetherProfileId.orEmpty(),
+            onDismiss = {
+                showAmneziaFree = false
+                amneziaFreeTarget = null
+            },
+            onAdded = {
+                showAmneziaFree = false
+                amneziaFreeTarget = null
+                toastRes(Res.string.amnezia_free_added)
+                onServerActivated()
+            },
+        )
+    }
+
     if (showPsiphon) {
         PsiphonSheet(
             aetherProfiles = profiles.filter { it.isAether },
@@ -2352,6 +2469,30 @@ fun ServersScreen(
                     onDismiss = { editTarget = null },
                     onSave = { name, serverTag, serverLabel ->
                         repository.addLantern(name, serverTag, serverLabel, id = target.id)
+                        toastRes(Res.string.saved)
+                        editTarget = null
+                    },
+                )
+            }
+            target.isGeph -> {
+                GephSheet(
+                    repository = repository,
+                    existingSubId = target.subscriptionId.takeIf { it.isNotBlank() },
+                    onDismiss = { editTarget = null },
+                    onAdded = {
+                        toastRes(Res.string.saved)
+                        editTarget = null
+                    },
+                )
+            }
+            target.isFirefox -> {
+                FirefoxSheet(
+                    repository = repository,
+                    existingSubId = target.subscriptionId.takeIf { it.isNotBlank() },
+                    initialOverAether = target.firefoxSettings()?.overAether ?: false,
+                    initialAetherProfileId = target.firefoxSettings()?.aetherProfileId.orEmpty(),
+                    onDismiss = { editTarget = null },
+                    onAdded = {
                         toastRes(Res.string.saved)
                         editTarget = null
                     },
@@ -3012,6 +3153,10 @@ private fun AddServerSheet(
     onSubscription: () -> Unit,
     onWhiteDns: () -> Unit = {},
     onRakhsh: () -> Unit = {},
+    onGeph: () -> Unit = {},
+    onFirefox: () -> Unit = {},
+    onVpnGate: () -> Unit = {},
+    onAmneziaFree: () -> Unit = {},
 ) {
     if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
         dev.cluvex.zedsecure.ui.noir.NoirServersAddSheet(
@@ -3019,6 +3164,8 @@ private fun AddServerSheet(
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
             onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
             onWhiteDns = onWhiteDns, onRakhsh = onRakhsh,
+            onGeph = onGeph, onFirefox = onFirefox,
+            onVpnGate = onVpnGate, onAmneziaFree = onAmneziaFree,
         )
         return
     }
@@ -3028,6 +3175,8 @@ private fun AddServerSheet(
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
             onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
             onWhiteDns = onWhiteDns, onRakhsh = onRakhsh,
+            onGeph = onGeph, onFirefox = onFirefox,
+            onVpnGate = onVpnGate, onAmneziaFree = onAmneziaFree,
         )
         return
     }
@@ -3045,7 +3194,10 @@ private fun AddServerSheet(
                 modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
             )
             OptionGroup(Res.string.add_group_accounts)
-            AccountOptions(accounts, onAccount, onWindscribe, onProton, onLantern, onWhiteDns, onRakhsh)
+            AccountOptions(
+                accounts, onAccount, onWindscribe, onProton, onLantern, onWhiteDns, onRakhsh,
+                onGeph, onFirefox, onVpnGate, onAmneziaFree,
+            )
 
             OptionGroup(Res.string.add_group_import)
             Option(Res.drawable.ic_content_paste, Res.string.servers_add_clipboard, onPasteLink)
@@ -3120,6 +3272,10 @@ private fun GlassAddServerSheet(
     onSubscription: () -> Unit,
     onWhiteDns: () -> Unit = {},
     onRakhsh: () -> Unit = {},
+    onGeph: () -> Unit = {},
+    onFirefox: () -> Unit = {},
+    onVpnGate: () -> Unit = {},
+    onAmneziaFree: () -> Unit = {},
 ) {
     val ios = dev.cluvex.zedsecure.ui.glass.IosColors
     val icons = dev.cluvex.zedsecure.ui.glass.GlassIcons
@@ -3193,6 +3349,74 @@ private fun GlassAddServerSheet(
                     )
                 }
             }
+            val geph = accounts.filter { it.isGeph }
+            if (geph.isEmpty()) {
+                dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
+                    accountKindTitle(dev.cluvex.zedsecure.domain.config.Subscription.KIND_GEPH),
+                    ios.green(false), icons.Shield, onGeph,
+                    badge = accountKindBadge(dev.cluvex.zedsecure.domain.config.Subscription.KIND_GEPH),
+                    subtitle = accountNotAddedSubtitle(),
+                )
+            } else {
+                geph.forEach { account ->
+                    dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
+                        accountKindTitle(account.kind), ios.green(false), icons.Shield, { onAccount(account) },
+                        badge = accountKindBadge(account.kind),
+                        subtitle = accountSubtitle(account),
+                    )
+                }
+            }
+            val firefox = accounts.filter { it.isFirefox }
+            if (firefox.isEmpty()) {
+                dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
+                    accountKindTitle(dev.cluvex.zedsecure.domain.config.Subscription.KIND_FIREFOX),
+                    ios.orange(false), icons.Globe, onFirefox,
+                    badge = accountKindBadge(dev.cluvex.zedsecure.domain.config.Subscription.KIND_FIREFOX),
+                    subtitle = accountNotAddedSubtitle(),
+                )
+            } else {
+                firefox.forEach { account ->
+                    dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
+                        accountKindTitle(account.kind), ios.orange(false), icons.Globe, { onAccount(account) },
+                        badge = accountKindBadge(account.kind),
+                        subtitle = accountSubtitle(account),
+                    )
+                }
+            }
+            val vpnGate = accounts.filter { it.isVpnGate }
+            if (vpnGate.isEmpty()) {
+                dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
+                    accountKindTitle(dev.cluvex.zedsecure.domain.config.Subscription.KIND_VPNGATE),
+                    ios.indigo(false), icons.Globe, onVpnGate,
+                    badge = accountKindBadge(dev.cluvex.zedsecure.domain.config.Subscription.KIND_VPNGATE),
+                    subtitle = accountNotAddedSubtitle(),
+                )
+            } else {
+                vpnGate.forEach { account ->
+                    dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
+                        accountKindTitle(account.kind), ios.indigo(false), icons.Globe, { onAccount(account) },
+                        badge = accountKindBadge(account.kind),
+                        subtitle = accountSubtitle(account),
+                    )
+                }
+            }
+            val amneziaFree = accounts.filter { it.isAmneziaFree }
+            if (amneziaFree.isEmpty()) {
+                dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
+                    accountKindTitle(dev.cluvex.zedsecure.domain.config.Subscription.KIND_AMNEZIA_FREE),
+                    ios.teal(false), icons.LockShield, onAmneziaFree,
+                    badge = accountKindBadge(dev.cluvex.zedsecure.domain.config.Subscription.KIND_AMNEZIA_FREE),
+                    subtitle = accountNotAddedSubtitle(),
+                )
+            } else {
+                amneziaFree.forEach { account ->
+                    dev.cluvex.zedsecure.ui.glass.GlassSheetRow(
+                        accountKindTitle(account.kind), ios.teal(false), icons.LockShield, { onAccount(account) },
+                        badge = accountKindBadge(account.kind),
+                        subtitle = accountSubtitle(account),
+                    )
+                }
+            }
         }
         dev.cluvex.zedsecure.ui.glass.GlassSheetGroup(stringResource(Res.string.add_group_import)) {
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.servers_add_clipboard), ios.blue(false), icons.Clipboard, onPasteLink)
@@ -3248,6 +3472,10 @@ private fun AccountOptions(
     onLantern: () -> Unit = {},
     onWhiteDns: () -> Unit = {},
     onRakhsh: () -> Unit = {},
+    onGeph: () -> Unit = {},
+    onFirefox: () -> Unit = {},
+    onVpnGate: () -> Unit = {},
+    onAmneziaFree: () -> Unit = {},
 ) {
     val windscribe = accounts.filter { it.isWindscribe }
     if (windscribe.isEmpty()) {
@@ -3277,6 +3505,38 @@ private fun AccountOptions(
     } else {
         rakhsh.forEach { account -> KindAccountOption(account.kind, account) { onAccount(account) } }
     }
+    val geph = accounts.filter { it.isGeph }
+    if (geph.isEmpty()) {
+        KindAccountOption(
+            dev.cluvex.zedsecure.domain.config.Subscription.KIND_GEPH, null, onGeph,
+        )
+    } else {
+        geph.forEach { account -> KindAccountOption(account.kind, account) { onAccount(account) } }
+    }
+    val firefox = accounts.filter { it.isFirefox }
+    if (firefox.isEmpty()) {
+        KindAccountOption(
+            dev.cluvex.zedsecure.domain.config.Subscription.KIND_FIREFOX, null, onFirefox,
+        )
+    } else {
+        firefox.forEach { account -> KindAccountOption(account.kind, account) { onAccount(account) } }
+    }
+    val vpnGate = accounts.filter { it.isVpnGate }
+    if (vpnGate.isEmpty()) {
+        KindAccountOption(
+            dev.cluvex.zedsecure.domain.config.Subscription.KIND_VPNGATE, null, onVpnGate,
+        )
+    } else {
+        vpnGate.forEach { account -> KindAccountOption(account.kind, account) { onAccount(account) } }
+    }
+    val amneziaFree = accounts.filter { it.isAmneziaFree }
+    if (amneziaFree.isEmpty()) {
+        KindAccountOption(
+            dev.cluvex.zedsecure.domain.config.Subscription.KIND_AMNEZIA_FREE, null, onAmneziaFree,
+        )
+    } else {
+        amneziaFree.forEach { account -> KindAccountOption(account.kind, account) { onAccount(account) } }
+    }
 }
 
 @Composable
@@ -3292,10 +3552,15 @@ private fun KindAccountOption(
         ) {
             Icon(
                 painterResource(
-                    if (kind == dev.cluvex.zedsecure.domain.config.Subscription.KIND_RAKHSH) {
-                        Res.drawable.ic_bolt
-                    } else {
-                        Res.drawable.ic_dns
+                    when (kind) {
+                        dev.cluvex.zedsecure.domain.config.Subscription.KIND_RAKHSH -> Res.drawable.ic_bolt
+                        dev.cluvex.zedsecure.domain.config.Subscription.KIND_GEPH,
+                        dev.cluvex.zedsecure.domain.config.Subscription.KIND_AMNEZIA_FREE,
+                        -> Res.drawable.ic_lock
+                        dev.cluvex.zedsecure.domain.config.Subscription.KIND_FIREFOX,
+                        dev.cluvex.zedsecure.domain.config.Subscription.KIND_VPNGATE,
+                        -> Res.drawable.ic_public
+                        else -> Res.drawable.ic_dns
                     },
                 ),
                 null,
@@ -3311,6 +3576,10 @@ private fun KindAccountOption(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            accountKindBadge(kind)?.let { badge ->
+                Spacer(Modifier.width(10.dp))
+                FreeBadge(badge)
             }
         }
     }

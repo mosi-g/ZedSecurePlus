@@ -132,6 +132,27 @@ object XrayJsonBuilder {
         val outboundTag: String,
     )
 
+    // Geo-drop warnings already emitted, so repeated builds of the same
+    // config (start, ping, preview) log each once instead of spamming.
+    private val geoWarningsSeen = dev.cluvex.zedsecure.platform.ConcurrentSet<String>()
+
+    private fun warnGeoDropped(message: String) {
+        if (!geoWarningsSeen.add(message)) return
+        dev.cluvex.zedsecure.core.LogBus.append("W/Routing $message")
+    }
+
+    /** Geo entries in [entries] that [usable] filtered out, with the reason. */
+    private fun droppedGeo(
+        entries: List<String>,
+        usable: List<String>,
+        geo: Boolean,
+        isGeo: (String) -> Boolean,
+    ): List<String> {
+        val kept = usable.toSet()
+        return entries.filter { isGeo(it) && it !in kept }
+            .map { if (geo) "$it (not in the downloaded geo files)" else "$it (geo files missing)" }
+    }
+
     private fun effectiveRules(
         rulesets: List<dev.cluvex.zedsecure.domain.model.RulesetItem>,
         geo: Boolean,
@@ -140,6 +161,18 @@ object XrayJsonBuilder {
     ): List<EffectiveRule> = rulesets.filter { it.enabled && it.appliesOn(networkType) }.mapNotNull { r ->
         val domains = RuleValidation.usableDomains(r.domain, geo, codes)
         val ips = RuleValidation.usableIps(r.ip, geo, codes)
+
+        val dropped = droppedGeo(r.domain, domains, geo, RuleValidation::isGeoDomain) +
+            droppedGeo(r.ip, ips, geo, RuleValidation::isGeoIp)
+        if (dropped.isNotEmpty()) {
+            val label = r.remarks.ifBlank { r.id }
+            val wholeRule = (r.domain.isNotEmpty() && domains.isEmpty()) ||
+                (r.ip.isNotEmpty() && ips.isEmpty())
+            warnGeoDropped(
+                "rule \"$label\" ${if (wholeRule) "dropped" else "partially dropped"}: " +
+                    "unusable geo ${dropped.joinToString(", ")}",
+            )
+        }
 
         if (r.domain.isNotEmpty() && domains.isEmpty()) return@mapNotNull null
         if (r.ip.isNotEmpty() && ips.isEmpty()) return@mapNotNull null
@@ -757,7 +790,16 @@ object XrayJsonBuilder {
                         }
                     }
 
-                    if (options.rulesets.isNotEmpty()) {
+                    // User rulesets replace the legacy routing entirely:
+                    // routingMode (bypassLan/bypassIran) and blockAds are
+                    // NOT appended after them. Seeded presets already carry
+                    // their own LAN/ads/region rules, and appending the
+                    // legacy ones would silently override a user rule that
+                    // deliberately proxies LAN/ads/region traffic. The
+                    // legacy settings apply again only when no rulesets
+                    // exist (Routing screen shows a note saying so).
+                    val hasUserRules = options.rulesets.isNotEmpty()
+                    if (hasUserRules) {
                         rules.forEach { r ->
                             addJsonObject {
                                 put("type", "field")
@@ -774,14 +816,20 @@ object XrayJsonBuilder {
                         customRule(options.customDirectRules, "direct", geo, options.geoCodes).forEach { add(it) }
                         customRule(options.customProxyRules, "proxy", geo, options.geoCodes).forEach { add(it) }
                     }
-                    if (options.blockAds && geoSite(options, "category-ads-all")) {
+                    if (!hasUserRules && options.blockAds && !geoSite(options, "category-ads-all")) {
+                        warnGeoDropped(
+                            "block ads dropped: geosite:category-ads-all unusable " +
+                                if (geo) "(not in the downloaded geo files)" else "(geo files missing)",
+                        )
+                    }
+                    if (!hasUserRules && options.blockAds && geoSite(options, "category-ads-all")) {
                         addJsonObject {
                             put("type", "field")
                             put("outboundTag", "block")
                             putJsonArray("domain") { add("geosite:category-ads-all") }
                         }
                     }
-                    if (options.bypassLan) {
+                    if (!hasUserRules && options.bypassLan) {
                         addJsonObject {
                             put("type", "field")
                             put("outboundTag", "direct")
@@ -800,14 +848,26 @@ object XrayJsonBuilder {
                         }
                     }
 
-                    if (options.bypassIran && geoIp(options, "ir")) {
+                    if (!hasUserRules && options.bypassIran && !geoIp(options, "ir")) {
+                        warnGeoDropped(
+                            "bypass-mainland IP rule dropped: geoip:ir unusable " +
+                                if (geo) "(not in the downloaded geo files)" else "(geo files missing)",
+                        )
+                    }
+                    if (!hasUserRules && options.bypassIran && geoIp(options, "ir")) {
                         addJsonObject {
                             put("type", "field")
                             put("outboundTag", "direct")
                             putJsonArray("ip") { add("geoip:ir") }
                         }
                     }
-                    if (options.bypassIran && geoSite(options, "category-ir")) {
+                    if (!hasUserRules && options.bypassIran && !geoSite(options, "category-ir")) {
+                        warnGeoDropped(
+                            "bypass-mainland domain rule dropped: geosite:category-ir unusable " +
+                                if (geo) "(not in the downloaded geo files)" else "(geo files missing)",
+                        )
+                    }
+                    if (!hasUserRules && options.bypassIran && geoSite(options, "category-ir")) {
                         addJsonObject {
                             put("type", "field")
                             put("outboundTag", "direct")
@@ -1056,6 +1116,15 @@ object XrayJsonBuilder {
 
         val ips = RuleValidation.usableIps(rawIps, geoAssetsAvailable, codes)
         val domains = RuleValidation.usableDomains(rawDomains, geoAssetsAvailable, codes)
+
+        val dropped = droppedGeo(rawDomains, domains, geoAssetsAvailable, RuleValidation::isGeoDomain) +
+            droppedGeo(rawIps, ips, geoAssetsAvailable, RuleValidation::isGeoIp)
+        if (dropped.isNotEmpty()) {
+            warnGeoDropped(
+                "custom $outboundTag rule ${if (domains.isEmpty() && ips.isEmpty()) "dropped" else "partially dropped"}: " +
+                    "unusable geo ${dropped.joinToString(", ")}",
+            )
+        }
 
         return buildList {
             if (domains.isNotEmpty()) add(
@@ -1396,8 +1465,15 @@ object XrayJsonBuilder {
                     }
                     val domains = rawDomains.filterNot { RuleValidation.isGeoDomain(it) }
                     val ips = rawIps.filterNot { RuleValidation.isGeoIp(it) }
-                    if (rawDomains.isNotEmpty() && domains.isEmpty()) return@inner
-                    if (rawIps.isNotEmpty() && ips.isEmpty()) return@inner
+                    val stripped = rawDomains.filter { RuleValidation.isGeoDomain(it) } +
+                        rawIps.filter { RuleValidation.isGeoIp(it) }
+                    val wholeRule = (rawDomains.isNotEmpty() && domains.isEmpty()) ||
+                        (rawIps.isNotEmpty() && ips.isEmpty())
+                    warnGeoDropped(
+                        "raw JSON rule ${if (wholeRule) "dropped" else "partially dropped"}: " +
+                            "unusable geo ${stripped.joinToString(", ")} (geo files missing)",
+                    )
+                    if (wholeRule) return@inner
                     add(
                         buildJsonObject {
                             o.forEach { (key, value) ->

@@ -99,6 +99,12 @@ internal object IosPlanner {
         if (profile.isLantern) {
             throw UnsupportedOnIosException("Lantern is not available on iOS yet")
         }
+        if (profile.isGeph) {
+            throw UnsupportedOnIosException("Geph is not available on iOS yet")
+        }
+        if (profile.isFirefox) {
+            throw UnsupportedOnIosException("Firefox VPN is not available on iOS yet")
+        }
         if (profile.isWsTunnel) {
             throw UnsupportedOnIosException("WS tunnel is not available on iOS yet")
         }
@@ -271,6 +277,12 @@ internal object IosPlanner {
             val outer = outerMember.unsealed()
             if (inner.isLantern || outer.isLantern) {
                 throw UnsupportedOnIosException("Lantern is not available on iOS yet")
+            }
+            if (inner.isGeph || outer.isGeph) {
+                throw UnsupportedOnIosException("Geph is not available on iOS yet")
+            }
+            if (inner.isFirefox || outer.isFirefox) {
+                throw UnsupportedOnIosException("Firefox VPN is not available on iOS yet")
             }
             val innerKind = kindOf(inner)
             val outerKind = kindOf(outer)

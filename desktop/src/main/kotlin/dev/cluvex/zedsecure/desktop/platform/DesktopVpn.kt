@@ -118,6 +118,10 @@ object DesktopVpn {
                 VpnManager.onError("SNI spoofing needs a rooted Android device; it is not available on desktop yet")
             profile.isLantern ->
                 VpnManager.onError("Lantern is not available on desktop yet")
+            profile.isGeph ->
+                VpnManager.onError("Geph is not available on desktop yet")
+            profile.isFirefox ->
+                VpnManager.onError("Firefox VPN is not available on desktop yet")
             profile.isWsTunnel ->
                 VpnManager.onError("WS tunnel is not available on desktop yet")
             profile.ikev2Settings() != null -> startIkev2(profile.name, profile.ikev2Settings()!!)
@@ -453,6 +457,14 @@ object DesktopVpn {
     ) {
         if (inner.isLantern || outer.isLantern) {
             VpnManager.onError("Lantern is not available on desktop yet")
+            return
+        }
+        if (inner.isGeph || outer.isGeph) {
+            VpnManager.onError("Geph is not available on desktop yet")
+            return
+        }
+        if (inner.isFirefox || outer.isFirefox) {
+            VpnManager.onError("Firefox VPN is not available on desktop yet")
             return
         }
         if (inner.isTor && !dev.cluvex.zedsecure.core.tor.TorConfigBuilder.supportsUpstreamProxy(settingsProvider())) {
@@ -804,6 +816,16 @@ object DesktopVpn {
             LogBus.append("W/Desktop VPN mode is not available on ${Os.current} yet; using the system proxy")
         }
         val programs = settingsProvider().let { s ->
+            if (s.perAppProxyEnabled && !s.perAppBypassMode && s.perAppPackages.isEmpty()) {
+                // Include mode with nothing selected: say so loudly
+                // instead of silently carrying every app. (Android
+                // fails closed; desktop per-app TUN needs a program
+                // list, so here it is a warning only.)
+                LogBus.append(
+                    "E/Desktop per-app include mode has no programs selected, so it cannot " +
+                        "limit the tunnel to selected apps. Pick programs in Per-app proxy, or switch it off.",
+                )
+            }
             if (s.perAppProxyEnabled) dev.cluvex.zedsecure.desktop.core.PerAppTun.programsFor(s.perAppPackages) else emptyList()
         }
         if (programs.isNotEmpty() && !(useTun && dev.cluvex.zedsecure.desktop.core.PerAppTun.supported())) {

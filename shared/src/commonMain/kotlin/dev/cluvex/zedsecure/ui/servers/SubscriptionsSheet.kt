@@ -125,6 +125,10 @@ fun SubscriptionsPanel(
     var windscribeTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var protonTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     var lanternTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
+    var gephTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
+    var firefoxTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
+    var vpnGateTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
+    var amneziaFreeTarget by remember { mutableStateOf<dev.cluvex.zedsecure.domain.config.Subscription?>(null) }
     val listState = rememberLazyListState()
     var order by remember { mutableStateOf(subs) }
     LaunchedEffect(subs) { order = subs }
@@ -355,7 +359,16 @@ fun SubscriptionsPanel(
                                     )
                                 }
                                 IconButton(onClick = {
-                                    if (sub.isWindscribe) windscribeTarget = sub else if (sub.isProton) protonTarget = sub else if (sub.isLantern) lanternTarget = sub else renameTarget = sub
+                                    when {
+                                        sub.isWindscribe -> windscribeTarget = sub
+                                        sub.isProton -> protonTarget = sub
+                                        sub.isLantern -> lanternTarget = sub
+                                        sub.isGeph -> gephTarget = sub
+                                        sub.isFirefox -> firefoxTarget = sub
+                                        sub.isVpnGate -> vpnGateTarget = sub
+                                        sub.isAmneziaFree -> amneziaFreeTarget = sub
+                                        else -> renameTarget = sub
+                                    }
                                 }) {
                                     Icon(
                                         painterResource(Res.drawable.ic_edit),
@@ -370,7 +383,7 @@ fun SubscriptionsPanel(
                                 }
                             }
                             SubscriptionUsage(sub, onOpen = { platform.openUri(it) })
-                            if (sub.isWindscribe || sub.isProton) {
+                            if (sub.isWindscribe || sub.isProton || sub.isFirefox || sub.isVpnGate || sub.isAmneziaFree) {
                                 Row(
                                     Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -383,12 +396,18 @@ fun SubscriptionsPanel(
                                     )
                                     FilterChip(
                                         selected = !sub.windscribeOverAether,
-                                        onClick = { repository.setWindscribeOverAether(sub.id, false) },
+                                        onClick = {
+                                                if (sub.isFirefox) repository.setFirefoxOverAether(sub.id, false)
+                                                else repository.setWindscribeOverAether(sub.id, false)
+                                            },
                                         label = { Text(stringResource(Res.string.windscribe_mode_direct)) },
                                     )
                                     FilterChip(
                                         selected = sub.windscribeOverAether,
-                                        onClick = { repository.setWindscribeOverAether(sub.id, true) },
+                                        onClick = {
+                                                if (sub.isFirefox) repository.setFirefoxOverAether(sub.id, true)
+                                                else repository.setWindscribeOverAether(sub.id, true)
+                                            },
                                         label = { Text(stringResource(Res.string.windscribe_mode_aether)) },
                                     )
                                 }
@@ -401,9 +420,15 @@ fun SubscriptionsPanel(
                                             aetherProfiles = aetherProfiles,
                                             selectedId = sub.aetherProfileId,
                                             onSelect = { picked ->
-                                                repository.setWindscribeOverAether(
-                                                    sub.id, true, aetherProfileId = picked,
-                                                )
+                                                if (sub.isFirefox) {
+                                                    repository.setFirefoxOverAether(
+                                                        sub.id, true, aetherProfileId = picked,
+                                                    )
+                                                } else {
+                                                    repository.setWindscribeOverAether(
+                                                        sub.id, true, aetherProfileId = picked,
+                                                    )
+                                                }
                                             },
                                         )
                                     }
@@ -449,6 +474,48 @@ fun SubscriptionsPanel(
                 lanternTarget = null
                 repository.installLanternSubscription(selectedTag = serverTag)
             },
+        )
+    }
+
+    gephTarget?.let { target ->
+        GephSheet(
+            repository = repository,
+            existingSubId = target.id,
+            onDismiss = { gephTarget = null },
+            onAdded = { gephTarget = null },
+        )
+    }
+
+    firefoxTarget?.let { target ->
+        FirefoxSheet(
+            repository = repository,
+            existingSubId = target.id,
+            initialOverAether = target.windscribeOverAether,
+            initialAetherProfileId = target.aetherProfileId,
+            onDismiss = { firefoxTarget = null },
+            onAdded = { firefoxTarget = null },
+        )
+    }
+
+    vpnGateTarget?.let { target ->
+        VpnGateSheet(
+            repository = repository,
+            existingSubId = target.id,
+            initialOverAether = target.windscribeOverAether,
+            initialAetherProfileId = target.aetherProfileId,
+            onDismiss = { vpnGateTarget = null },
+            onAdded = { vpnGateTarget = null },
+        )
+    }
+
+    amneziaFreeTarget?.let { target ->
+        AmneziaFreeSheet(
+            repository = repository,
+            existingSubId = target.id,
+            initialOverAether = target.windscribeOverAether,
+            initialAetherProfileId = target.aetherProfileId,
+            onDismiss = { amneziaFreeTarget = null },
+            onAdded = { amneziaFreeTarget = null },
         )
     }
 

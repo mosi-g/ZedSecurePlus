@@ -355,6 +355,19 @@ class SingBoxEngine(
             guard = FlowGuard.allowing(service, allowed)
             return
         }
+        if (userInclude) {
+            // Include mode with nothing selected (and no include list in
+            // the config) must NOT fall through to "all apps". Fail
+            // closed: only this app enters the tunnel.
+            Log.e(
+                TAG,
+                "Per-app include mode with no apps selected: refusing to tunnel all apps; " +
+                    "only $self is allowed. Select apps or switch per-app mode off.",
+            )
+            runCatching { builder.addAllowedApplication(self) }
+            guard = null
+            return
+        }
         val disallowed = (exclude + (if (userExclude) settings.perAppPackages else emptySet()) + self).distinct()
         disallowed.forEach { pkg -> runCatching { builder.addDisallowedApplication(pkg) } }
         guard = FlowGuard.denying(service, disallowed)

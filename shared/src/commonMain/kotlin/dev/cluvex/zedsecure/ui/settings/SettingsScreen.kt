@@ -107,6 +107,10 @@ fun SettingsScreen(
 
     autoCountries: List<String> = emptyList(),
 
+    // Selected profile, forwarded to RoutingScreen for its
+    // "rules not applied to this profile" banner.
+    activeProfile: dev.cluvex.zedsecure.domain.config.VpnProfile? = null,
+
     dnsTunnelActive: Boolean = false,
 
     onDeepLinkBack: (() -> Unit)? = null,
@@ -263,7 +267,10 @@ fun SettingsScreen(
             SettingsPage.Observatory -> ObservatoryPage(settings, contentPadding, modifier, onUpdate, autoCountries)
             SettingsPage.Advanced -> AdvancedPage(settings, contentPadding, modifier, onUpdate)
             SettingsPage.Mode -> ModePage(settings, contentPadding, modifier, onUpdate)
-            SettingsPage.Routing -> RoutingScreen(settings, contentPadding, onUpdate, modifier, serverTargets, groupTargets)
+            SettingsPage.Routing -> RoutingScreen(
+                settings, contentPadding, onUpdate, modifier, serverTargets, groupTargets,
+                activeProfile = activeProfile,
+            )
             SettingsPage.PerApp -> PerAppProxyScreen(settings, contentPadding, onUpdate, modifier)
             SettingsPage.Assets -> AssetsScreen(settings, contentPadding, modifier, onUpdate)
             SettingsPage.DnsProtocols -> DnsProtocolsPage(settings, contentPadding, modifier, onUpdate) { page = SettingsPage.DnsScanner }

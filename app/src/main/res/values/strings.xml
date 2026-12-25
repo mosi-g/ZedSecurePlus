@@ -709,4 +709,8 @@
     <string name="rakhsh_timeout">Rakhsh did not open its local proxy in time. Check the connection and the entry config, then try again.</string>
     <string name="rakhsh_invalid">The Rakhsh entry config is invalid: %1$s</string>
     <string name="rakhsh_start_failed">Rakhsh could not start (code %1$d)</string>
+    <string name="geph_missing">The Geph core is not available for this device (arm64 only)</string>
+    <string name="firefox_no_session">No Firefox session is saved. Open the Firefox account and sign in again.</string>
+    <string name="firefox_no_servers">No Firefox exits are available right now. Fetch servers again from the account sheet.</string>
+    <string name="firefox_failed">Firefox VPN did not connect. Check the account and quota, then try again.</string>
 </resources>

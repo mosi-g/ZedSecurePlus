@@ -11,11 +11,17 @@ import org.jetbrains.compose.resources.stringResource
 internal fun accountProviderTitle(proton: Boolean): String =
     stringResource(if (proton) Res.string.proton_add_title else Res.string.account_windscribe)
 
-/** Display title for a WhiteDNS/Rakhsh account row (by subscription kind). */
+/** Display title for an account row (by subscription kind). */
 @Composable
 internal fun accountKindTitle(kind: String): String = stringResource(
-    if (kind == Subscription.KIND_RAKHSH) Res.string.rakhsh_add_title
-    else Res.string.whitedns_add_title,
+    when (kind) {
+        Subscription.KIND_RAKHSH -> Res.string.rakhsh_add_title
+        Subscription.KIND_GEPH -> Res.string.geph_add_title
+        Subscription.KIND_FIREFOX -> Res.string.firefox_add_title
+        Subscription.KIND_VPNGATE -> Res.string.vpngate_add_title
+        Subscription.KIND_AMNEZIA_FREE -> Res.string.amnezia_free_add_title
+        else -> Res.string.whitedns_add_title
+    },
 )
 
 /**
@@ -55,7 +61,19 @@ internal fun accountSubtitle(account: Subscription?, proton: Boolean = false): S
             stringResource(Res.string.servers_count, account.serverCount),
         ).joinToString(" · ")
     }
-    if (account.isWhiteDns || account.isRakhsh) {
+    if (account.isGeph) {
+        return listOf(
+            stringResource(Res.string.geph_free_access),
+            stringResource(Res.string.servers_count, account.serverCount),
+        ).joinToString(" · ")
+    }
+    if (account.isFirefox) {
+        return listOf(
+            stringResource(Res.string.firefox_free_quota),
+            stringResource(Res.string.servers_count, account.serverCount),
+        ).joinToString(" · ")
+    }
+    if (account.isWhiteDns || account.isRakhsh || account.isVpnGate || account.isAmneziaFree) {
         return stringResource(Res.string.servers_count, account.serverCount)
     }
     if (proton || account.isProton) {
@@ -76,3 +94,21 @@ internal fun accountSubtitle(account: Subscription?, proton: Boolean = false): S
 @Composable
 internal fun accountNotAddedSubtitle(): String =
     stringResource(Res.string.account_not_added_tap)
+
+/**
+ * Badge for a kind account row, localized: Geph / Firefox / Amnezia
+ * Free are FREE (Firefox with its 50 GB quota named in the sheet),
+ * VPN Gate is volunteer-run.
+ */
+@Composable
+internal fun accountKindBadge(kind: String): String? = when (kind) {
+    Subscription.KIND_AMNEZIA_FREE, Subscription.KIND_GEPH, Subscription.KIND_FIREFOX ->
+        stringResource(Res.string.add_free_badge)
+    Subscription.KIND_VPNGATE -> stringResource(Res.string.vpngate_volunteer_badge)
+    else -> null
+}
+
+internal fun isFreeAccountKind(kind: String): Boolean =
+    kind == Subscription.KIND_AMNEZIA_FREE || kind == Subscription.KIND_VPNGATE ||
+        kind == Subscription.KIND_PROTON || kind == Subscription.KIND_LANTERN ||
+        kind == Subscription.KIND_GEPH || kind == Subscription.KIND_FIREFOX

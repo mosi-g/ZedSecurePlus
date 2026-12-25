@@ -128,3 +128,40 @@ internal actual suspend fun httpJson(
         connection.disconnectQuietly()
     }
 }
+
+internal actual suspend fun httpPostBytes(
+    url: String,
+    headers: Map<String, String>,
+    body: String,
+    connectTimeoutMs: Int,
+    readTimeoutMs: Int,
+): HttpBytesResponse = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        connectTimeout = connectTimeoutMs
+        readTimeout = readTimeoutMs
+        // The encrypted gateway request goes to the named endpoint
+        // only; never follow it elsewhere.
+        instanceFollowRedirects = false
+        doOutput = true
+        headers.forEach { (k, v) -> setRequestProperty(k, v) }
+    }
+    try {
+        connection.outputStream.use { it.write(body.encodeToByteArray()) }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val bytes = stream?.readCappedBytes(8 * 1024 * 1024) ?: ByteArray(0)
+        val responseHeaders = connection.headerFields.orEmpty().entries
+            .mapNotNull { (name, values) ->
+                val key = name?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                val value = values?.firstOrNull() ?: return@mapNotNull null
+                key to value
+            }
+            .toMap()
+        HttpBytesResponse(code, bytes, responseHeaders)
+    } catch (e: NullPointerException) {
+        throw platformHttpFailure(e)
+    } finally {
+        connection.disconnectQuietly()
+    }
+}

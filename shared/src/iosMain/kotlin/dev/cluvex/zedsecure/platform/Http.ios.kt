@@ -47,3 +47,14 @@ internal actual suspend fun httpPatchJson(
     val reply = IosHttp.send(IosHttp.request("PATCH", url, headers, body.encodeToByteArray(), connectTimeoutMs + readTimeoutMs))
     return HttpTextResponse(reply.code, reply.body.decodeToString(), emptyMap())
 }
+
+internal actual suspend fun httpPostBytes(
+    url: String,
+    headers: Map<String, String>,
+    body: String,
+    connectTimeoutMs: Int,
+    readTimeoutMs: Int,
+): HttpBytesResponse {
+    val reply = IosHttp.send(IosHttp.request("POST", url, headers, body.encodeToByteArray(), connectTimeoutMs + readTimeoutMs))
+    return HttpBytesResponse(reply.code, reply.body, reply.headers)
+}

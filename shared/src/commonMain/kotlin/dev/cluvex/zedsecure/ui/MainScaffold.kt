@@ -506,6 +506,7 @@ fun MainScaffold(
                         Modifier,
                         serverTargets,
                         groupTargets,
+                        activeProfile = activeProfile,
                     )
                 }
                 TopDestination.Apps -> dev.cluvex.zedsecure.ui.components.ProvidePageBack(null) {
@@ -533,6 +534,7 @@ fun MainScaffold(
                         profiles.mapNotNull { dev.cluvex.zedsecure.domain.config.ProfileCountry.of(it) }.distinct()
                     },
                     groupTargets = groupTargets,
+                    activeProfile = activeProfile,
                     dnsTunnelActive = activeProfile?.isDnsBasedTunnel == true,
 
                     onReplayTour = {

@@ -70,6 +70,9 @@ object ZedLink {
         is ProfileSource.SingBoxConfig,
         is ProfileSource.Aether,
         is ProfileSource.WsTunnel,
+        // Account credentials are never shareable.
+        is ProfileSource.Geph,
+        is ProfileSource.Firefox,
         -> false
     }
 }

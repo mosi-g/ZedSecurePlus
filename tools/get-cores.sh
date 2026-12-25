@@ -625,6 +625,80 @@ PYEOF
   ls -lh "$dest/libslipstream.so" "$dest/libslipstream-client.so"
 }
 
+# --- Geph (geph5-client) ---------------------------------------------------
+# libgeph.so is the upstream geph5-client binary (geph-official/geph5,
+# MPL-2.0) built from source at a pinned commit with cargo-ndk, like
+# Rakhsh. arm64-v8a only; other ABIs ship without it and the app
+# reports Geph unavailable there. See native/geph/README.md.
+GEPH_COMMIT=36d4053f051e3a3d9f462e387f8d879ced88cb2a
+
+build_geph() {
+  local jni=$1 dest="$1/arm64-v8a"
+  mkdir -p "$dest"
+  local abi
+  for abi in armeabi-v7a x86 x86_64; do
+    rm -f "$jni/$abi/libgeph.so"
+  done
+  local cached="$CACHE/geph/$GEPH_COMMIT"
+  mkdir -p "$cached"
+  # The feature set is part of the cache key: aws_lambda is one of the
+  # broker transports in the shipped config, so a build without it
+  # must never be reused for one with it.
+  local key="aws_lambda"
+  if [ -s "$cached/libgeph.so" ] && [ -f "$cached/stamp" ] && [ "$(cat "$cached/stamp")" = "$key" ]; then
+    cp "$cached/libgeph.so" "$dest/libgeph.so"
+    echo "geph: reusing cached libgeph.so for geph5 $GEPH_COMMIT"
+    return 0
+  fi
+  command -v cargo >/dev/null 2>&1 || {
+    echo "geph: cargo is required to build libgeph.so (install Rust)" >&2
+    exit 1
+  }
+  if command -v rustup >/dev/null 2>&1; then
+    rustup target add aarch64-linux-android >/dev/null 2>&1 || true
+  fi
+  if ! cargo ndk --version >/dev/null 2>&1; then
+    echo "geph: installing cargo-ndk 3.5.4"
+    # Host tool, clean host environment (see build_rakhsh).
+    env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
+      -u AR -u RANLIB -u TARGET_CC -u TARGET_CXX -u RUSTFLAGS \
+      -u CARGO_BUILD_TARGET -u CC_aarch64_linux_android \
+      -u CXX_aarch64_linux_android -u CFLAGS_aarch64_linux_android \
+      -u CXXFLAGS_aarch64_linux_android -u AR_aarch64_linux_android \
+      -u RANLIB_aarch64_linux_android \
+      -u CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER \
+      HOST_CC=cc HOST_CXX=c++ \
+      cargo install cargo-ndk --version 3.5.4 --locked
+  fi
+  local ndk
+  ndk=$(find_ndk) || {
+    echo "geph: cargo-ndk needs an Android NDK, none found (set ANDROID_NDK_HOME)" >&2
+    exit 1
+  }
+  echo "geph: building geph5-client $GEPH_COMMIT (arm64-v8a) with NDK $ndk"
+  local work="$CACHE/geph/work" src="$CACHE/geph/work/geph5"
+  fetch_pinned geph-official/geph5 "$GEPH_COMMIT" "$src"
+  rm -f "$cached/libgeph.so"
+  # geph5-client is a binary crate, so cargo-ndk's -o jniLibs copy
+  # (which collects cdylibs) does not apply; build through cargo-ndk
+  # for its linker/NDK environment and take the binary from the
+  # target dir, renamed to libgeph.so like the other process cores.
+  (cd "$src/binaries/geph5-client" && \
+    env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
+      -u AR -u RANLIB -u TARGET_CC -u TARGET_CXX \
+      HOST_CC=cc HOST_CXX=c++ \
+    ANDROID_NDK_HOME="$ndk" CARGO_TARGET_DIR="$work/target" \
+    cargo ndk -t arm64-v8a --platform 24 \
+      build --release --locked --features aws_lambda)
+  local out="$work/target/aarch64-linux-android/release/geph5-client"
+  [ -s "$out" ] || { echo "geph: cargo produced no geph5-client binary" >&2; exit 1; }
+  cp "$out" "$cached/libgeph.so"
+  chmod 644 "$cached/libgeph.so"
+  cp "$cached/libgeph.so" "$dest/libgeph.so"
+  printf '%s' "$key" > "$cached/stamp"
+  ls -lh "$dest/libgeph.so"
+}
+
 build_dnscore() {
   local jni=$1
   build_go_dnscore "$jni" soar libsoar.so getlantern/soar "$SOAR_COMMIT" \
@@ -677,6 +751,7 @@ case "$TARGET" in
     build_wstunnel "$jni"
     build_dnscore "$jni"
     build_rakhsh "$jni"
+    build_geph "$jni"
     find "$jni" -name '*.so' -exec chmod +x {} +
     mkdir -p "$ROOT/app/geo"
     for dat in geoip.dat geosite.dat; do

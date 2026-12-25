@@ -308,6 +308,32 @@ class MainActivity : ComponentActivity() {
         dev.cluvex.zedsecure.platform.LanternFetch.install = { selectedTag ->
             configRepository.installLanternSubscription(selectedTag = selectedTag).serverCount
         }
+        // The Geph sheet's core actions (shared UI has no Context):
+        // free-account registration, the broker exit list and secret
+        // validation, all through a temporary dry-run query engine.
+        dev.cluvex.zedsecure.platform.GephBridge.isSupported = {
+            dev.cluvex.zedsecure.core.GephController.isSupported(this@MainActivity)
+        }
+        dev.cluvex.zedsecure.platform.GephBridge.register = { onProgress ->
+            dev.cluvex.zedsecure.core.GephController.registerFreeAccount(
+                this@MainActivity,
+                onProgress = onProgress,
+            )
+        }
+        dev.cluvex.zedsecure.platform.GephBridge.fetchExits = {
+            dev.cluvex.zedsecure.core.GephController.fetchExits(this@MainActivity)
+        }
+        dev.cluvex.zedsecure.platform.GephBridge.validateSecret = { secret ->
+            when (val check = dev.cluvex.zedsecure.core.GephController
+                .validateSecret(this@MainActivity, secret)) {
+                is dev.cluvex.zedsecure.core.GephController.SecretCheck.Valid ->
+                    dev.cluvex.zedsecure.platform.GephSecretCheck.Valid(check.account)
+                is dev.cluvex.zedsecure.core.GephController.SecretCheck.WrongSecret ->
+                    dev.cluvex.zedsecure.platform.GephSecretCheck.WrongSecret
+                is dev.cluvex.zedsecure.core.GephController.SecretCheck.Unreachable ->
+                    dev.cluvex.zedsecure.platform.GephSecretCheck.Unreachable(check.reason)
+            }
+        }
         dev.cluvex.zedsecure.core.Ikev2CertBridgeAndroid.install(this)
         dev.cluvex.zedsecure.core.CertImportAndroid.installer = ::installCredential
         dev.cluvex.zedsecure.core.CertImportAndroid.install()

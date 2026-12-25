@@ -401,3 +401,46 @@ License: AGPL-3.0-only
 
 The vendored sources keep their own LICENSE files beside them and are
 built in CI as `librakhsh_jni.so` for arm64-v8a.
+
+Geph (geph5-client)
+-------------------
+Source: https://github.com/geph-official/geph5 (binaries/geph5-client,
+pinned commit 36d4053f051e3a3d9f462e387f8d879ced88cb2a in
+tools/get-cores.sh)
+License: MPL-2.0
+
+Built unmodified in CI and shipped as `libgeph.so` in
+`app/src/main/jniLibs/arm64-v8a/` on Android: a standalone executable
+the app runs as a separate process (the Geph core serving a local
+SOCKS5/HTTP proxy) and talks to only over that port, a unix control
+socket and its config file. It is not linked into the app. The public
+broker endpoints and broker verification keys in the generated config
+are the public values from upstream's own default-config.yaml at the
+pinned commit. The corresponding source is the pinned commit above;
+the full license text is in that repository's LICENSE file. See also
+native/geph/README.md.
+
+Firefox VPN / Mozilla account flow
+----------------------------------
+No Mozilla code is shipped. The FxA sign-in, Guardian entitlement /
+ProxyPass and exit-list mechanism (Mozilla's client code is MPL-2.0)
+was studied and reimplemented in this repository; account creation is
+not automated and sign-up opens Mozilla's official page. Firefox and
+Mozilla are trademarks of the Mozilla Foundation; this project is
+not affiliated with or endorsed by Mozilla.
+
+VPN Gate
+--------
+No VPN Gate code is shipped. The public relay list is fetched at
+runtime from https://www.vpngate.net and the volunteer relays are run
+by their operators, not by this project.
+
+Amnezia Free gateway flow
+-------------------------
+No Amnezia code is shipped. The free-gateway mechanism was studied
+from the open-source amnezia-client (GPL-3.0) and reimplemented in
+this repository. The production gateway RSA public key is injected
+into Amnezia's app at build time and is not published upstream; none
+is included or invented here, so the feature stays inert until a key
+is configured. Amnezia is a trademark of its owner; this project is
+not affiliated with or endorsed by Amnezia.

@@ -78,6 +78,8 @@ object VpnManager {
 
     const val KIND_LANTERN = "lantern"
     const val KIND_WSTUNNEL = "ws_tunnel"
+    const val KIND_GEPH = "geph"
+    const val KIND_FIREFOX = "firefox"
 
     fun onStarting(remark: String) {
         activeSocksPort = null

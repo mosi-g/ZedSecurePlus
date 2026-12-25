@@ -50,6 +50,8 @@ tests every server and moves the connection to the fastest one.
 | Aether | MASQUE / WireGuard over Cloudflare WARP, also usable as a carrier ("Over Aether") |
 | Psiphon | Psiphon's own network; no server of yours needed |
 | Lantern | Lantern's own network (radiance core), server list fetched by the core |
+| Geph | Geph's own network (geph5 core), free account created in-app, direct only |
+| Firefox VPN | Mozilla account, free 50 GB/month, TCP only (UDP blocked) |
 | Tor | obfs4, Snowflake and Conjure bridges |
 | DNS tunnels | DNSTT, VayDNS, MasterDNS, NoizDNS, Slipstream, Soar, CottenDNS and DoH, over UDP, TCP, DoT or DoH |
 | Rakhsh | the Rakhsh tunnel (wss, quicv2, kcp, tcp routes) from mosi VPN |
@@ -72,8 +74,9 @@ in [Where each part comes from](#where-each-part-comes-from) and [NOTICE](NOTICE
   designs migrate to Noir automatically. The flag hero panel is theme-aware
   (light in light mode, with flag dots adjusted so light flags stay visible).
 - **Accounts section** replaces the old FREE banner: Windscribe, Proton VPN,
-  WhiteDNS and Rakhsh live there, each with a "Check account" sheet that stays
-  open, shows the account details and the Direct / Over Aether setting, and has
+  WhiteDNS, Rakhsh, Geph, Firefox VPN, VPN Gate and Amnezia Free live there,
+  each with a "Check account" sheet that stays open, shows the account details
+  and the Direct / Over Aether setting where the engine supports it, and has
   its own "fetch servers again" action.
 
 ### Psiphon
@@ -129,6 +132,41 @@ in [Where each part comes from](#where-each-part-comes-from) and [NOTICE](NOTICE
   in with your own account is still available. If Proton asks for a human
   check, its official verification page opens in the app for you to solve;
   nothing is auto-solved.
+
+### Geph, Firefox VPN, VPN Gate, Amnezia Free
+
+- **Geph**: the upstream `geph5-client` core (MPL-2.0, pinned commit
+  `36d4053`, built unmodified in CI as `libgeph.so`, arm64 only — see
+  `native/geph/README.md`). One tap registers a free account through the
+  core's own proof-of-work; an existing account secret can be pasted and is
+  validated with the broker before it is stored sealed. Exit pin is Auto or
+  a country from the broker list. Geph has no upstream-proxy setting, so it
+  dials **direct only** (no Over Aether, never a chain inner; it can carry
+  a chain). The account-flow mechanism was modelled on Mlm VPN; no code was
+  copied — the Kotlin integration is written here against upstream's
+  config/control protocol.
+- **Firefox VPN**: sign in with your own Mozilla account (the free
+  IP Protection, 50 GB/month). The FxA/Guardian mechanism was studied and
+  reimplemented here (Mozilla's client code is MPL-2.0; nothing is copied);
+  there is deliberately **no automatic account creation** — sign-up opens
+  Mozilla's official page. The password is stretched on-device and never
+  stored; the session is sealed like Proton's. Data plane is a local SOCKS
+  forwarder over TLS HTTP CONNECT, so it is **TCP only** and the routing
+  front blocks UDP for it. Direct / Over Aether both work (control plane
+  and edge ride the carrier).
+- **VPN Gate**: volunteer-run OpenVPN relays from the public list, with the
+  volunteer/logging warning shown before install, sort by score/ping/speed,
+  a country filter, tick-to-pick or top-N install, and Direct / Over
+  Aether. Relay configs are validated before install; refresh updates the
+  relays you added.
+- **Amnezia Free**: one AmneziaWG profile from Amnezia's free gateway
+  (unofficial client; the mechanism was studied from the open-source
+  amnezia-client, GPL-3.0, and reimplemented — no code copied), with
+  captcha resume, expiry and refresh. The issued config is split-tunnel
+  and its routes are kept verbatim. **Not usable yet**: the gateway RSA
+  public key is injected into Amnezia's app at build time and is not
+  published, and none is configured here, so the sheet says so plainly
+  instead of pretending — no key was invented.
 
 ### DNS tunnels, WhiteDNS / Soar, DNS pool
 
@@ -210,6 +248,11 @@ the mechanism was studied and the code written here; that is stated explicitly.
 | CottenDNS | [WhiteDNS/CottenDNS](https://github.com/WhiteDNS/CottenDNS) | MIT (MasterDnsVPN/StormDNS lineage) | Built in CI with our wrapper; separate executable |
 | MasterDNS | [masterking32/MasterDnsVPN](https://github.com/masterking32/MasterDnsVPN) | MIT | Engine credited in NOTICE |
 | WhiteDNS panel account | [WhiteDNS/WhiteDNS-Android](https://github.com/WhiteDNS/WhiteDNS-Android) | no licence file upstream | Subscription format studied; account code written here, nothing copied |
+| Geph core | [geph-official/geph5](https://github.com/geph-official/geph5) `geph5-client`, pinned `36d4053f051e3a3d9f462e387f8d879ced88cb2a` | MPL-2.0 | Built unmodified in CI as `libgeph.so`; separate executable (see NOTICE and `native/geph/README.md`) |
+| Geph account flow | Modelled on Mlm VPN | — | Mechanism only; registration/validation code written here against upstream's protocol, no code copied |
+| Firefox VPN account flow | Mozilla FxA/Guardian mechanism (client code MPL-2.0) | MPL-2.0 (Mozilla's code) | Mechanism studied and reimplemented here; no Mozilla code copied, no automatic account creation |
+| VPN Gate relay list | [VPN Gate](https://www.vpngate.net) public list | — (volunteer relays) | List fetched at runtime; relay configs validated here before install |
+| Amnezia Free gateway flow | [amnezia-vpn/amnezia-client](https://github.com/amnezia-vpn/amnezia-client) mechanism | GPL-3.0 (that app) | Mechanism only; gateway client written here, no code copied; gateway public key is not published upstream and none is invented here |
 | Rakhsh / shabdiz | [CluvexStudio/rakhsh](https://github.com/CluvexStudio/rakhsh), via mosi VPN | AGPL-3.0-only | Vendored sources in `native/`, licence files kept with them |
 | Xray, sing-box, Psiphon, Tor, AmneziaWG, OpenConnect, hev-socks5-tunnel, zeptun, fonts, icons, resolver list, … | Upstream ZedSecure's engines | MPL-2.0 / GPL-3.0 / BSD / MIT / OFL … | Unchanged from upstream; full list in [NOTICE](NOTICE) |
 
@@ -229,7 +272,8 @@ the mechanism was studied and the code written here; that is stated explicitly.
 - Apps that were only studied for their mechanism (Mlm VPN, usque-app,
   WhiteDNS-Android, Shir o Khorshid) contributed no copied code; where such a
   project has no licence file, nothing of theirs is redistributed here.
-- Trademarks and service names (Windscribe, Proton VPN, Lantern, Psiphon, Tor)
+- Trademarks and service names (Windscribe, Proton VPN, Lantern, Psiphon, Tor,
+  Geph, Firefox, Mozilla, VPN Gate, Amnezia)
   belong to their owners; this project is not affiliated with or endorsed by
   them. Account features use your own account/session on your device.
 

@@ -100,6 +100,12 @@ class StartPlanner(context: Context) {
         if (profile.isLantern && !LanternController.isSupported(appContext)) {
             return Plan.Failure(appContext.getString(R.string.lantern_missing))
         }
+        if (profile.isGeph && !GephController.isSupported(appContext)) {
+            return Plan.Failure(appContext.getString(R.string.geph_missing))
+        }
+        if (profile.isFirefox && configRepository.storedFirefoxAuth(profile.subscriptionId) == null) {
+            return Plan.Failure(appContext.getString(R.string.firefox_no_session))
+        }
         if (profile.isWsTunnel && !WsTunnelController.isSupported(appContext)) {
             return Plan.Failure(appContext.getString(R.string.wstunnel_missing))
         }
@@ -195,6 +201,8 @@ class StartPlanner(context: Context) {
         profile.isSingBoxConfig -> VpnManager.KIND_SINGBOX
         profile.isAether -> VpnManager.KIND_AETHER
         profile.isLantern -> VpnManager.KIND_LANTERN
+        profile.isGeph -> VpnManager.KIND_GEPH
+        profile.isFirefox -> VpnManager.KIND_FIREFOX
         profile.isWsTunnel -> VpnManager.KIND_WSTUNNEL
         else -> VpnManager.KIND_XRAY
     }
@@ -234,6 +242,38 @@ class StartPlanner(context: Context) {
             return kotlinx.serialization.json.Json.encodeToString(
                 ProfileSource.Lantern.serializer(), it,
             )
+        }
+        profile.gephSettings()?.let { settings ->
+            // The secret is unsealed here, at plan time, and travels
+            // only in the engine config to the service (same handoff
+            // as every other credential-bearing config); the profile
+            // itself never holds it.
+            val secret = configRepository.storedGephSecret(profile.subscriptionId)
+                ?: throw IllegalStateException("geph profile has no stored account secret")
+            if (!GephController.isSupported(appContext)) {
+                throw IllegalStateException("geph core is not available on this device")
+            }
+            return kotlinx.serialization.json.Json.encodeToString(
+                dev.cluvex.zedsecure.domain.config.GephProfile.serializer(),
+                settings.copy(secret = secret),
+            )
+        }
+        profile.firefoxSettings()?.let { settings ->
+            val auth = configRepository.storedFirefoxAuth(profile.subscriptionId)
+                ?: throw IllegalStateException("firefox profile has no stored session")
+            return org.json.JSONObject().apply {
+                put("subId", profile.subscriptionId)
+                put(
+                    "settings",
+                    org.json.JSONObject(
+                        kotlinx.serialization.json.Json.encodeToString(
+                            dev.cluvex.zedsecure.domain.config.FirefoxProfileSettings.serializer(),
+                            settings,
+                        ),
+                    ),
+                )
+                put("auth", org.json.JSONObject(auth.toStoredJson()))
+            }.toString()
         }
         profile.wsTunnelSettings()?.let { ws ->
             // Wrapper like SNI spoof: the xray/sing-box config (OpenVPN
@@ -408,6 +448,13 @@ class StartPlanner(context: Context) {
                 dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException.DIALER, inner.name,
             )
         }
+        // Geph likewise: no upstream-proxy setting, direct only. It
+        // can be the carrier (outer), never the inner.
+        if (inner.isGeph) {
+            throw dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException(
+                dev.cluvex.zedsecure.data.config.CrossChainUnsupportedException.DIALER, inner.name,
+            )
+        }
         // The embedded Rakhsh core takes no upstream proxy and is not
         // wired as a chain carrier; it runs alone or not at all.
         if (RakhshMeta.parse(inner.note) != null) {
@@ -536,6 +583,8 @@ class StartPlanner(context: Context) {
             VpnManager.KIND_SSH,
             VpnManager.KIND_AETHER,
             VpnManager.KIND_LANTERN,
+            VpnManager.KIND_GEPH,
+            VpnManager.KIND_FIREFOX,
             KIND_RAKHSH,
         )
     }

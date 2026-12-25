@@ -78,6 +78,11 @@ fun RoutingScreen(
     serverTargets: List<Pair<String, String>> = emptyList(),
 
     groupTargets: List<Pair<String, String>> = emptyList(),
+
+    // The currently selected profile, when the caller knows it. Used
+    // only to warn when its run path ignores these global rules
+    // (VpnProfile.globalRoutingBypass); null = no banner.
+    activeProfile: dev.cluvex.zedsecure.domain.config.VpnProfile? = null,
 ) {
     val platform = LocalPlatform.current
     val importOkMsg = stringResource(Res.string.routing_import_ok)
@@ -211,6 +216,34 @@ fun RoutingScreen(
                     subtitle = stringResource(Res.string.routing_subtitle),
                     art = SettingsArts.Routing,
                 )
+                activeProfile?.globalRoutingBypass?.let { path ->
+                    Spacer(Modifier.height(14.dp))
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    ) {
+                        Column(
+                            Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                stringResource(Res.string.routing_not_applied_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            Text(
+                                stringResource(
+                                    Res.string.routing_not_applied_body,
+                                    activeProfile.name,
+                                    path,
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(14.dp))
             }
         }
@@ -253,6 +286,13 @@ fun RoutingScreen(
                         subtitle = stringResource(Res.string.routing_block_ads_desc),
                         checked = settings.blockAds,
                         onCheckedChange = { v -> onUpdate { it.copy(blockAds = v) } },
+                    )
+                }
+                if (rules.isNotEmpty()) {
+                    Text(
+                        stringResource(Res.string.routing_legacy_gated_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 platform.geoAssets?.let { geo -> GeoFilesBanner(geo, settings) }

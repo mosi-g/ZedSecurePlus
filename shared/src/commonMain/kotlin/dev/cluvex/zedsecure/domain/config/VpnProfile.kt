@@ -102,6 +102,22 @@ sealed interface ProfileSource {
     @Serializable
     @SerialName("ws_tunnel")
     data class WsTunnel(val settings: WsTunnelProfile) : ProfileSource
+
+    // Geph (geph5 core). [settings] carries only the exit pin: the
+    // account secret is sealed in ConfigRepository keyed by the
+    // subscription id, never in the profile, so it cannot leak into
+    // share links, exports or the plain profile store. Geph has no
+    // upstream-proxy setting: direct only, never a chain inner.
+    @Serializable
+    @SerialName("geph")
+    data class Geph(val settings: GephProfile = GephProfile()) : ProfileSource
+
+    // Firefox VPN (Mozilla account, Guardian ProxyPass + CONNECT
+    // edge). [settings] is the exit choice; the session is sealed in
+    // ConfigRepository like Proton's. TCP only: no UDP.
+    @Serializable
+    @SerialName("firefox")
+    data class Firefox(val settings: FirefoxProfileSettings = FirefoxProfileSettings()) : ProfileSource
 }
 
 @Serializable
@@ -165,7 +181,15 @@ data class VpnProfile(
 
     val isWsTunnel: Boolean get() = source is ProfileSource.WsTunnel
 
+    val isGeph: Boolean get() = source is ProfileSource.Geph
+
+    val isFirefox: Boolean get() = source is ProfileSource.Firefox
+
     fun wsTunnelSettings(): WsTunnelProfile? = (source as? ProfileSource.WsTunnel)?.settings
+
+    fun gephSettings(): GephProfile? = (source as? ProfileSource.Geph)?.settings
+
+    fun firefoxSettings(): FirefoxProfileSettings? = (source as? ProfileSource.Firefox)?.settings
 
     fun aetherSettings(): AetherProfile? = (source as? ProfileSource.Aether)?.settings
 
@@ -199,9 +223,36 @@ data class VpnProfile(
 
     val isManagedTunnel: Boolean
         get() = isPsiphon || isDnsTunnel || isMasterDns || isTor || isLantern || isSsh || isSniSpoof ||
-            isOpenConnect || isSystemIkev2 || isCrossChain || isSingBoxConfig || isAether
+            isOpenConnect || isSystemIkev2 || isCrossChain || isSingBoxConfig || isAether ||
+            isGeph || isFirefox
 
     val isDnsBasedTunnel: Boolean get() = isDnsTunnel || isMasterDns
+
+    /**
+     * Non-null when this profile's run path never injects the global
+     * routing rules (rulesets / routing mode / block ads): the profile
+     * carries its own routing, or the engine has no routing layer to
+     * inject into. The value names the path, for the Routing screen
+     * banner. Paths that go through XrayJsonBuilder's assemble (links,
+     * sing-box fragments, engine fronts, chains) return null.
+     */
+    val globalRoutingBypass: String?
+        get() = when {
+            // normalizeRawJson keeps the config's own routing verbatim.
+            isCustom -> "raw JSON"
+            sniSpoofSettings()?.let { CustomConfig.looksLikeCustomJson(it.link) } == true ->
+                "raw JSON (SNI spoof)"
+            // Native sing-box config: prepareForDevice only patches
+            // inbounds/device options, no global rules are merged in.
+            isSingBoxConfig -> "sing-box"
+            isOpenConnect -> "OpenConnect"
+            // IKEv2 on sing-box runs as a fragment through assemble(),
+            // so only the system (strongSwan) path bypasses the rules.
+            isSystemIkev2 -> "system IKEv2"
+            // buildDohOnly explicitly clears rulesets/legacy routing.
+            dnsTunnelSettings()?.isDohOnly == true -> "DoH"
+            else -> null
+        }
 
     fun lanternSettings(): ProfileSource.Lantern? = source as? ProfileSource.Lantern
 
@@ -226,16 +277,18 @@ data class VpnProfile(
             is ProfileSource.Link, is ProfileSource.RawJson, is ProfileSource.Sealed,
             is ProfileSource.ProxyChain, is ProfileSource.SingBox,
             is ProfileSource.Psiphon, is ProfileSource.Tor, is ProfileSource.Aether,
-            is ProfileSource.Lantern -> true
+            is ProfileSource.Lantern, is ProfileSource.Geph, is ProfileSource.Firefox -> true
             else -> ikev2OnSingBox
         }
 
-    // Lantern is deliberately absent here: the radiance wrapper exposes no
-    // upstream-proxy setting, so it can carry a chain but cannot dial
-    // through one.
+    // Lantern and Geph are deliberately absent here: neither core
+    // exposes an upstream-proxy setting, so they can carry a chain
+    // but cannot dial through one (no Over Aether for either).
+    // Firefox can: its control plane and CONNECT edge both dial
+    // through an upstream SOCKS (see FirefoxController).
     val canDialThroughProxy: Boolean
         get() = when (source) {
-            is ProfileSource.Tor, is ProfileSource.Psiphon -> true
+            is ProfileSource.Tor, is ProfileSource.Psiphon, is ProfileSource.Firefox -> true
             is ProfileSource.Aether -> true
             is ProfileSource.Link, is ProfileSource.RawJson, is ProfileSource.Sealed,
             is ProfileSource.ProxyChain, is ProfileSource.SingBox -> true
@@ -308,6 +361,11 @@ data class VpnProfile(
 
         is ProfileSource.Aether -> AetherLink.build(name, src.settings)
         is ProfileSource.WsTunnel -> null
+
+        // Account engines: no share link. The Geph secret / Firefox
+        // session are credentials and are not in the profile anyway.
+        is ProfileSource.Geph -> null
+        is ProfileSource.Firefox -> null
     }
 
     fun toXrayConfigJson(
@@ -371,6 +429,8 @@ data class VpnProfile(
         }
 
         is ProfileSource.Aether -> throw IllegalStateException("Aether profiles run on the Aether engine")
+        is ProfileSource.Geph -> throw IllegalStateException("Geph profiles run on the Geph engine")
+        is ProfileSource.Firefox -> throw IllegalStateException("Firefox profiles run on the Firefox engine")
         is ProfileSource.WsTunnel -> XrayJsonBuilder.buildSingBox(
             fragment = src.settings.ovpnFragment,
             carrier = name,
@@ -401,6 +461,8 @@ data class VpnProfile(
         const val ENGINE_AUTO = "Auto"
         const val ENGINE_AETHER = "Aether"
         const val ENGINE_LANTERN = "Lantern"
+        const val ENGINE_GEPH = "Geph"
+        const val ENGINE_FIREFOX = "Firefox"
 
         fun fromAether(settings: AetherProfile, id: String, addedAt: Long, name: String, subscriptionId: String = ""): VpnProfile {
             val endpoint = settings.pinnedEndpoint()
@@ -692,6 +754,46 @@ data class VpnProfile(
             addedAt = addedAt,
         )
 
+        fun fromGeph(
+            settings: GephProfile,
+            id: String,
+            addedAt: Long,
+            name: String,
+            subscriptionId: String = "",
+        ): VpnProfile = VpnProfile(
+            id = id,
+            name = name.ifBlank { "Geph · ${settings.exitLabel}" },
+            protocol = "GEPH",
+            address = "geph",
+            port = 0,
+            transportLabel = "Geph · ${settings.exitLabel}",
+            // The secret never lives in the profile (sealed in the
+            // repository); strip it defensively at the factory door.
+            source = ProfileSource.Geph(settings.copy(secret = "")),
+            addedAt = addedAt,
+            subscriptionId = subscriptionId,
+            countryCode = settings.exitCountry.takeIf { it.length == 2 }?.uppercase(),
+        )
+
+        fun fromFirefox(
+            settings: FirefoxProfileSettings,
+            id: String,
+            addedAt: Long,
+            name: String,
+            subscriptionId: String = "",
+        ): VpnProfile = VpnProfile(
+            id = id,
+            name = name.ifBlank { "Firefox VPN" },
+            protocol = "FIREFOX",
+            address = settings.hostname.ifBlank { "firefox" },
+            port = if (settings.hostname.isBlank()) 0 else settings.port,
+            transportLabel = if (settings.overAether) "Firefox · Aether" else "Firefox",
+            source = ProfileSource.Firefox(settings),
+            addedAt = addedAt,
+            subscriptionId = subscriptionId,
+            countryCode = settings.countryCode.takeIf { it.length == 2 }?.uppercase(),
+        )
+
         fun engineLabelOf(source: ProfileSource): String = when (val src = source) {
             is ProfileSource.SingBox, is ProfileSource.SingBoxConfig -> ENGINE_SINGBOX
             is ProfileSource.Link -> if (SingBoxLinks.handles(src.link)) ENGINE_SINGBOX else ENGINE_XRAY
@@ -710,6 +812,8 @@ data class VpnProfile(
             is ProfileSource.RawJson, is ProfileSource.ProxyChain -> ENGINE_XRAY
             is ProfileSource.Aether -> ENGINE_AETHER
             is ProfileSource.WsTunnel -> if (src.settings.isStealth) "Stealth" else "WStunnel"
+            is ProfileSource.Geph -> ENGINE_GEPH
+            is ProfileSource.Firefox -> ENGINE_FIREFOX
         }
 
         private val sealedLabels = ConcurrentMap<String, String>()

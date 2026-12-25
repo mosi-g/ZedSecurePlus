@@ -64,6 +64,10 @@ class ZedVpnService : VpnService() {
     private var outerAether: AetherController? = null
     private var lantern: LanternController? = null
     private var outerLantern: LanternController? = null
+    private var geph: GephController? = null
+    private var outerGeph: GephController? = null
+    private var firefox: FirefoxController? = null
+    private var outerFirefox: FirefoxController? = null
     private var ssh: SshController? = null
     private var sniSpoof: SniSpoofController? = null
     private var wsTunnel: WsTunnelController? = null
@@ -367,6 +371,8 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_CROSS_CHAIN -> startCrossChain(configJson, descriptor, tunMtu, settings)
             VpnManager.KIND_AETHER -> startAether(configJson, descriptor, tunMtu)
             VpnManager.KIND_LANTERN -> startLantern(descriptor, tunMtu, lanternTagOf(configJson))
+            VpnManager.KIND_GEPH -> startGeph(descriptor, tunMtu, configJson)
+            VpnManager.KIND_FIREFOX -> startFirefox(descriptor, tunMtu, configJson)
             VpnManager.KIND_WSTUNNEL -> startWsTunnel(configJson, socksPort, descriptor, tunMtu)
             StartPlanner.KIND_RAKHSH -> startRakhsh(configJson, descriptor, tunMtu)
             else -> startXray(configJson, socksPort, descriptor, tunMtu)
@@ -793,6 +799,8 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_SSH -> startSsh(configJson, null, mtu, settings)
             VpnManager.KIND_AETHER -> startAether(configJson, null, mtu)
             VpnManager.KIND_LANTERN -> startLantern(null, mtu, lanternTagOf(configJson))
+            VpnManager.KIND_GEPH -> startGeph(null, mtu, configJson)
+            VpnManager.KIND_FIREFOX -> startFirefox(null, mtu, configJson)
             StartPlanner.KIND_RAKHSH -> startRakhsh(configJson, null, mtu)
         }
     }
@@ -1028,6 +1036,178 @@ class ZedVpnService : VpnService() {
                 stopEverything()
             }
         }
+    }
+
+    /** The Geph profile (with its unsealed secret) from the engine config. */
+    private fun gephProfileOf(configJson: String): dev.cluvex.zedsecure.domain.config.GephProfile? =
+        runCatching {
+            kotlinx.serialization.json.Json.decodeFromString(
+                dev.cluvex.zedsecure.domain.config.GephProfile.serializer(), configJson,
+            )
+        }.getOrNull()?.takeIf { it.isValid }
+
+    private fun startGeph(descriptor: ParcelFileDescriptor?, tunMtu: Int, configJson: String) {
+        val profile = gephProfileOf(configJson)
+        if (profile == null) {
+            VpnManager.onError(getString(R.string.config_invalid)); stopEverything(); return
+        }
+        if (!GephController.isSupported(this)) {
+            VpnManager.onError(getString(R.string.geph_missing)); stopEverything(); return
+        }
+        val controller = GephController(this)
+        geph = controller
+        val port = LocalPortPicker.pick(LocalPorts.GEPH)
+        val httpPort = LocalPortPicker.pick(LocalPorts.GEPH_HTTP, setOf(port))
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            if (!controller.start(profile, port, httpPort) || !controller.awaitReady()) {
+                if (geph !== controller) return@launch
+                VpnManager.onError(controller.failureMessage())
+                stopEverything(); return@launch
+            }
+            if (geph !== controller) return@launch
+            bridgeEngine(descriptor, port, tunMtu)
+        }
+    }
+
+    /** Geph as a cross-chain carrier: ready means its SOCKS port carries traffic. */
+    private fun startGephEngine(outer: Boolean, configJson: String, onReady: (Int) -> Unit) {
+        val profile = gephProfileOf(configJson)
+        if (profile == null || !GephController.isSupported(this)) {
+            VpnManager.onError(
+                getString(if (profile == null) R.string.config_invalid else R.string.geph_missing),
+            )
+            stopEverything(); return
+        }
+        val controller = GephController(this)
+        if (outer) outerGeph = controller else geph = controller
+        val port = LocalPortPicker.pick(LocalPorts.GEPH)
+        val httpPort = LocalPortPicker.pick(LocalPorts.GEPH_HTTP, setOf(port))
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val ok = controller.start(profile, port, httpPort) && controller.awaitReady()
+            if ((if (outer) outerGeph else geph) !== controller) return@launch
+            if (ok) {
+                onReady(port)
+            } else {
+                VpnManager.onError(controller.failureMessage())
+                stopEverything()
+            }
+        }
+    }
+
+    private class FirefoxEngineConfig(
+        val subId: String,
+        val settings: dev.cluvex.zedsecure.domain.config.FirefoxProfileSettings,
+        val auth: dev.cluvex.zedsecure.domain.config.FirefoxStoredAuth,
+    )
+
+    private fun firefoxConfigOf(configJson: String): FirefoxEngineConfig? = runCatching {
+        val wrapper = JSONObject(configJson)
+        val settings = kotlinx.serialization.json.Json.decodeFromString(
+            dev.cluvex.zedsecure.domain.config.FirefoxProfileSettings.serializer(),
+            wrapper.getJSONObject("settings").toString(),
+        )
+        val auth = dev.cluvex.zedsecure.domain.config.FirefoxStoredAuth
+            .fromStoredJson(wrapper.getJSONObject("auth").toString())
+            ?: return@runCatching null
+        FirefoxEngineConfig(wrapper.optString("subId"), settings, auth)
+    }.getOrNull()
+
+    private fun startFirefox(descriptor: ParcelFileDescriptor?, tunMtu: Int, configJson: String) {
+        startFirefoxEngine(outer = false, configJson = configJson, upstreamPort = null) { port ->
+            // TCP only: the routing front blocks UDP (udp = false)
+            // instead of letting it leak around the CONNECT edge.
+            LogBus.append("I/Firefox: TCP only, UDP is blocked by the routing front")
+            bridgeEngine(descriptor, port, tunMtu, udp = false)
+        }
+    }
+
+    /**
+     * Firefox engine: local SOCKS -> TLS CONNECT edge. Alone it
+     * dials the edge direct (protected socket); as a chain inner
+     * ([upstreamPort] set, the Over-Aether path) both the control
+     * plane and the edge ride the carrier SOCKS. As a carrier
+     * ([outer]) it is the same engine handing its SOCKS port on.
+     */
+    private fun startFirefoxEngine(
+        outer: Boolean,
+        configJson: String,
+        upstreamPort: Int?,
+        onReady: (Int) -> Unit,
+    ) {
+        val config = firefoxConfigOf(configJson)
+        if (config == null) {
+            VpnManager.onError(getString(R.string.firefox_no_session)); stopEverything(); return
+        }
+        val controller = FirefoxController(
+            protectSocket = { socket -> runCatching { protect(socket) }.getOrDefault(false) },
+            onAuthUpdated = { auth ->
+                runCatching {
+                    (application as dev.cluvex.zedsecure.ZedSecureApp).container
+                        .configRepository.updateFirefoxAuth(config.subId, auth)
+                }
+            },
+            onStopped = { reason ->
+                if (reason != null) LogBus.append("W/Firefox: $reason")
+            },
+        )
+        if (outer) outerFirefox = controller else firefox = controller
+        val port = LocalPortPicker.pick(LocalPorts.FIREFOX)
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val server = firefoxServerFor(config, upstreamPort)
+            if (server == null) {
+                if ((if (outer) outerFirefox else firefox) !== controller) return@launch
+                VpnManager.onError(getString(R.string.firefox_no_servers))
+                stopEverything(); return@launch
+            }
+            val ok = controller.start(
+                socksPort = port,
+                server = server,
+                auth = config.auth,
+                apiSocksPort = upstreamPort,
+                upstreamSocksPort = upstreamPort,
+            ) && controller.awaitReady()
+            if ((if (outer) outerFirefox else firefox) !== controller) return@launch
+            if (ok) {
+                onReady(port)
+            } else {
+                VpnManager.onError(getString(R.string.firefox_failed))
+                stopEverything()
+            }
+        }
+    }
+
+    /**
+     * The pinned edge from the profile, or (Auto / country pick) the
+     * first usable exit from the fetched list matching the choice.
+     * The list fetch rides [upstreamPort] when chained, so a region
+     * block on Guardian is avoided exactly like the data plane.
+     */
+    private suspend fun firefoxServerFor(
+        config: FirefoxEngineConfig,
+        upstreamPort: Int?,
+    ): dev.cluvex.zedsecure.domain.config.FirefoxServer? {
+        val settings = config.settings
+        if (settings.hostname.isNotBlank()) {
+            return dev.cluvex.zedsecure.domain.config.FirefoxServer(
+                countryCode = settings.countryCode,
+                countryName = settings.countryCode,
+                city = settings.city,
+                hostname = settings.hostname,
+                port = settings.port,
+            )
+        }
+        val servers = runCatching {
+            dev.cluvex.zedsecure.domain.config.FirefoxApi(upstreamPort).fetchServers()
+        }.getOrElse {
+            Log.e(TAG, "firefox server list fetch failed", it)
+            return null
+        }
+        val usable = servers.filter { !it.quarantined && !it.locked }
+        return usable.firstOrNull {
+            (settings.countryCode.isBlank() ||
+                it.countryCode.equals(settings.countryCode, ignoreCase = true)) &&
+                (settings.city.isBlank() || it.city.equals(settings.city, ignoreCase = true))
+        } ?: usable.firstOrNull()
     }
 
     /**
@@ -1293,6 +1473,8 @@ class ZedVpnService : VpnService() {
             VpnManager.KIND_SNISPOOF -> "Xray · SNI"
             VpnManager.KIND_AETHER -> "Aether"
             VpnManager.KIND_LANTERN -> "Lantern"
+            VpnManager.KIND_GEPH -> "Geph"
+            VpnManager.KIND_FIREFOX -> "Firefox"
             VpnManager.KIND_WSTUNNEL -> "WStunnel"
             StartPlanner.KIND_RAKHSH -> "Rakhsh"
 
@@ -1311,6 +1493,8 @@ class ZedVpnService : VpnService() {
         VpnManager.KIND_SSH -> "SSH"
         VpnManager.KIND_AETHER -> "Aether"
         VpnManager.KIND_LANTERN -> "Lantern"
+        VpnManager.KIND_GEPH -> "Geph"
+        VpnManager.KIND_FIREFOX -> "Firefox"
         StartPlanner.KIND_RAKHSH -> "Rakhsh"
         else -> "Xray"
     }
@@ -1558,6 +1742,8 @@ class ZedVpnService : VpnService() {
                     VpnManager.KIND_SINGBOX -> singBox?.isRunning == true
                     VpnManager.KIND_AETHER -> aether?.isRunning == true
                     VpnManager.KIND_LANTERN -> lantern?.isRunning == true
+                    VpnManager.KIND_GEPH -> geph?.isRunning == true
+                    VpnManager.KIND_FIREFOX -> firefox?.isRunning == true
                     StartPlanner.KIND_RAKHSH -> rakhshStarted
 
                     VpnManager.KIND_CROSS_CHAIN ->
@@ -1672,8 +1858,29 @@ class ZedVpnService : VpnService() {
 
     private fun VpnService.Builder.applyAppRules(settings: AppSettings, selfInTunnel: Boolean = false) {
         val self = packageName
-        if (!settings.perAppProxyEnabled || settings.perAppPackages.isEmpty()) {
+        if (!settings.perAppProxyEnabled) {
             if (!selfInTunnel) runCatching { addDisallowedApplication(self) }
+            return
+        }
+        if (settings.perAppPackages.isEmpty()) {
+            if (settings.perAppBypassMode) {
+                // Exclude mode with an empty list = all apps, as labelled.
+                if (!selfInTunnel) runCatching { addDisallowedApplication(self) }
+                return
+            }
+            // Include mode with nothing selected must NOT silently become
+            // "all apps". Fail closed: only this app is allowed into the
+            // tunnel, so no user app is proxied until apps are picked.
+            Log.e(
+                TAG,
+                "Per-app include mode with no apps selected: refusing to tunnel all apps; " +
+                    "only $self is allowed. Select apps or switch per-app mode off.",
+            )
+            LogBus.append(
+                "E/Per-app include mode has no apps selected, so no app will use the tunnel. " +
+                    "Pick apps in Per-app proxy, or switch it off.",
+            )
+            runCatching { addAllowedApplication(self) }
             return
         }
         if (settings.perAppBypassMode) {
@@ -1861,6 +2068,10 @@ class ZedVpnService : VpnService() {
         outerAether?.stop(); outerAether = null
         lantern?.stop(); lantern = null
         outerLantern?.stop(); outerLantern = null
+        geph?.stop(); geph = null
+        outerGeph?.stop(); outerGeph = null
+        firefox?.shutdown(); firefox = null
+        outerFirefox?.shutdown(); outerFirefox = null
         ssh?.stop(); ssh = null
         sniSpoof?.stop(); sniSpoof = null
         wsTunnel?.stop(); wsTunnel = null
@@ -2235,6 +2446,8 @@ class ZedVpnService : VpnService() {
         VpnManager.KIND_SSH -> (if (outer) outerSsh else ssh)?.isRunning == true
         VpnManager.KIND_AETHER -> (if (outer) outerAether else aether)?.isRunning == true
         VpnManager.KIND_LANTERN -> (if (outer) outerLantern else lantern)?.isRunning == true
+        VpnManager.KIND_GEPH -> (if (outer) outerGeph else geph)?.isRunning == true
+        VpnManager.KIND_FIREFOX -> (if (outer) outerFirefox else firefox)?.isRunning == true
         StartPlanner.KIND_RAKHSH -> rakhshStarted
         else -> if (outer && carrierOnFront) FrontCore.isRunning else XrayController.isRunning
     }
@@ -2333,6 +2546,8 @@ class ZedVpnService : VpnService() {
             }
             VpnManager.KIND_AETHER -> startAetherEngine(config, upstreamPort = null, tcpOnlyUpstream = false, outer = true, onReady = onReady)
             VpnManager.KIND_LANTERN -> startLanternEngine(outer = true, serverTag = lanternTagOf(config), onReady = onReady)
+            VpnManager.KIND_GEPH -> startGephEngine(outer = true, configJson = config, onReady = onReady)
+            VpnManager.KIND_FIREFOX -> startFirefoxEngine(outer = true, configJson = config, upstreamPort = null, onReady = onReady)
             VpnManager.KIND_DNS_TUNNEL -> {
                 val p = runCatching {
                     kotlinx.serialization.json.Json.decodeFromString(
@@ -2381,9 +2596,19 @@ class ZedVpnService : VpnService() {
                 config,
                 upstreamPort = carrierPort,
                 tcpOnlyUpstream = crossOuterKind == VpnManager.KIND_TOR || crossOuterKind == VpnManager.KIND_PSIPHON ||
-                    crossOuterKind == VpnManager.KIND_LANTERN,
+                    crossOuterKind == VpnManager.KIND_LANTERN || crossOuterKind == VpnManager.KIND_GEPH ||
+                    crossOuterKind == VpnManager.KIND_FIREFOX,
                 outer = false,
             ) { port -> bridgeEngine(descriptor, port, tunMtu, udp = true) }
+            VpnManager.KIND_FIREFOX -> startFirefoxEngine(
+                outer = false,
+                configJson = config,
+                upstreamPort = carrierPort,
+            ) { port ->
+                // Firefox is TCP-only: the front blocks UDP outright
+                // (udp = false), it never leaks around the tunnel.
+                bridgeEngine(descriptor, port, tunMtu, udp = false)
+            }
             VpnManager.KIND_DNS_TUNNEL -> {
                 val p = runCatching {
                     kotlinx.serialization.json.Json.decodeFromString(
@@ -2499,7 +2724,7 @@ class ZedVpnService : VpnService() {
 
         private val ENGINE_INNERS = setOf(
             VpnManager.KIND_DNS_TUNNEL, VpnManager.KIND_SSH, VpnManager.KIND_TOR, VpnManager.KIND_PSIPHON,
-            VpnManager.KIND_AETHER,
+            VpnManager.KIND_AETHER, VpnManager.KIND_FIREFOX,
         )
 
         private const val ZEPTUN_PROOF_MS = 6_000L

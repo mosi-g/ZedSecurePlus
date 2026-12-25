@@ -114,6 +114,7 @@ import dev.cluvex.zedsecure.ui.platform.onSecondaryClick
 import dev.cluvex.zedsecure.ui.platform.rememberAppSheetState
 import dev.cluvex.zedsecure.ui.servers.accountNotAddedSubtitle
 import dev.cluvex.zedsecure.ui.servers.accountBadge
+import dev.cluvex.zedsecure.ui.servers.accountKindBadge
 import dev.cluvex.zedsecure.ui.servers.accountSubtitle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -900,6 +901,10 @@ fun NoirServersAddSheet(
     onSubscription: () -> Unit,
     onWhiteDns: () -> Unit = {},
     onRakhsh: () -> Unit = {},
+    onGeph: () -> Unit = {},
+    onFirefox: () -> Unit = {},
+    onVpnGate: () -> Unit = {},
+    onAmneziaFree: () -> Unit = {},
 ) {
     val platform = LocalPlatform.current
     val free = stringResource(Res.string.add_free_badge)
@@ -988,6 +993,100 @@ fun NoirServersAddSheet(
                             NoirServersAddEntry(
                                 GlassIcons.Bolt, Res.string.rakhsh_add_title, { onAccount(account) },
                                 subtitle = accountSubtitle(account),
+                            ),
+                        )
+                    }
+                }
+                val geph = accounts.filter { it.isGeph }
+                if (geph.isEmpty()) {
+                    add(
+                        NoirServersAddEntry(
+                            GlassIcons.Shield, Res.string.geph_add_title, onGeph,
+                            free = true,
+                            subtitle = accountNotAddedSubtitle(),
+                            badge = accountKindBadge(
+                                dev.cluvex.zedsecure.domain.config.Subscription.KIND_GEPH,
+                            ),
+                        ),
+                    )
+                } else {
+                    geph.forEach { account ->
+                        add(
+                            NoirServersAddEntry(
+                                GlassIcons.Shield, Res.string.geph_add_title, { onAccount(account) },
+                                free = true,
+                                subtitle = accountSubtitle(account),
+                                badge = accountKindBadge(account.kind),
+                            ),
+                        )
+                    }
+                }
+                val firefox = accounts.filter { it.isFirefox }
+                if (firefox.isEmpty()) {
+                    add(
+                        NoirServersAddEntry(
+                            GlassIcons.Globe, Res.string.firefox_add_title, onFirefox,
+                            free = true,
+                            subtitle = accountNotAddedSubtitle(),
+                            badge = accountKindBadge(
+                                dev.cluvex.zedsecure.domain.config.Subscription.KIND_FIREFOX,
+                            ),
+                        ),
+                    )
+                } else {
+                    firefox.forEach { account ->
+                        add(
+                            NoirServersAddEntry(
+                                GlassIcons.Globe, Res.string.firefox_add_title, { onAccount(account) },
+                                free = true,
+                                subtitle = accountSubtitle(account),
+                                badge = accountKindBadge(account.kind),
+                            ),
+                        )
+                    }
+                }
+                val vpnGate = accounts.filter { it.isVpnGate }
+                if (vpnGate.isEmpty()) {
+                    add(
+                        NoirServersAddEntry(
+                            GlassIcons.Globe, Res.string.vpngate_add_title, onVpnGate,
+                            subtitle = accountNotAddedSubtitle(),
+                            badge = accountKindBadge(
+                                dev.cluvex.zedsecure.domain.config.Subscription.KIND_VPNGATE,
+                            ),
+                        ),
+                    )
+                } else {
+                    vpnGate.forEach { account ->
+                        add(
+                            NoirServersAddEntry(
+                                GlassIcons.Globe, Res.string.vpngate_add_title, { onAccount(account) },
+                                subtitle = accountSubtitle(account),
+                                badge = accountKindBadge(account.kind),
+                            ),
+                        )
+                    }
+                }
+                val amneziaFree = accounts.filter { it.isAmneziaFree }
+                if (amneziaFree.isEmpty()) {
+                    add(
+                        NoirServersAddEntry(
+                            GlassIcons.LockShield, Res.string.amnezia_free_add_title, onAmneziaFree,
+                            free = true,
+                            subtitle = accountNotAddedSubtitle(),
+                            badge = accountKindBadge(
+                                dev.cluvex.zedsecure.domain.config.Subscription.KIND_AMNEZIA_FREE,
+                            ),
+                        ),
+                    )
+                } else {
+                    amneziaFree.forEach { account ->
+                        add(
+                            NoirServersAddEntry(
+                                GlassIcons.LockShield, Res.string.amnezia_free_add_title, { onAccount(account) },
+                                free = true,
+                                subtitle = accountSubtitle(account),
+                                badge = accountKindBadge(account.kind),
                             ),
                         )
                     }
