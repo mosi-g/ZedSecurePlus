@@ -830,7 +830,13 @@ private fun ScanResultsView(
         ScanStatus(state)
         if (state.running) ScanButton(running = true, busy = false, onStart = {}, onStop = { DnsScanHub.stop() })
         if (pick != null) {
-            ApplyButton { pick.onApply(pickList(selected, visible, 100).map { it.endpoint }) }
+            ApplyButton {
+                val list = pickList(selected, visible, 100).map { it.endpoint }
+                // Adding the top 100 ends the scan: stop it so it does not
+                // keep running (and mutating results) behind the closed sheet.
+                DnsScanHub.stop()
+                pick.onApply(list)
+            }
         }
         val labels = ResultLabels.current()
         SettingsGroup {
@@ -908,6 +914,8 @@ private fun ScanResultsView(
             onPick = { profile ->
                 pickConfig = false
                 val list = pickList(selected, state.results, 100).map { it.endpoint }
+                // Same add-top-100 flow: stop the scan once applied.
+                DnsScanHub.stop()
                 val saved = repository.setResolvers(profile.id, list)
                 scope.launch {
                     platform.toast(

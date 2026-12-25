@@ -306,11 +306,10 @@ class StartPlanner(context: Context) {
                     options = s.buildOptions(GeoAssetsRepository(appContext).allPresent(), carrier),
                 )
             }
-            // Resolvers are not stored on the profile any more: every
-            // DNS engine takes them directly from the DNS pool at
-            // connect time (DnsTunnelController pool), so the stored
-            // list is cleared here instead of being a fallback.
-            var effective = dnsTunnel.copy(resolvers = "")
+            // Resolvers live inside each config (scanned per config,
+            // no shared pool): keep the profile's own list so the
+            // controller sees exactly what the sheet saved.
+            var effective = dnsTunnel
 
             val workers = when (s.dnsWorkerMode) {
                 "two" -> 2; "three" -> 3; "five" -> 5; else -> 0
