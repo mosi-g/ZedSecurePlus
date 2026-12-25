@@ -900,7 +900,6 @@ fun NoirServersAddSheet(
     onSubscription: () -> Unit,
     onWhiteDns: () -> Unit = {},
     onRakhsh: () -> Unit = {},
-    onDnsPool: () -> Unit = {},
 ) {
     val platform = LocalPlatform.current
     val free = stringResource(Res.string.add_free_badge)
@@ -1031,7 +1030,6 @@ fun NoirServersAddSheet(
                 NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_soar, onClick = { onDnsTunnel("soar", null) }),
                 NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_cottendns, onClick = { onDnsTunnel("cottendns", null) }),
                 NoirServersAddEntry(GlassIcons.Antenna, Res.string.master_dns_add_title, onMasterDns),
-                NoirServersAddEntry(GlassIcons.Antenna, Res.string.dns_pool_group, onDnsPool),
             ),
         )
         ServersAddGroup(

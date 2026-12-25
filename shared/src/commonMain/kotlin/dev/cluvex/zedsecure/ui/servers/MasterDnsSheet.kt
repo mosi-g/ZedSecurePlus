@@ -42,7 +42,6 @@ fun MasterDnsSheet(
     initial: MasterDnsProfile? = null,
     initialName: String = "",
     repository: ConfigRepository? = null,
-    onAddToPool: ((List<String>) -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (name: String, MasterDnsProfile) -> Unit,
 ) {
@@ -55,8 +54,9 @@ fun MasterDnsSheet(
     var compression by remember { mutableStateOf(initial?.compression ?: 0) }
     var autoDisable by remember { mutableStateOf(initial?.autoDisableDeadResolvers ?: true) }
     var advancedOpen by remember { mutableStateOf(false) }
+    var resolvers by remember { mutableStateOf(initial?.resolvers ?: "") }
 
-    val valid = domains.isNotBlank() && key.isNotBlank()
+    val valid = domains.isNotBlank() && key.isNotBlank() && resolvers.isNotBlank()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -94,18 +94,18 @@ fun MasterDnsSheet(
                 onSelect = { method = it },
             )
 
-            // No resolver field: MasterDNS uses the DNS pool directly.
-            Text(
-                stringResource(Res.string.dns_uses_pool),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            // This config's own resolver list; scan uses this config's
+            // domain as the test domain and adds back here only.
+            Field(resolvers, Res.string.master_dns_resolvers, placeholder = "8.8.8.8", minLines = 3) { resolvers = it }
             ResolverScanTools(
                 repository = repository,
                 domain = domains.split(',', '\n').map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty(),
                 recordType = "TXT",
                 profile = { null },
-                onAddToPool = onAddToPool,
+                onAddResolvers = { list ->
+                    val have = resolvers.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+                    resolvers = (list + have).distinct().joinToString("\n")
+                },
             )
             TextButton(onClick = { advancedOpen = !advancedOpen }) {
                 Text(stringResource(Res.string.master_dns_advanced))
@@ -148,7 +148,7 @@ fun MasterDnsSheet(
                             domains = domains.trim(),
                             encryptionKey = key,
                             encryptionMethod = method,
-                            resolvers = "",
+                            resolvers = resolvers.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n"),
 
                             listenPort = initial?.listenPort ?: 18000,
                             balancingStrategy = balancing,

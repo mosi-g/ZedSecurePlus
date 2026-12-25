@@ -272,7 +272,6 @@ fun SettingsScreen(
                 contentPadding,
                 modifier,
                 configRepository,
-                onPool = { list -> onUpdate { s -> s.copy(dnsPoolEnabled = true, dnsPoolText = mergePool(s.dnsPoolText, list)) } },
             )
             SettingsPage.Tor -> TorPage(settings, contentPadding, modifier, onUpdate) { page = it }
             SettingsPage.TorBridges -> TorBridgesScreen(settings, contentPadding, modifier, onUpdate)
@@ -1148,26 +1147,6 @@ private fun DnsProtocolsPage(
                 art = SettingsArts.Scanner,
             ) { onOpenScanner() }
         }
-        SettingsGroup(stringResource(Res.string.dns_pool_group)) {
-            // The pool is always the resolver source for DNS engines:
-            // no enable toggle and no separate global override.
-            SettingsEditRow(
-                title = stringResource(Res.string.dns_pool_list),
-                value = s.dnsPoolText,
-                placeholder = "8.8.8.8\n1.1.1.1",
-                onValueChanged = { v -> onUpdate { it.copy(dnsPoolEnabled = true, dnsPoolText = v) } },
-            )
-            SettingsSwitchRow(
-                title = stringResource(Res.string.dns_pool_verify),
-                summary = stringResource(
-                    if (s.dnsPoolFullVerification) Res.string.dns_pool_verify_on
-                    else Res.string.dns_pool_verify_off,
-                ),
-                checked = s.dnsPoolFullVerification,
-                onCheckedChange = { v -> onUpdate { it.copy(dnsPoolFullVerification = v) } },
-            )
-        }
-
         SettingsGroup(stringResource(Res.string.dns_remote_group)) {
             SettingsListRow(
                 title = stringResource(Res.string.dns_remote_server),

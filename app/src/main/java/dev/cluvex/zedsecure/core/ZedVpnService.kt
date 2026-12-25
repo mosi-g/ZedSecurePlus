@@ -557,13 +557,10 @@ class ZedVpnService : VpnService() {
             VpnManager.onError(getString(R.string.engine_invalid_config_dnstunnel))
             stopEverything(); return
         }
-        val pool = dnsPoolOf(appSettings)
         val controller = DnsTunnelController(
             dnsProfile,
             listenPort = LocalPorts.DNS_TUNNEL,
             maxListenPort = LocalPorts.DNS_TUNNEL_MAX,
-            pool = pool,
-            poolFullVerification = appSettings.dnsPoolFullVerification,
             // Process cores (soar/cottendns/slipstream/noizdns) exec
             // from nativeLibraryDir and keep generated configs under
             // filesDir/dnscore; dnstt/vaydns ignore both (zeddns AAR).
@@ -634,16 +631,12 @@ class ZedVpnService : VpnService() {
             stopEverything(); return
         }
 
-        // MasterDNS takes its resolvers directly from the DNS pool,
-        // like every other DNS engine; nothing is stored on the profile.
-        val effective = profile.copy(resolvers = "")
-        val pool = dnsPoolOf(appSettings)
+        // Resolvers are per-config, stored on the profile itself.
+        val effective = profile
         val controller = MasterDnsController(
             effective, filesDir,
             listenPort = LocalPorts.MASTER_DNS,
             maxListenPort = LocalPorts.MASTER_DNS_MAX,
-            pool = pool,
-            poolFullVerification = appSettings.dnsPoolFullVerification,
             onEncryptionMethodProven = { method ->
                 persistMasterDnsMethod(profile, method)
             },
@@ -2351,8 +2344,6 @@ class ZedVpnService : VpnService() {
                         p,
                         listenPort = LocalPorts.DNS_TUNNEL,
                         maxListenPort = LocalPorts.DNS_TUNNEL_MAX,
-                        pool = dnsPoolOf(settings),
-                        poolFullVerification = settings.dnsPoolFullVerification,
                         nativeLibDir = java.io.File(applicationInfo.nativeLibraryDir),
                         workDir = java.io.File(filesDir, "dnscore"),
                     )
@@ -2405,8 +2396,6 @@ class ZedVpnService : VpnService() {
                         p,
                         listenPort = LocalPorts.DNS_TUNNEL,
                         maxListenPort = LocalPorts.DNS_TUNNEL_MAX,
-                        pool = dnsPoolOf(settings),
-                        poolFullVerification = settings.dnsPoolFullVerification,
                         nativeLibDir = java.io.File(applicationInfo.nativeLibraryDir),
                         workDir = java.io.File(filesDir, "dnscore"),
                         upstreamSocks = "127.0.0.1:$carrierPort",
@@ -2504,12 +2493,6 @@ class ZedVpnService : VpnService() {
             }
         }
     }
-
-    /** The DNS pool is the one resolver source for every DNS engine,
-     *  so it is always read; the old enable toggle no longer gates it. */
-    private fun dnsPoolOf(settings: AppSettings): List<String> =
-        settings.dnsPoolText.split('\n', ',').map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("#") }
 
     companion object {
         private const val TAG = "ZedVpnService"

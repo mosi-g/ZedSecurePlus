@@ -35,7 +35,10 @@ object DnsTunnelEngineConfig {
             }
             if (profile.isVaydns) {
                 put("record", profile.recordType)
-                if (profile.maxQnameLen != DEFAULT_NAME_LIMIT) put("nameLimit", profile.maxQnameLen)
+                // nameLimit 101 gave effective MTU 48 on the phone and KCP
+                // refused it ("failed to set KCP MTU to 48"); floor it so
+                // the MTU is usable whatever the saved slider says.
+                put("nameLimit", profile.maxQnameLen.coerceAtLeast(MIN_NAME_LIMIT))
                 if (profile.rps > 0) put("queriesPerSecond", profile.rps)
                 if (profile.idleTimeout > 0) put("idleSeconds", profile.idleTimeout)
                 if (profile.keepalive > 0) put("keepaliveSeconds", profile.keepalive)
@@ -48,5 +51,5 @@ object DnsTunnelEngineConfig {
             }
         }.toString()
 
-    private const val DEFAULT_NAME_LIMIT = 101
+    private const val MIN_NAME_LIMIT = 180
 }

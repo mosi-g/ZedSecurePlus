@@ -397,12 +397,21 @@ fun ServersScreen(
     var dnsEngine by remember { mutableStateOf<String?>(null) }
     var dnsTransport by remember { mutableStateOf<String?>(null) }
     var showMasterDns by remember { mutableStateOf(false) }
-    var showDnsPool by remember { mutableStateOf(false) }
-    // Scanner "add selected to the DNS pool": merge into the pool text
-    // and turn the pool on, same as the settings scanner does.
-    val addSelectedToPool: (List<String>) -> Unit = { list ->
-        val have = dnsPoolText.split('\n', ',').map { it.trim() }.filter { it.isNotEmpty() }
-        onDnsPoolChange?.invoke(true, (have + list).distinct().joinToString("\n"), dnsPoolFullVerification)
+    // One-time migration: the DNS pool is gone, resolvers live on each
+    // config. Copy the old pool into every DNS config that has no
+    // resolvers of its own, then clear the pool so nothing is lost and
+    // this never runs twice.
+    LaunchedEffect(dnsPoolText) {
+        val pool = dnsPoolText.split('\n', ',').map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }.distinct()
+        if (pool.isNotEmpty()) {
+            repository.dnsProfiles().forEach { profile ->
+                val current = profile.dnsTunnelSettings()?.resolvers
+                    ?: profile.masterDnsSettings()?.resolvers.orEmpty()
+                if (current.isBlank()) repository.setResolvers(profile.id, pool)
+            }
+            onDnsPoolChange?.invoke(false, "", dnsPoolFullVerification)
+        }
     }
     var showOpenConnect by remember { mutableStateOf(false) }
     var showIkev2 by remember { mutableStateOf(false) }
@@ -1860,10 +1869,6 @@ fun ServersScreen(
                 dnsTransport = transport
                 showDnsTunnel = true
             },
-            onDnsPool = {
-                showAddSheet = false
-                showDnsPool = true
-            },
             onMasterDns = {
                 showAddSheet = false
                 showMasterDns = true
@@ -1948,7 +1953,6 @@ fun ServersScreen(
     if (showDnsTunnel) {
         DnsTunnelSheet(
             repository = repository,
-            onAddToPool = addSelectedToPool,
             initialEngine = dnsEngine,
             initialTransport = dnsTransport,
             onDismiss = { showDnsTunnel = false },
@@ -1960,24 +1964,9 @@ fun ServersScreen(
         )
     }
 
-    if (showDnsPool) {
-        DnsPoolSheet(
-            enabled = dnsPoolEnabled,
-            text = dnsPoolText,
-            fullVerification = dnsPoolFullVerification,
-            onDismiss = { showDnsPool = false },
-            onSave = { enabled, poolText, verify ->
-                showDnsPool = false
-                onDnsPoolChange?.invoke(enabled, poolText, verify)
-                toastRes(Res.string.saved)
-            },
-        )
-    }
-
     if (showMasterDns) {
         MasterDnsSheet(
             repository = repository,
-            onAddToPool = addSelectedToPool,
             onDismiss = { showMasterDns = false },
             onSave = { name, settings ->
                 showMasterDns = false
@@ -2403,8 +2392,7 @@ fun ServersScreen(
                     initial = target.dnsTunnelSettings(),
                     initialName = target.name,
                     repository = repository,
-                    onAddToPool = addSelectedToPool,
-                    onDismiss = { editTarget = null },
+                            onDismiss = { editTarget = null },
                     onSave = { name, settings ->
 
                         repository.addDnsTunnel(settings, name, id = target.id)
@@ -2418,8 +2406,7 @@ fun ServersScreen(
                     initial = target.masterDnsSettings(),
                     initialName = target.name,
                     repository = repository,
-                    onAddToPool = addSelectedToPool,
-                    onDismiss = { editTarget = null },
+                            onDismiss = { editTarget = null },
                     onSave = { name, settings ->
                         repository.addMasterDns(settings, name, id = target.id)
                         toastRes(Res.string.saved)
@@ -3013,7 +3000,6 @@ private fun AddServerSheet(
     onProton: () -> Unit,
     onDnsTunnel: (String, String?) -> Unit,
     onMasterDns: () -> Unit,
-    onDnsPool: () -> Unit = {},
     onOpenConnect: () -> Unit,
     onIkev2: () -> Unit,
     onWsTunnel: () -> Unit,
@@ -3032,7 +3018,7 @@ private fun AddServerSheet(
             accounts, onAccount,
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
             onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
-            onWhiteDns = onWhiteDns, onRakhsh = onRakhsh, onDnsPool = onDnsPool,
+            onWhiteDns = onWhiteDns, onRakhsh = onRakhsh,
         )
         return
     }
@@ -3040,7 +3026,7 @@ private fun AddServerSheet(
         GlassAddServerSheet(
             accounts, onAccount,
             onDismiss, onPasteLink, onImportFile, onScanQr, onScanQrImage, onManual, onCustom, onPsiphon, onLantern, onWindscribe, onProton, onDnsTunnel,
-            onMasterDns, onDnsPool, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
+            onMasterDns, onOpenConnect, onIkev2, onWsTunnel, onTor, onSsh, onWarp, onSniSpoof, onProxyChain, onCrossChain, onSubscription,
             onWhiteDns = onWhiteDns, onRakhsh = onRakhsh,
         )
         return
@@ -3089,7 +3075,6 @@ private fun AddServerSheet(
             Option(Res.drawable.ic_public, Res.string.dns_add_soar, onClick = { onDnsTunnel("soar", null) })
             Option(Res.drawable.ic_public, Res.string.dns_add_cottendns, onClick = { onDnsTunnel("cottendns", null) })
             Option(Res.drawable.ic_public, Res.string.master_dns_add_title, onMasterDns)
-            Option(Res.drawable.ic_public, Res.string.dns_pool_group, onDnsPool)
 
             OptionGroup(Res.string.add_group_vpn)
             Option(Res.drawable.ic_lock, Res.string.openconnect_add_title, onOpenConnect)
@@ -3123,7 +3108,6 @@ private fun GlassAddServerSheet(
     onProton: () -> Unit,
     onDnsTunnel: (String, String?) -> Unit,
     onMasterDns: () -> Unit,
-    onDnsPool: () -> Unit = {},
     onOpenConnect: () -> Unit,
     onIkev2: () -> Unit,
     onWsTunnel: () -> Unit,
@@ -3239,7 +3223,6 @@ private fun GlassAddServerSheet(
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_soar), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("soar", null) })
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_cottendns), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("cottendns", null) })
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.master_dns_add_title), ios.teal(false), icons.Globe, onMasterDns)
-            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_pool_group), ios.teal(false), icons.Globe, onDnsPool)
         }
         dev.cluvex.zedsecure.ui.glass.GlassSheetGroup(stringResource(Res.string.add_group_vpn)) {
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.openconnect_add_title), ios.indigo(false), icons.LockShield, onOpenConnect)
@@ -3398,386 +3381,3 @@ private fun AccountOption(
     }
 }
 
-/** DNS pool editor, reachable from the DNS tunnels add group (the
- * same settings the Settings DNS page edits): every DNS engine
- * auto-picks the fastest resolvers from this pool on connect. */
-@Composable
-private fun DnsPoolSheet(
-    enabled: Boolean,
-    text: String,
-    fullVerification: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (Boolean, String, Boolean) -> Unit,
-) {
-    var poolText by remember { mutableStateOf(text) }
-    var verify by remember { mutableStateOf(fullVerification) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberAppSheetState()) {
-        Column(
-            Modifier.fillMaxWidth().appVerticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                stringResource(Res.string.dns_pool_group),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            // The pool is always the resolver source for DNS engines,
-            // so there is no enable toggle to hide the list behind.
-            Text(
-                stringResource(Res.string.dns_uses_pool),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            run {
-                OutlinedTextField(
-                    value = poolText,
-                    onValueChange = { poolText = it },
-                    label = { Text(stringResource(Res.string.dns_pool_list)) },
-                    placeholder = { Text("8.8.8.8\n1.1.1.1") },
-                    minLines = 4,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(stringResource(Res.string.dns_pool_verify), style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            stringResource(
-                                if (verify) Res.string.dns_pool_verify_on
-                                else Res.string.dns_pool_verify_off,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = verify, onCheckedChange = { verify = it })
-                }
-            }
-            Button(
-                onClick = { onSave(true, poolText, verify) },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(stringResource(Res.string.action_save)) }
-        }
-    }
-}
-
-@Composable
-private fun OptionGroup(labelRes: StringResource) {
-    Text(
-        stringResource(labelRes),
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 4.dp),
-    )
-}
-
-@Composable
-private fun Option(iconRes: DrawableResource, labelRes: StringResource, onClick: () -> Unit, free: Boolean = false) {
-    Surface(onClick = onClick, color = Color.Transparent, modifier = Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 15.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(painterResource(iconRes), null, tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(18.dp))
-            Text(stringResource(labelRes), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f, fill = false))
-            if (free) {
-                Spacer(Modifier.width(10.dp))
-                FreeBadge()
-            }
-        }
-    }
-}
-
-@Composable
-private fun FreeBadge(text: String? = null) {
-    Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.tertiary) {
-        Text(
-            text ?: stringResource(Res.string.add_free_badge),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onTertiary,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-        )
-    }
-}
-
-@Composable
-private fun EmptyState(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.padding(horizontal = 32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        MorphingBlob(progress = 0.35f, brush = ZedGradients.idle, modifier = Modifier.size(136.dp)) {
-            Icon(
-                painterResource(Res.drawable.ic_dns),
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(50.dp),
-            )
-        }
-        Spacer(Modifier.height(22.dp))
-        Text(
-            stringResource(Res.string.servers_empty_title),
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            stringResource(Res.string.servers_empty_body),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-@Composable
-private fun RawJsonSheet(
-    title: String,
-    initial: String,
-    onDismiss: () -> Unit,
-
-    onSave: (String) -> String?,
-
-    flavour: JsonFlavour = JsonFlavour.Xray,
-
-    allowList: Boolean = false,
-) {
-    val platform = LocalPlatform.current
-    var text by remember { mutableStateOf(initial) }
-
-    val parsed = remember(text) {
-        runCatching { JsonEditor.json.parseToJsonElement(dev.cluvex.zedsecure.domain.config.Jsonc.strip(text)) }
-    }
-    val lines = remember(text) { text.count { it == '\n' } + 1 }
-
-    var saveError by remember { mutableStateOf<String?>(null) }
-    androidx.compose.runtime.LaunchedEffect(text) { saveError = null }
-
-    val usable = remember(text, flavour) {
-        parsed.isSuccess && when (flavour) {
-            JsonFlavour.Xray -> dev.cluvex.zedsecure.domain.config.CustomConfig.looksLikeCustomJson(text) &&
-                (allowList || parsed.getOrNull() is kotlinx.serialization.json.JsonObject)
-            JsonFlavour.SingBox ->
-                dev.cluvex.zedsecure.domain.config.SingBoxJson.shapeOf(text) !=
-                    dev.cluvex.zedsecure.domain.config.SingBoxJson.Shape.None
-        }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-
-        sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
-    ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .imePadding()
-                .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-
-            androidx.compose.foundation.layout.FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                AssistChip(
-                    onClick = { parsed.getOrNull()?.let { text = JsonEditor.pretty.encodeToString(it) } },
-                    enabled = parsed.isSuccess,
-                    label = { Text(stringResource(Res.string.json_format)) },
-                )
-                AssistChip(
-                    onClick = { parsed.getOrNull()?.let { text = JsonEditor.json.encodeToString(it) } },
-                    enabled = parsed.isSuccess,
-                    label = { Text(stringResource(Res.string.json_minify)) },
-                )
-                AssistChip(
-                    onClick = { platform.copyToClipboard(text) },
-                    label = { Text(stringResource(Res.string.action_copy)) },
-                )
-                AssistChip(
-                    onClick = { platform.readClipboard()?.takeIf { it.isNotBlank() }?.let { text = it } },
-                    label = { Text(stringResource(Res.string.json_paste)) },
-                )
-            }
-
-            Text(
-                text = saveError ?: parsed.fold(
-                    onSuccess = {
-                        if (usable) {
-                            stringResource(Res.string.json_valid, lines)
-                        } else when (flavour) {
-                            JsonFlavour.Xray -> stringResource(Res.string.custom_json_invalid)
-                            JsonFlavour.SingBox -> stringResource(Res.string.singbox_json_invalid)
-                        }
-                    },
-                    onFailure = {
-                        stringResource(Res.string.json_broken, it.message?.take(120).orEmpty())
-                    },
-                ),
-                style = MaterialTheme.typography.labelSmall,
-                color = if (usable && saveError == null) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.error,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
-
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                label = { Text(stringResource(Res.string.custom_json_hint)) },
-                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.None,
-                    autoCorrectEnabled = false,
-                ),
-                isError = text.isNotBlank() && !usable,
-
-                modifier = Modifier.fillMaxWidth().weight(1f),
-            )
-
-            Button(
-                onClick = { saveError = onSave(text.trim()) },
-                enabled = usable,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-            ) {
-                Text(stringResource(Res.string.action_save), fontWeight = FontWeight.SemiBold)
-            }
-        }
-    }
-}
-
-private enum class JsonFlavour { Xray, SingBox }
-
-private object JsonEditor {
-    val json = kotlinx.serialization.json.Json { prettyPrint = false }
-    val pretty = kotlinx.serialization.json.Json { prettyPrint = true }
-}
-
-private data class OvpnPrompt(val text: String, val name: String)
-
-@Composable
-private fun Modifier.springEntrance(index: Int, startedAt: Long, enabled: Boolean): Modifier {
-    if (!enabled || currentTimeMillis() - startedAt > ENTRANCE_WINDOW_MS) return this
-    val reveal = remember { androidx.compose.animation.core.Animatable(0f) }
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(index.coerceAtMost(ENTRANCE_STAGGER_LIMIT) * ENTRANCE_STEP_MS)
-        reveal.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.62f, stiffness = 380f))
-    }
-    return graphicsLayer {
-        val v = reveal.value
-        alpha = v.coerceIn(0f, 1f)
-        translationY = (1f - v) * 26.dp.toPx()
-        val s = 0.96f + 0.04f * v
-        scaleX = s
-        scaleY = s
-    }
-}
-
-private const val ENTRANCE_WINDOW_MS = 800L
-private const val ENTRANCE_STAGGER_LIMIT = 12
-private const val ENTRANCE_STEP_MS = 45L
-
-private fun singBoxFormLinkOf(profile: VpnProfile): String? {
-    val source = profile.source as? dev.cluvex.zedsecure.domain.config.ProfileSource.SingBox ?: return null
-    source.link?.let { link -> return link.takeIf { dev.cluvex.zedsecure.domain.config.SingBoxLinks.handles(it) } }
-    val root = runCatching {
-        kotlinx.serialization.json.Json.parseToJsonElement(dev.cluvex.zedsecure.domain.config.Jsonc.strip(source.json))
-    }.getOrNull() as? kotlinx.serialization.json.JsonObject ?: return null
-    if (root.containsKey("endpoints")) return null
-    val outbound = (root["outbounds"] as? kotlinx.serialization.json.JsonArray)?.singleOrNull()
-        as? kotlinx.serialization.json.JsonObject ?: return null
-    if (!dev.cluvex.zedsecure.domain.config.SingBoxLinks.formEditable(outbound)) return null
-    val tag = (outbound["tag"] as? kotlinx.serialization.json.JsonPrimitive)?.content ?: profile.name
-    return dev.cluvex.zedsecure.domain.config.SingBoxLinks.build(outbound, tag)
-}
-
-@Composable
-private fun androidx.compose.foundation.layout.ColumnScope.ServerMenuItems(
-    profile: VpnProfile,
-    shareLink: String?,
-    onShare: () -> Unit,
-    onShareQr: () -> Unit,
-    onEdit: () -> Unit,
-    onRename: () -> Unit,
-    onMoveGroup: (() -> Unit)?,
-    onPingTcp: () -> Unit,
-    onPingReal: () -> Unit,
-    onDelete: () -> Unit,
-    close: () -> Unit,
-) {
-    dev.cluvex.zedsecure.ui.glass.ZedMenuItem(
-        text = stringResource(Res.string.action_share),
-        icon = Res.drawable.ic_ios_share,
-        glassIcon = dev.cluvex.zedsecure.ui.glass.GlassIcons.Share,
-
-        enabled = shareLink != null,
-        onClick = { close(); onShare() },
-    )
-    dev.cluvex.zedsecure.ui.glass.ZedMenuItem(
-        text = stringResource(Res.string.action_share_qr),
-        icon = Res.drawable.ic_qr_code_2,
-        glassIcon = dev.cluvex.zedsecure.ui.glass.GlassIcons.Qr,
-        enabled = shareLink != null,
-        onClick = { close(); onShareQr() },
-    )
-    dev.cluvex.zedsecure.ui.glass.ZedMenuItem(
-        text = stringResource(Res.string.action_edit),
-        icon = Res.drawable.ic_edit,
-        glassIcon = dev.cluvex.zedsecure.ui.glass.GlassIcons.Pencil,
-        enabled = profile.isEditable,
-        onClick = { close(); onEdit() },
-    )
-    dev.cluvex.zedsecure.ui.glass.ZedMenuItem(
-        text = stringResource(Res.string.servers_rename),
-        icon = Res.drawable.ic_description,
-        glassIcon = dev.cluvex.zedsecure.ui.glass.GlassIcons.Doc,
-        onClick = { close(); onRename() },
-    )
-    onMoveGroup?.let { move ->
-        dev.cluvex.zedsecure.ui.glass.ZedMenuItem(
-            text = stringResource(Res.string.groups_move),
-            icon = Res.drawable.ic_add_link,
-            glassIcon = dev.cluvex.zedsecure.ui.glass.GlassIcons.Folder,
-            onClick = { close(); move() },
-        )
-    }
-
-    if ((!profile.isManagedTunnel || profile.isSingBoxConfig) && !profile.isDnsBasedTunnel) {
-        dev.cluvex.zedsecure.ui.glass.ZedMenuItem(
-            text = stringResource(Res.string.ping_tcp),
-            icon = Res.drawable.ic_speed,
-            glassIcon = dev.cluvex.zedsecure.ui.glass.GlassIcons.Speed,
-            onClick = { close(); onPingTcp() },
-        )
-        dev.cluvex.zedsecure.ui.glass.ZedMenuItem(
-            text = stringResource(Res.string.ping_real),
-            icon = Res.drawable.ic_bolt,
-            glassIcon = dev.cluvex.zedsecure.ui.glass.GlassIcons.Bolt,
-            onClick = { close(); onPingReal() },
-        )
-    }
-    dev.cluvex.zedsecure.ui.glass.ZedMenuDivider()
-    dev.cluvex.zedsecure.ui.glass.ZedMenuItem(
-        text = stringResource(Res.string.action_delete),
-        icon = Res.drawable.ic_delete,
-        glassIcon = dev.cluvex.zedsecure.ui.glass.GlassIcons.Trash,
-        destructive = true,
-        onClick = { close(); onDelete() },
-    )
-}
-
-internal fun aetherSessionActive(profiles: List<dev.cluvex.zedsecure.domain.config.VpnProfile>, activeId: String?): Boolean {
-    val state = dev.cluvex.zedsecure.core.VpnManager.status.value.state
-    if (!state.isActive && !state.isTransitioning) return false
-    val active = profiles.firstOrNull { it.id == activeId } ?: return false
-    if (active.isAether) return true
-    val (inner, outer) = active.crossChainSettings() ?: return false
-    return profiles.any { (it.id == inner || it.id == outer) && it.isAether }
-}

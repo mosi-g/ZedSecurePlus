@@ -2100,8 +2100,8 @@
     <string name="dnsscan_m_burst">رگباری</string>
     <string name="dnsscan_m_filtered">فیلتر</string>
     <string name="dnsscan_m_answered_by">جواب از</string>
-    <string name="dnsscan_apply">استفاده از این DNSها</string>
-    <string name="dnsscan_apply_sum">انتخاب‌های شما، یا ۸ تای بهتر، در این کانفیگ قرار می‌گیرند</string>
+    <string name="dnsscan_apply">اضافه کردن ۱۰۰ تا اول به کانفیگ</string>
+    <string name="dnsscan_apply_sum">۱۰۰ نتیجهٔ اول (یا انتخاب‌های شما) در این کانفیگ قرار می‌گیرد و بسته می‌شود</string>
     <string name="dnsscan_both">هر دو</string>
     <string name="dnsscan_e2e">تست واقعی تونل</string>
     <string name="dnsscan_e2e_concurrency">تست هم‌زمان</string>

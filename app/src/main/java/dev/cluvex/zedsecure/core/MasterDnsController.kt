@@ -17,10 +17,6 @@ class MasterDnsController(
     private val maxListenPort: Int = listenPort + 9,
     private val listenHost: String = "127.0.0.1",
 
-    private val pool: List<String> = emptyList(),
-
-    private val poolFullVerification: Boolean = false,
-
     /** Called with the encryption method that actually became
      *  ready when auto-try found a different one than stored. */
     private val onEncryptionMethodProven: ((Int) -> Unit)? = null,
@@ -80,11 +76,11 @@ class MasterDnsController(
             fail("domains and key are required")
             return -1
         }
-        if (pool.isEmpty()) {
-            fail("DNS pool is empty: add resolvers to the DNS pool first")
+        if (MasterDnsProfile.splitResolvers(settings.resolvers).isEmpty()) {
+            fail("no resolvers in this config: open it and add resolvers (scan button) first")
             return -1
         }
-        val effective = prescreen(resolveResolverHosts(applyPool(settings)))
+        val effective = prescreen(resolveResolverHosts(settings))
         return launch(effective)
     }
 
@@ -102,12 +98,12 @@ class MasterDnsController(
             fail("domains and key are required")
             return -1
         }
-        if (pool.isEmpty()) {
-            fail("DNS pool is empty: add resolvers to the DNS pool first")
+        if (MasterDnsProfile.splitResolvers(settings.resolvers).isEmpty()) {
+            fail("no resolvers in this config: open it and add resolvers (scan button) first")
             return -1
         }
-        // Pool selection once; only the method changes per attempt.
-        val base = prescreen(resolveResolverHosts(applyPool(settings)))
+        // Resolver selection once; only the method changes per attempt.
+        val base = prescreen(resolveResolverHosts(settings))
         val order = (listOf(stored, 5) + (0..5)).distinct()
         for ((index, method) in order.withIndex()) {
             if (stopped) return -1
@@ -243,22 +239,7 @@ class MasterDnsController(
         }
     }
 
-    /** Resolvers come directly from the DNS pool, never the profile. */
-    private fun applyPool(p: MasterDnsProfile): MasterDnsProfile {
-        val fastest = DnsProbe.fastest(
-            pool,
-            count = 3,
-
-            tunnelDomain = p.domains.split(',', '\n').map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty(),
-            fullVerification = poolFullVerification,
-        )
-        val picked = fastest.ifEmpty { pool.take(3) }
-        Log.i(TAG, "DNS pool picked: ${picked.joinToString()}")
-        return p.copy(resolvers = picked.joinToString(","))
-    }
-
     private fun prescreen(p: MasterDnsProfile): MasterDnsProfile {
-        if (pool.isNotEmpty()) return p
         val all = MasterDnsProfile.splitResolvers(p.resolvers)
 
         if (all.size <= PRESCREEN_KEEP || all.any { '/' in it }) return p
@@ -341,7 +322,7 @@ class MasterDnsController(
             scanUsable = p.groupValues[4].toInt()
         }
         when {
-            message.contains("No valid connections found after MTU testing") -> noUsableResolver = true
+            message.contains("no valid connections", ignoreCase = true) -> noUsableResolver = true
             message.contains("Session Initialized Successfully") -> {
                 sessionFailures = 0
                 sessionError = null

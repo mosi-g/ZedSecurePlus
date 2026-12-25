@@ -46,15 +46,18 @@ object DnsProbe {
                                 port = port,
 
                                 name = "${randomLabel(8)}.$domain",
-                                type = DnsRecordType.A,
+                                type = DnsRecordType.TXT,
                                 transport = DnsTransport.UDP,
                                 timeoutMs = timeoutMs,
                             )
 
-                            when (result) {
-                                is DnsResult.Ok -> times += result.reply.elapsedMs
-                                is DnsResult.Failed -> result.elapsedMs.takeIf { it >= 0 }
-                                    ?.let { times += it }
+                            // Only a real NOERROR answer counts. Forged
+                            // SERVFAIL/NXDOMAIN replies arrive fastest of
+                            // all on filtered networks; counting them (or
+                            // Failed elapsed) ranked the forgers first and
+                            // every engine then talked to dead resolvers.
+                            if (result is DnsResult.Ok && result.reply.rcode == 0) {
+                                times += result.reply.elapsedMs
                             }
                         }
 
@@ -63,7 +66,7 @@ object DnsProbe {
                 }.awaitAll()
             }.filterNotNull().sortedBy { it.second }
         }
-        if (ranked.isEmpty()) Log.w(TAG, "no resolver in the pool answered")
+        if (ranked.isEmpty()) Log.w(TAG, "no resolver answered with NOERROR for $domain")
         return ranked.take(count).map { it.first }
     }
 

@@ -25,10 +25,6 @@ class DnsTunnelController(
     private val maxListenPort: Int = listenPort + 9,
     private val listenHost: String = "127.0.0.1",
 
-    private val pool: List<String> = emptyList(),
-
-    private val poolFullVerification: Boolean = false,
-
     private val upstreamSocks: String? = null,
     private val upstreamSocksUser: String = "",
     private val upstreamSocksPass: String = "",
@@ -83,34 +79,35 @@ class DnsTunnelController(
         }
         val listenAddr = "$listenHost:$port"
 
-        // Every DNS engine takes its resolvers directly from the DNS
-        // pool. There is no per-profile resolver list any more, and no
-        // silent fallback: an empty pool is an explicit failure. The
-        // one exception is a tunnel dialing over a DoH transport,
+        // Resolvers are per-config: each profile carries its own list
+        // (filled by hand or by the scanner's add-first-100). No pool,
+        // no silent fallback: an empty list is an explicit failure.
+        // The one exception is a tunnel dialing over a DoH transport,
         // which needs no resolver IPs at all.
-        if (pool.isEmpty() && settings.dnsTransport != DnsTunnelProfile.TRANSPORT_DOH) {
-            lastError = "DNS pool is empty: add resolvers to the DNS pool first"
+        val configured = settings.resolvers.split(',', '\n')
+            .map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }.distinct()
+        if (configured.isEmpty() && settings.dnsTransport != DnsTunnelProfile.TRANSPORT_DOH) {
+            lastError = "no resolvers in this config: open it and add resolvers (scan button) first"
             Log.e(TAG, lastError!!)
             return -1
         }
-        val effective = if (pool.isNotEmpty() &&
+        val effective = if (configured.isNotEmpty() &&
             settings.dnsTransport != DnsTunnelProfile.TRANSPORT_DOH
         ) {
             // Process cores fan out over resolvers themselves, so hand
-            // them a wider verified slice of the pool than zeddns gets.
-            val want = if (processCore != null) POOL_RESOLVERS_FOR_CORE else 3
+            // them a wider verified slice than zeddns gets. The probe
+            // only ranks NOERROR answers, so forged fast replies from
+            // filtering resolvers cannot win the slice.
+            val want = if (processCore != null) RESOLVERS_FOR_CORE else RESOLVERS_FOR_ZEDDNS
             val fastest = DnsProbe.fastest(
-                pool,
+                configured,
                 count = want,
-
                 tunnelDomain = settings.domain,
-                fullVerification = poolFullVerification,
             )
             // A probe that answers nothing can be a false negative on
-            // a filtered network; still hand the core pool entries
-            // rather than any stored/profile resolver.
-            val picked = fastest.ifEmpty { pool.take(want) }
-            Log.i(TAG, "DNS pool picked: ${picked.joinToString()}")
+            // a filtered network; still hand the core config entries.
+            val picked = fastest.ifEmpty { configured.take(want) }
+            Log.i(TAG, "config resolvers picked ${picked.size}/${configured.size}: ${picked.joinToString()}")
             settings.copy(resolvers = picked.joinToString(","))
         } else settings.copy(resolvers = "")
 
@@ -148,7 +145,10 @@ class DnsTunnelController(
         // method whose MTU tests find no valid resolver is aborted
         // early; the first that opens SOCKS wins and is persisted.
         val stored = settings.encryptionMethod.coerceIn(0, 5)
-        val order = (listOf(stored, 5) + (0..5)).distinct()
+        // Panel default 5 first: a stored 1 is usually the old import
+        // default, not a real choice, and trying it first wasted the
+        // whole connect on a method the server drops.
+        val order = (listOf(5, stored) + (0..5)).distinct()
         for ((index, method) in order.withIndex()) {
             if (cancelled) {
                 lastError = "$engine start cancelled"
@@ -172,7 +172,7 @@ class DnsTunnelController(
             Log.w(TAG, "cottendns encryption-method $method failed MTU tests; trying next")
         }
         lastError = "cottendns: no encryption method (tried ${order.joinToString()}) passed MTU tests; " +
-            "check the DNS pool resolvers and re-import the profile link"
+            "check this config's resolvers and re-import the profile link"
         Log.e(TAG, lastError!!)
         return -1
     }
@@ -251,7 +251,7 @@ class DnsTunnelController(
                             tail.addLast(line.take(300))
                             while (tail.size > 8) tail.removeFirst()
                         }
-                        if (line.contains("No valid connections found after MTU testing")) {
+                        if (line.contains("no valid connections", ignoreCase = true)) {
                             mtuFailureRounds++
                         }
                         Log.i(TAG, line.take(300))
@@ -299,7 +299,7 @@ class DnsTunnelController(
         }
         lastError = "$engine core did not open its SOCKS port in ${CORE_READY_TIMEOUT_MS / 1000}s" +
             if (engine == ENGINE_COTTENDNS) {
-                " (MTU tests found no valid resolver: check the DNS pool resolvers" +
+                " (MTU tests found no valid resolver: check this config's resolvers" +
                     " and that encryption-method $encryptionMethod matches the server;" +
                     " re-import the profile link if it was created before the method was stored)"
             } else ""
@@ -334,7 +334,11 @@ class DnsTunnelController(
         process = null
         boundPort = 0
 
-        if (s != null) runCatching { s.close() }
+        // zeddns close() can block for minutes while sessions keep
+        // spawning (DNSTT phone test: teardown took 435s and the user
+        // had to force-stop). Never block disconnect on it.
+        if (s != null) Thread({ runCatching { s.close() } }, "zeddns-close")
+            .apply { isDaemon = true }.start()
         if (p != null) {
             runCatching { p.destroy() }
             runCatching {
@@ -389,7 +393,8 @@ class DnsTunnelController(
             ENGINE_NOIZDNS to "libnoizdns.so",
         )
 
-        private const val POOL_RESOLVERS_FOR_CORE = 8
+        private const val RESOLVERS_FOR_CORE = 32
+        private const val RESOLVERS_FOR_ZEDDNS = 8
         private const val CORE_READY_TIMEOUT_MS = 90_000L
 
         /** Canonical engine id, accepting the aliases other apps use

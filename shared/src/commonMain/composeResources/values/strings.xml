@@ -2130,8 +2130,8 @@
     <string name="dnsscan_m_burst">burst</string>
     <string name="dnsscan_m_filtered">filtered</string>
     <string name="dnsscan_m_answered_by">answered by</string>
-    <string name="dnsscan_apply">Use these resolvers</string>
-    <string name="dnsscan_apply_sum">Puts the ones you tapped, or the best 8, into this config</string>
+    <string name="dnsscan_apply">Add first 100 to config</string>
+    <string name="dnsscan_apply_sum">Puts the first 100 results (or the ones you tapped) into this config and closes</string>
     <string name="dnsscan_both">Both</string>
     <string name="dnsscan_e2e">Real tunnel test</string>
     <string name="dnsscan_e2e_concurrency">Tests at once</string>

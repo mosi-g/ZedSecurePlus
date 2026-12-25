@@ -45,7 +45,7 @@ internal fun ResolverScanTools(
     domain: String,
     recordType: String,
     profile: () -> VpnProfile?,
-    onAddToPool: ((List<String>) -> Unit)? = null,
+    onAddResolvers: ((List<String>) -> Unit)? = null,
 ) {
     val platform = LocalPlatform.current
     val scope = rememberCoroutineScope()
@@ -70,9 +70,8 @@ internal fun ResolverScanTools(
                     if (local.isEmpty()) {
                         platform.toast(getString(Res.string.dnsscan_local_none))
                     } else {
-                        // Found resolvers go to the DNS pool: engines
-                        // have no resolver field of their own any more.
-                        onAddToPool?.invoke(local)
+                        // Found resolvers go into this config's own list.
+                        onAddResolvers?.invoke(local)
                         platform.toast(getString(Res.string.dnsscan_local_added, local.size))
                     }
                 }
@@ -92,13 +91,12 @@ internal fun ResolverScanTools(
                 contentPadding = PaddingValues(bottom = 24.dp),
                 modifier = Modifier.fillMaxWidth().fillMaxHeight(0.94f),
                 repository = repository,
-                onPool = onAddToPool,
                 pick = ScanPick(
                     domain = domain.trim(),
                     recordType = recordType,
                     profile = profile(),
                     onApply = { list ->
-                        if (list.isNotEmpty()) onAddToPool?.invoke(list)
+                        if (list.isNotEmpty()) onAddResolvers?.invoke(list)
                         scanning = false
                     },
                 ),

@@ -181,13 +181,10 @@ object DesktopVpn {
         }
     }
 
-    private fun poolResolvers(): List<String> =
-        settingsProvider().dnsPoolText.split('\n', ',').map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("#") }
-
     private fun startDns(name: String, rawProfile: DnsTunnelProfile) {
-        // Resolvers come directly from the DNS pool.
-        val dnsProfile = rawProfile.copy(resolvers = poolResolvers().take(3).joinToString(","))
+        // Resolvers are per-config, stored on the profile.
+        val dnsProfile = rawProfile.copy(resolvers = rawProfile.resolvers.split(',', '\n')
+            .map { it.trim() }.filter { it.isNotEmpty() }.take(8).joinToString(","))
         VpnManager.onStarting(name)
         thread(name = "desktop-dns") {
             val dns = DesktopDnsTunnel(dnsProfile, work, listenPort = DNS_PORT)

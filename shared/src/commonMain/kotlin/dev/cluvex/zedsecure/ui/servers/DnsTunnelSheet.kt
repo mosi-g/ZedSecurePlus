@@ -77,7 +77,6 @@ fun DnsTunnelSheet(
     initialEngine: String? = null,
     initialTransport: String? = null,
     repository: ConfigRepository? = null,
-    onAddToPool: ((List<String>) -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (name: String, DnsTunnelProfile) -> Unit,
 ) {
@@ -87,13 +86,14 @@ fun DnsTunnelSheet(
     var publicKey by remember { mutableStateOf(initial?.publicKey ?: "") }
     var transport by remember { mutableStateOf(initial?.dnsTransport ?: initialTransport ?: DnsTunnelProfile.TRANSPORT_UDP) }
     var dohUrl by remember { mutableStateOf(initial?.dohUrl ?: "") }
+    var resolvers by remember { mutableStateOf(initial?.resolvers?.split(',', '\n')?.map { it.trim() }?.filter { it.isNotEmpty() }?.joinToString("\n") ?: "") }
     var resolverMode by remember { mutableStateOf(initial?.resolverMode ?: DnsTunnelProfile.MODE_FANOUT) }
     var spread by remember { mutableStateOf(initial?.rrSpreadCount ?: 3) }
     var authoritative by remember { mutableStateOf(initial?.authoritative ?: false) }
     var autoTune by remember { mutableStateOf(initial?.autoTune ?: false) }
     var payloadSize by remember { mutableStateOf(initial?.dnsPayloadSize ?: 0) }
     var recordType by remember { mutableStateOf(initial?.recordType ?: "txt") }
-    var qnameLen by remember { mutableStateOf(initial?.maxQnameLen ?: 101) }
+    var qnameLen by remember { mutableStateOf((initial?.maxQnameLen ?: 180).coerceAtLeast(180)) }
     var rps by remember { mutableStateOf(initial?.rps?.takeIf { it > 0 }?.toString() ?: "") }
     var idleTimeout by remember { mutableStateOf(initial?.idleTimeout?.takeIf { it > 0 }?.toString() ?: "") }
     var keepalive by remember { mutableStateOf(initial?.keepalive?.takeIf { it > 0 }?.toString() ?: "") }
@@ -185,8 +185,8 @@ fun DnsTunnelSheet(
         domain = domain.trim(),
         publicKey = publicKey.trim(),
         dnsTransport = transport,
-        // No per-profile resolvers: engines use the DNS pool directly.
-        resolvers = "",
+        // Per-config resolvers: this profile's own list only.
+        resolvers = resolvers.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(","),
         dohUrl = "",
         resolverMode = resolverMode,
         rrSpreadCount = spread,
@@ -433,13 +433,10 @@ fun DnsTunnelSheet(
                     )
                 }
             } else {
-                // No resolver field: this engine uses the DNS pool
-                // directly. Scan/device finds land in the pool.
-                Text(
-                    stringResource(Res.string.dns_uses_pool),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                // This config's own resolver list. Scan opens the
+                // scanner with this config's domain as the test domain;
+                // its add-first-100 button lands here, nowhere else.
+                Field(resolvers, Res.string.dns_tunnel_resolver, placeholder = "8.8.8.8", minLines = 3) { resolvers = it }
                 ResolverScanTools(
                     repository = repository,
                     domain = domain,
@@ -448,7 +445,10 @@ fun DnsTunnelSheet(
                         current().takeIf { it.domain.isNotBlank() }
                             ?.let { VpnProfile.fromDnsTunnel(it, id = "scan-preview", addedAt = 0L, name = name.trim()) }
                     },
-                    onAddToPool = onAddToPool,
+                    onAddResolvers = { list ->
+                        val have = resolvers.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+                        resolvers = (list + have).distinct().joinToString("\n")
+                    },
                 )
 
                 Label(Res.string.dns_tunnel_resolver_mode)

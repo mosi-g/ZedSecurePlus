@@ -417,13 +417,10 @@ internal object IosPlanner {
             ),
         )
 
-        private fun poolResolvers(): List<String> =
-            settings.dnsPoolText.split('\n', ',').map { it.trim() }
-                .filter { it.isNotEmpty() && !it.startsWith("#") }
-
         private fun dnsTunnelFor(profile: DnsTunnelProfile): DnsTunnelProfile {
-            // Resolvers come directly from the DNS pool.
-            var effective = profile.copy(resolvers = poolResolvers().take(3).joinToString(","))
+            // Resolvers are per-config, stored on the profile.
+            var effective = profile.copy(resolvers = profile.resolvers.split(',', '\n')
+                .map { it.trim() }.filter { it.isNotEmpty() }.take(8).joinToString(","))
             val workers = when (settings.dnsWorkerMode) {
                 "two" -> 2
                 "three" -> 3

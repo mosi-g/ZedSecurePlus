@@ -260,7 +260,6 @@ internal fun DnsScannerPage(
     modifier: Modifier,
     repository: ConfigRepository?,
     pick: ScanPick? = null,
-    onPool: ((List<String>) -> Unit)? = null,
 ) {
     val platform = LocalPlatform.current
     val scope = rememberCoroutineScope()
@@ -273,7 +272,7 @@ internal fun DnsScannerPage(
                     ?.let { runCatching { formJson.decodeFromString(ScanForm.serializer(), it) }.getOrNull() }
                     ?: ScanForm(country = (platform.simCountry ?: platform.mobileNetworkCountry ?: "IR").uppercase())
                 ).let { f ->
-                if (pick != null) f.copy(tunnel = pick.domain, type = pick.recordType.uppercase(), profileId = pick.profile?.id ?: "") else f
+                if (pick != null) f.copy(domain = pick.domain.ifBlank { f.domain }, tunnel = pick.domain, type = pick.recordType.uppercase(), profileId = pick.profile?.id ?: "") else f
             },
         )
     }
@@ -371,7 +370,6 @@ internal fun DnsScannerPage(
                 state = state,
                 repository = repository,
                 pick = pick,
-                onPool = onPool,
                 e2eReady = e2eReady,
                 onRunE2e = { endpoints -> e2ePlan(false)?.let { plan -> DnsScanHub.runE2e(plan, endpoints) } },
                 onCleared = {
@@ -791,7 +789,6 @@ private fun ScanResultsView(
     state: ScanState,
     repository: ConfigRepository?,
     pick: ScanPick?,
-    onPool: ((List<String>) -> Unit)?,
     e2eReady: Boolean,
     onRunE2e: (List<String>) -> Unit,
     onCleared: () -> Unit,
@@ -833,14 +830,7 @@ private fun ScanResultsView(
         ScanStatus(state)
         if (state.running) ScanButton(running = true, busy = false, onStart = {}, onStop = { DnsScanHub.stop() })
         if (pick != null) {
-            ApplyButton { pick.onApply(pickList(selected, visible, 8).map { it.endpoint }) }
-        }
-        if (onPool != null) {
-            PoolButton(selectedCount = selected.size) {
-                val list = pickList(selected, visible, 20).map { it.endpoint }
-                onPool(list)
-                scope.launch { platform.toast(getString(Res.string.dnsscan_pooled, list.size)) }
-            }
+            ApplyButton { pick.onApply(pickList(selected, visible, 100).map { it.endpoint }) }
         }
         val labels = ResultLabels.current()
         SettingsGroup {
@@ -917,7 +907,7 @@ private fun ScanResultsView(
             onDismiss = { pickConfig = false },
             onPick = { profile ->
                 pickConfig = false
-                val list = pickList(selected, state.results, 8).map { it.endpoint }
+                val list = pickList(selected, state.results, 100).map { it.endpoint }
                 val saved = repository.setResolvers(profile.id, list)
                 scope.launch {
                     platform.toast(
@@ -1144,27 +1134,6 @@ private fun Stat(title: String, value: String, label: Color, muted: Color) {
     }
 }
 
-@Composable
-private fun PoolButton(selectedCount: Int, onClick: () -> Unit) {
-    val base = stringResource(Res.string.dnsscan_pool_selected)
-    val text = if (selectedCount > 0) "$base ($selectedCount)" else base
-    if (Noir.active) {
-        NoirButton(
-            text = text,
-            onClick = onClick,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth(),
-            kind = NoirButtonKind.Secondary,
-            height = 50.dp,
-        )
-        return
-    }
-    androidx.compose.material3.OutlinedButton(
-        onClick = onClick,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth(),
-    ) {
-        Text(text, fontWeight = FontWeight.SemiBold, maxLines = 1)
-    }
-}
 
 @Composable
 private fun ApplyButton(onClick: () -> Unit) {
