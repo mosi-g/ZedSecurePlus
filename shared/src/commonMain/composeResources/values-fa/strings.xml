@@ -2389,7 +2389,7 @@
     <string name="vpngate_err_bad_config">هیچ‌کدام از رله‌های انتخاب‌شده از اعتبارسنجی رد نشدند.</string>
     <string name="amnezia_free_add_title">Amnezia Free</string>
     <string name="amnezia_free_added">Amnezia Free اضافه شد</string>
-    <string name="amnezia_free_hint">یک اکانت رایگان Cloudflare WARP ثبت می‌کند و به‌صورت AmneziaWG نصبش می‌کند؛ پکت‌های اضافی هندشیک WireGuard را پنهان می‌کنند تا جایی که WARP ساده بسته است وصل شود. برای هر پورت یک کانفیگ.</string>
+    <string name="amnezia_free_hint">اکانت رایگان Cloudflare WARP خودت را داخل اپ می‌سازد، اندپوینت‌های WARP را اسکن می‌کند و ۵ تای برتر را به‌صورت کانفیگ AmneziaWG اضافه می‌کند؛ پکت‌های اضافی هندشیک WireGuard را پنهان می‌کنند تا جایی که WARP ساده بسته است وصل شود.</string>
     <string name="amnezia_free_warning">غیررسمی: نه Amnezia است نه Cloudflare. خروجی Cloudflare WARP است؛ تازه‌سازی یک اکانت رایگان تازه ثبت می‌کند.</string>
     <string name="amnezia_free_err_missing_key">هنوز قابل استفاده نیست: Amnezia کلید عمومی دروازه را منتشر نمی‌کند (هنگام ساخت به برنامه‌شان تزریق می‌شود) و اینجا هم هیچ کلیدی تنظیم نشده، پس نمی‌شود با دروازهٔ رایگان تماس گرفت. این کلیدِ گمشده است، نه مشکل اتصال.</string>
     <string name="amnezia_free_user_country">کشور شما (کد دوحرفی)</string>

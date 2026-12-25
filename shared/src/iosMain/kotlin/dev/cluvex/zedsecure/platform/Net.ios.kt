@@ -167,3 +167,10 @@ internal actual suspend fun socks5ConnectMillis(
         PosixNet.shut(fd)
     }
 }
+
+internal actual suspend fun udpProbeMillis(
+    host: String,
+    port: Int,
+    payload: ByteArray,
+    timeoutMs: Int,
+): Long = -1L

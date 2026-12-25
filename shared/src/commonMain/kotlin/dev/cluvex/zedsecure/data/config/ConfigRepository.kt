@@ -1991,10 +1991,12 @@ class ConfigRepository(private val store: KeyValueStore) {
     }
 
     /**
-     * Install or refresh Amnezia Free: register a fresh free WARP
-     * account and install its AmneziaWG profiles (one per endpoint
-     * port) under a KIND_AMNEZIA_FREE subscription. Refresh always
-     * re-registers, so a dead/blocked config is replaced wholesale.
+     * Install or refresh Amnezia Free: register a fresh per-user
+     * free WARP account inside the app, scan WARP endpoints, and
+     * install the five best as AmneziaWG profiles under a
+     * KIND_AMNEZIA_FREE subscription (Accounts entry + sub, like
+     * every multi-config provider). Refresh re-registers and
+     * rescans, so dead/blocked configs are replaced wholesale.
      * [overAether] null keeps the current Direct/Over-Aether mode.
      */
     suspend fun installAmneziaFreeSubscription(
@@ -2007,11 +2009,11 @@ class ConfigRepository(private val store: KeyValueStore) {
         val result = AmneziaWarpApi().register()
         val subId = existing?.id ?: newId()
         val previous = _profiles.value.filter { it.subscriptionId == subId }
-        val previousActivePort = previous.firstOrNull { it.id == _activeId.value }?.port
+        val previousActive = previous.firstOrNull { it.id == _activeId.value }
         val now = currentTimeMillis()
         val effectiveOverAether = overAether ?: existing?.windscribeOverAether ?: false
         val built = result.serverConfigs.map { config ->
-            val old = previous.firstOrNull { it.port == config.port }
+            val old = previous.firstOrNull { it.address == config.address && it.port == config.port }
             VpnProfile.fromAnyLink(
                 link = ShareLink.build(config),
                 id = old?.id ?: newId(),
@@ -2048,8 +2050,10 @@ class ConfigRepository(private val store: KeyValueStore) {
         _subscriptions.value = if (existing == null) _subscriptions.value + sub
             else _subscriptions.value.map { if (it.id == subId) sub else it }
         persistSubscriptions()
-        val active = built.firstOrNull { it.port == previousActivePort } ?: built.first()
-        if (previousActivePort != null || _activeId.value == null ||
+        val active = built.firstOrNull {
+            it.address == previousActive?.address && it.port == previousActive?.port
+        } ?: built.first()
+        if (previousActive != null || _activeId.value == null ||
             profile(_activeId.value!!) == null
         ) {
             setActive(active.id)

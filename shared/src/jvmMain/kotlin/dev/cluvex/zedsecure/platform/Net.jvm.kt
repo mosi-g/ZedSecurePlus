@@ -234,3 +234,26 @@ internal actual suspend fun socks5ConnectMillis(
         runCatching { if (!socket.isClosed) socket.close() }
     }
 }
+
+internal actual suspend fun udpProbeMillis(
+    host: String,
+    port: Int,
+    payload: ByteArray,
+    timeoutMs: Int,
+): Long = withContext(Dispatchers.IO) {
+    var socket: java.net.DatagramSocket? = null
+    val start = System.currentTimeMillis()
+    try {
+        val address = java.net.InetAddress.getByName(host)
+        socket = java.net.DatagramSocket().apply { soTimeout = timeoutMs }
+        socket.connect(address, port)
+        socket.send(java.net.DatagramPacket(payload, payload.size, address, port))
+        val buffer = ByteArray(2048)
+        socket.receive(java.net.DatagramPacket(buffer, buffer.size))
+        (System.currentTimeMillis() - start).coerceAtLeast(1)
+    } catch (e: Exception) {
+        -1L
+    } finally {
+        runCatching { socket?.close() }
+    }
+}

@@ -4,6 +4,13 @@ import dev.cluvex.zedsecure.crypto.WireGuardKeys
 import dev.cluvex.zedsecure.platform.currentTimeMillis
 import dev.cluvex.zedsecure.platform.httpJson
 import dev.cluvex.zedsecure.platform.secureRandomBytes
+import dev.cluvex.zedsecure.platform.tcpConnectMillis
+import dev.cluvex.zedsecure.platform.udpProbeMillis
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.serialization.json.Json
@@ -31,14 +38,24 @@ import kotlinx.serialization.json.put
  * packets are ignored by the peer but break the fixed-size
  * handshake signature DPI looks for.
  *
+ * The account is per-user: it is registered inside the app when
+ * the user creates Amnezia Free, never shared or baked in.
  * Registration is anonymous and free; refresh registers a fresh
- * account/keypair. One profile per WARP endpoint port is issued so
- * a blocked port can be swapped without re-registering.
+ * account/keypair and rescans. Known WARP endpoint IPs are scanned
+ * and the five best-responding endpoints become the configs.
  */
 object AmneziaFree {
     const val REGISTRATION_URL = "https://api.cloudflareclient.com/v0a2158/reg"
     const val CLIENT_VERSION = "a-6.10-2158"
     val ENDPOINT_PORTS = listOf(2408, 500, 1701, 4500)
+    const val TOP_ENDPOINTS = 5
+
+    /** Known WARP anycast endpoint ranges scanned for the best five. */
+    val ENDPOINT_IPS: List<String> = buildList {
+        for (last in 1..10) add("162.159.192.$last")
+        for (last in 1..10) add("162.159.193.$last")
+        for (third in 96..99) for (last in 1..5) add("188.114.$third.$last")
+    }
 }
 
 enum class AmneziaFreeError { NETWORK, RATE_LIMITED, HTTP, CONFIG }
@@ -121,19 +138,21 @@ class AmneziaWarpApi {
             ?: AmneziaFree.ENDPOINT_PORTS
         // client_id is the 3 reserved bytes WARP expects in every
         // WireGuard header; without them the peer drops traffic.
-        val reserved = config.string("client_id")
+        val reservedBytes = config.string("client_id")
             ?.let { runCatching { Base64.decode(it) }.getOrNull() }
             ?.takeIf { it.size == 3 }
+        val reserved = reservedBytes
             ?.joinToString(",") { (it.toInt() and 0xff).toString() }
         val localAddresses = buildList {
             add("$v4/32")
             if (v6 != null) add("$v6/128")
         }
-        val configs = ports.map { port ->
+        val endpoints = scanEndpoints(host, ports, reservedBytes)
+        val configs = endpoints.map { (endpointHost, port) ->
             ServerConfig(
                 protocol = Protocol.AMNEZIAWG,
-                remark = "Amnezia Free · WARP $port",
-                address = host,
+                remark = "Amnezia Free · $endpointHost:$port",
+                address = endpointHost,
                 port = port,
                 secretKey = keyPair.privateKey,
                 peerPublicKey = peerPublicKey,
@@ -147,6 +166,67 @@ class AmneziaWarpApi {
             )
         }
         return AmneziaFreeResult(configs, host)
+    }
+
+    /**
+     * Scan known WARP endpoints and return the [AmneziaFree.TOP_ENDPOINTS]
+     * best. Each candidate IP is probed on the issued ports with a
+     * WireGuard-shaped initiation datagram (type 1 + reserved bytes);
+     * endpoints that answer rank by reply time. When nothing answers
+     * (some networks drop the probe), candidates rank by TCP connect
+     * time to the same anycast IP, and the issued host fills any gap,
+     * so five configs are always produced.
+     */
+    private suspend fun scanEndpoints(
+        issuedHost: String,
+        ports: List<Int>,
+        reservedBytes: ByteArray?,
+    ): List<Pair<String, Int>> = coroutineScope {
+        val payload = ByteArray(148).also { packet ->
+            secureRandomBytes(148).copyInto(packet)
+            packet[0] = 1
+            packet[1] = 0
+            reservedBytes?.copyInto(packet, destinationOffset = 1)
+            packet[4] = 0
+        }
+        val scanPorts = ports.take(2).ifEmpty { listOf(2408) }
+        val candidates = AmneziaFree.ENDPOINT_IPS.flatMap { ip ->
+            scanPorts.map { port -> ip to port }
+        }
+        val permits = Semaphore(16)
+        val probed = candidates.map { (ip, port) ->
+            async {
+                permits.withPermit {
+                    Triple(ip, port, udpProbeMillis(ip, port, payload, 1_500))
+                }
+            }
+        }.awaitAll()
+        val answered = probed.filter { it.third >= 0 }
+            .sortedBy { it.third }
+            .map { it.first to it.second }
+        val ranked = if (answered.size >= AmneziaFree.TOP_ENDPOINTS) {
+            answered
+        } else {
+            val tcpRanked = AmneziaFree.ENDPOINT_IPS.map { ip ->
+                async {
+                    permits.withPermit { ip to tcpConnectMillis(ip, 443, 1_500) }
+                }
+            }.awaitAll()
+                .filter { it.second >= 0 }
+                .sortedBy { it.second }
+                .flatMap { (ip, _) -> scanPorts.map { port -> ip to port } }
+            (answered + tcpRanked).distinct()
+        }
+        val top = ranked.take(AmneziaFree.TOP_ENDPOINTS).toMutableList()
+        var fill = 0
+        while (top.size < AmneziaFree.TOP_ENDPOINTS) {
+            val port = ports[fill % ports.size]
+            val candidate = issuedHost to port
+            if (candidate !in top) top.add(candidate)
+            fill++
+            if (fill > ports.size * 2) break
+        }
+        top
     }
 
     private fun JsonObject.string(key: String): String? =

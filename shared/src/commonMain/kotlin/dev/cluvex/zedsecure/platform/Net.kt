@@ -38,6 +38,18 @@ internal expect suspend fun dnsOverTcp(
 internal expect suspend fun tcpConnectMillis(host: String, port: Int, timeoutMs: Int): Long
 
 /**
+ * Sends [payload] as one UDP datagram to [host]:[port] and waits for
+ * any reply datagram. Returns elapsed milliseconds (>= 1), or -1 on
+ * timeout/failure. Used to rank UDP endpoints (WARP) by response.
+ */
+internal expect suspend fun udpProbeMillis(
+    host: String,
+    port: Int,
+    payload: ByteArray,
+    timeoutMs: Int,
+): Long
+
+/**
  * Times a SOCKS5 CONNECT to [host]:[port] through the local SOCKS5
  * server at 127.0.0.1:[socksPort] (greeting + CONNECT handshake, until
  * the reply is read). A domain [host] is sent as a domain address so
