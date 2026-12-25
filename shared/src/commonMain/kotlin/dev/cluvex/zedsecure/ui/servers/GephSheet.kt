@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -187,23 +186,11 @@ fun GephSheet(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        // Direct only, shown as a disabled Over Aether chip so the
-        // missing mode is explicit, never a silent direct fallback.
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = true,
-                onClick = {},
-                label = { Text(stringResource(Res.string.windscribe_mode_direct)) },
-            )
-            FilterChip(
-                selected = false,
-                onClick = {},
-                enabled = false,
-                label = { Text(stringResource(Res.string.windscribe_mode_aether)) },
-            )
-        }
+        // Direct only (the core has no upstream-proxy setting), so
+        // there is no mode picker; instead, warn that the first run
+        // may need another VPN on networks where Geph is blocked.
         Text(
-            stringResource(Res.string.geph_direct_only),
+            stringResource(Res.string.geph_first_run_note),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

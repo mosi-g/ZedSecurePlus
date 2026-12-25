@@ -2326,7 +2326,7 @@
     <string name="geph_added">Geph اضافه شد</string>
     <string name="geph_free_access">حساب رایگان</string>
     <string name="geph_hint">با یک ضربه یک حساب رایگان Geph روی همین دستگاه ساخته می‌شود (هسته یک پازل اثبات کار حل می‌کند و ممکن است چند دقیقه طول بکشد) و به‌صورت حساب نصب می‌شود. یا سکرت حسابی را که دارید بچسبانید؛ قبل از ذخیره با Geph بررسی می‌شود و مهرشده نگه داشته می‌شود — دیگر هرگز نشان داده نمی‌شود.</string>
-    <string name="geph_direct_only">فقط مستقیم: هستهٔ Geph تنظیم پروکسی بالادست ندارد، پس Geph نمی‌تواند روی Aether اجرا شود. می‌تواند برای پروفایل‌های دیگر زنجیره را حمل کند.</string>
+    <string name="geph_first_run_note">در صورت وصل نشدن روی نت شما، برای اولین راه‌اندازی یک وی‌پی‌ان خارج از اپ روشن کنید
     <string name="geph_unavailable">هستهٔ Geph روی این دستگاه موجود نیست (فقط اندروید arm64).</string>
     <string name="geph_current_exit">خروجی فعلی: %1$s</string>
     <string name="geph_exit_label">کشور خروجی</string>
