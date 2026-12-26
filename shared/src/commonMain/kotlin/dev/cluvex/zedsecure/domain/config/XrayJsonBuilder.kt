@@ -266,9 +266,23 @@ object XrayJsonBuilder {
         options: BuildOptions = BuildOptions(),
         remoteDns: String = ENGINE_REMOTE_DNS,
     ): String {
+        // FakeDNS for engine fronts: every app lookup otherwise
+        // becomes a DoH query through the slow tunnel (seconds each,
+        // 15s timeouts, retry storms that bury the session). With
+        // fake answers the domain itself is carried to the engine
+        // SOCKS and resolved at the far end. Only when no split
+        // routing depends on real IPs: user rulesets, custom rules
+        // or bypass-Iran keep the real-answer path.
+        val splitRouting = options.rulesets.isNotEmpty() ||
+            options.customDirectRules.isNotEmpty() ||
+            options.customProxyRules.isNotEmpty() ||
+            options.customBlockRules.isNotEmpty() || options.bypassIran
         val frontOptions = options.copy(
             carrier = false,
             localDns = true,
+            fakeDns = options.fakeDns || !splitRouting,
+            sniffing = true,
+            routeOnly = false,
             dialerSocksPort = null,
             serverDns = emptyList(),
             remoteDns = streamDns(remoteDns),
@@ -1309,6 +1323,25 @@ object XrayJsonBuilder {
                 } else add(options.remoteDns)
             }
             remoteServer()
+            // Parallel fallback DoH for engine fronts: one slow DoH
+            // connection through a DNS tunnel serializes every lookup
+            // behind it. A second provider raced in parallel
+            // (parallelQuery below) keeps answers flowing when the
+            // first stalls.
+            if (options.engineFront != null) {
+                val fallback = when {
+                    options.remoteDns.contains("dns.google") ->
+                        "https://cloudflare-dns.com/dns-query"
+                    options.remoteDns.contains("cloudflare-dns.com") ->
+                        "https://dns.google/dns-query"
+                    else -> null
+                }
+                if (fallback != null) addJsonObject {
+                    put("address", fallback)
+                    put("timeoutMs", 15_000)
+                    put("serveStale", true)
+                }
+            }
             if (fakeDnsActive(options)) addJsonObject {
                 put("address", options.remoteDns)
                 if (options.engineFront != null) {
@@ -1339,6 +1372,7 @@ object XrayJsonBuilder {
 
         put("tag", TAG_DNS_MODULE)
 
+        if (options.engineFront != null) put("parallelQuery", true)
         put("queryStrategy", if (options.preferIpv6) "UseIP" else "UseIPv4")
     }
 

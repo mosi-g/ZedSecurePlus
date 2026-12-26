@@ -65,22 +65,30 @@ func main() {
 	// recovers. Candidates are the profile's own resolvers first;
 	// the country list is upstream's bundled in-country set.
 	cands := normalizeResolvers(*candidates)
+	// Gentle discovery: upstream defaults (Want 16, Concurrency
+	// 16, Pace 20ms) probe candidates in a burst that itself
+	// rate-limits resolvers on filtered networks. WhiteDNS's
+	// official client ships Want 2 / Concurrency 2 / Pace 1s for
+	// the same engine; stay near that.
 	discovery := soar.Discovery{
-		Enabled:    len(cands) > 0 || *discoveryCountry != "",
-		Country:    *discoveryCountry,
-		Candidates: cands,
-		Want:       16,
+		Enabled:     len(cands) > 0 || *discoveryCountry != "",
+		Country:     *discoveryCountry,
+		Candidates:  cands,
+		Want:        8,
+		Concurrency: 2,
+		Pace:        500 * time.Millisecond,
 	}
 	client, err := soar.NewClient(soar.Config{
 		Zone:      *domain,
 		ServerKey: key,
 		Resolvers: paths,
 		Discovery: discovery,
-		// Gentler than the defaults (128/32): a phone full of apps
-		// retrying at once floods resolvers into rate limiting,
-		// which is what killed sessions after ~25s.
-		MaxInflight:   64,
-		MaxPathWindow: 16,
+		// Middle ground vs the defaults (128/32): 64/16 starved
+		// throughput once discovery kept the session alive, while
+		// full defaults flood resolvers into rate limiting.
+		MaxInflight:   96,
+		MaxPathWindow: 24,
+		MaxStreams:    128,
 	})
 	if err != nil {
 		log.Fatalf("soar client: %v", err)
