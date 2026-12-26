@@ -626,7 +626,9 @@ build_slipstream() {
   local key
   # v2: picoquic cmake explicit OpenSSL library paths (see below); the
   # marker invalidates cores cached by the pre-fix build logic.
-  key="$(digest "$ROOT/native/dnscore/slipstream/main.go")-openssl-libs-v2"
+  # v3: per-ABI picoquic build tree (see the rm below); invalidates any
+  # armv7 core cached from the mixed-ABI build.
+  key="$(digest "$ROOT/native/dnscore/slipstream/main.go")-openssl-libs-v3"
   local missing=""
   for abi in $CORE_ABIS; do
     local acached dest
@@ -733,14 +735,23 @@ PYEOF
     # cc crate falls back to them for the cross target, and host build
     # scripts/subprocesses must not inherit a cross compiler. HOST_CC/HOST_CXX
     # pin host compilations to the host toolchain explicitly. Each ABI gets
-    # its own CARGO_TARGET_DIR so picoquic's cmake build tree (driven by
-    # build.rs from ANDROID_ABI) never mixes ABIs.
+    # its own CARGO_TARGET_DIR, but that alone is not enough: slipstream-ffi's
+    # build.rs builds picoquic into a fixed .picoquic-build tree inside the
+    # source checkout (visible as -L .../src/.picoquic-build at link time),
+    # shared across ABIs. The arm64 run populated it first and the armv7 run
+    # reused its arm64 cmake cache/objects, so linking the armv7 client died
+    # with "bbr.c.o is incompatible with armelf_linux_eabi" (CI 2026-12-26).
+    # Remove the tree before every ABI so picoquic is configured and compiled
+    # fresh for ANDROID_ABI each time.
+    rm -rf "$src/.picoquic-build"
     local triple_env
     triple_env=$(echo "$rust_target" | tr '-' '_')
     env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
     -u AR -u RANLIB -u TARGET_CC -u TARGET_CXX \
     HOST_CC=cc HOST_CXX=c++ \
     ANDROID_NDK_HOME="$ndk" ANDROID_ABI="$abi" ANDROID_PLATFORM=android-24 \
+    CMAKE_ANDROID_ARCH_ABI="$abi" \
+    CMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
     "CC_${triple_env}=$cc" "CXX_${triple_env}=$cxx" \
     "AR_${triple_env}=$ar" "RANLIB_${triple_env}=$prebuilt/bin/llvm-ranlib" \
     "CARGO_TARGET_$(echo "$triple_env" | tr '[:lower:]' '[:upper:]')_LINKER=$cc" \
