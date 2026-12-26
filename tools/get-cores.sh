@@ -6,7 +6,7 @@ CACHE="${CORES_CACHE:-$ROOT/build/cores}"
 
 # Compiler-environment hygiene. This script mixes host builds (cargo-ndk
 # install, Go toolchains, build scripts, and any Python/maturin subprocess
-# a core's build system spawns) with arm64 cross builds. Inherited
+# a core's build system spawns) with arm64/armv7 cross builds. Inherited
 # CC/CFLAGS & friends leak across that boundary both ways: a cross CC makes
 # host builds die on host flags (gcc/clang rejecting '-m64' for an aarch64
 # target, e.g. maturin building pydantic-core), and host CFLAGS leak into
@@ -21,6 +21,10 @@ unset CC CXX CFLAGS CXXFLAGS CPPFLAGS LDFLAGS AR RANLIB STRIP LD \
   CFLAGS_aarch64_linux_android CXXFLAGS_aarch64_linux_android \
   AR_aarch64_linux_android RANLIB_aarch64_linux_android \
   CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER \
+  CC_armv7_linux_androideabi CXX_armv7_linux_androideabi \
+  CFLAGS_armv7_linux_androideabi CXXFLAGS_armv7_linux_androideabi \
+  AR_armv7_linux_androideabi RANLIB_armv7_linux_androideabi \
+  CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER \
   RUST_ANDROID_GRADLE_CC RUST_ANDROID_GRADLE_AR \
   ANDROID_ABI ANDROID_PLATFORM
 
@@ -36,6 +40,54 @@ fi
 
 digest() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{print $1}'
+}
+
+# Cores built from source ship for both ARM ABIs, so armeabi-v7a is as
+# complete as arm64-v8a; x86/x86_64 still ship without them and the app
+# reports those engines unavailable there.
+CORE_ABIS="arm64-v8a armeabi-v7a"
+
+# GOARCH for an Android ABI (armv7 also needs GOARM=7 at build time).
+goarch_for_abi() {
+  case "$1" in
+    arm64-v8a) echo arm64 ;;
+    armeabi-v7a) echo arm ;;
+    *) echo "goarch_for_abi: unsupported ABI $1" >&2; return 1 ;;
+  esac
+}
+
+# Per-ABI cache directory under a core's cache root. arm64-v8a keeps the
+# legacy root layout so existing CI caches stay valid; other ABIs get a
+# subdirectory, so a cached arm64 lib can never be served as armv7.
+abi_cache_dir() {
+  if [ "$2" = arm64-v8a ]; then echo "$1"; else echo "$1/$2"; fi
+}
+
+# Exports GOOS/GOARCH/GOARM/CGO_ENABLED (and CC/CXX when needed) for a Go
+# Android build of one ABI. arm64 builds CGO-free as before; android/arm
+# cannot: Go requires external (cgo) linking for android/arm PIEs
+# ("android/arm requires external (cgo) linking, but cgo is not
+# enabled"), so armv7 Go cores build with CGO_ENABLED=1 and the NDK's
+# armv7a clang. That makes the NDK a hard requirement for armv7 Go cores
+# (CI already installs it for the Rust cores).
+setup_go_android() {
+  local abi=$1
+  GOARCH=$(goarch_for_abi "$abi") || return 1
+  export GOOS=android GOARCH GOARM=7
+  if [ "$abi" = armeabi-v7a ]; then
+    local ndk prebuilt
+    ndk=$(find_ndk) || { echo "go $abi build needs an Android NDK, none found (set ANDROID_NDK_HOME)" >&2; return 1; }
+    prebuilt=$(ls -d "$ndk"/toolchains/llvm/prebuilt/* | head -1)
+    CC="$prebuilt/bin/armv7a-linux-androideabi24-clang"
+    CXX="$prebuilt/bin/armv7a-linux-androideabi24-clang++"
+    [ -x "$CC" ] || { echo "go $abi build: $CC is missing" >&2; return 1; }
+    CGO_ENABLED=1
+    export CC CXX CGO_ENABLED
+  else
+    CGO_ENABLED=0
+    export CGO_ENABLED
+    unset CC CXX
+  fi
 }
 
 fetch() {
@@ -163,8 +215,8 @@ fetch_aether() {
 # --- Lantern (radiance) ---------------------------------------------------
 # liblantern.so is built from source, not fetched: radiance at a pinned
 # commit plus the wrapper in native/lantern (see native/lantern/README.md).
-# arm64-v8a only; other ABIs ship without it and the app reports Lantern
-# unavailable there. This runs inside the existing get-cores CI step, so no
+# arm64-v8a + armeabi-v7a; x86/x86_64 ship without it and the app reports
+# Lantern unavailable there. This runs inside the existing get-cores CI step, so no
 # workflow change is needed.
 LANTERN_COMMIT=28bf3908999f76f5e8cfd8fd302c81e8c5677c37
 LANTERN_TAGS=novpn,with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme
@@ -239,26 +291,34 @@ find_ndk() {
 }
 
 build_lantern() {
-  local jni=$1 dest="$1/arm64-v8a"
-  mkdir -p "$dest"
+  local jni=$1
   local abi
-  for abi in armeabi-v7a x86 x86_64; do
+  for abi in x86 x86_64; do
     rm -f "$jni/$abi/liblantern.so"
   done
   local cached="$CACHE/lantern/$LANTERN_COMMIT"
   local key
   key="$(digest "$ROOT/native/lantern/main.go")-$(digest "$ROOT/native/lantern/netlink.patch")-$LANTERN_TAGS"
-  if [ -s "$cached/liblantern.so" ] && [ -f "$cached/stamp" ] && [ "$(cat "$cached/stamp")" = "$key" ]; then
-    cp "$cached/liblantern.so" "$dest/liblantern.so"
-    if [ -s "$cached/libc++_shared.so" ]; then
-      cp "$cached/libc++_shared.so" "$dest/libc++_shared.so"
+  local missing=""
+  for abi in $CORE_ABIS; do
+    local acached dest
+    acached=$(abi_cache_dir "$cached" "$abi")
+    dest="$jni/$abi"
+    mkdir -p "$dest"
+    if [ -s "$acached/liblantern.so" ] && [ -f "$acached/stamp" ] && [ "$(cat "$acached/stamp")" = "$key" ]; then
+      cp "$acached/liblantern.so" "$dest/liblantern.so"
+      if [ -s "$acached/libc++_shared.so" ]; then
+        cp "$acached/libc++_shared.so" "$dest/libc++_shared.so"
+      fi
+      echo "lantern: reusing cached liblantern.so ($abi) for radiance $LANTERN_COMMIT"
+    else
+      missing="$missing $abi"
     fi
-    echo "lantern: reusing cached liblantern.so for radiance $LANTERN_COMMIT"
-    return 0
-  fi
+  done
+  [ -n "$missing" ] || return 0
   local go
   go=$(go_bin)
-  echo "lantern: building radiance $LANTERN_COMMIT with $("$go" version)"
+  echo "lantern: building radiance $LANTERN_COMMIT for$missing with $("$go" version)"
   local work="$CACHE/lantern/work" src="$CACHE/lantern/work/radiance"
   rm -rf "$work"
   mkdir -p "$src"
@@ -269,9 +329,6 @@ build_lantern() {
   git -C "$src" apply "$ROOT/native/lantern/netlink.patch"
   mkdir -p "$src/cmd/zedlantern"
   cp "$ROOT/native/lantern/main.go" "$src/cmd/zedlantern/main.go"
-  mkdir -p "$cached"
-  local out="$cached/liblantern.so"
-  rm -f "$out" "$cached/libc++_shared.so"
   # Module sums in radiance's go.sum still verify downloads; GOSUMDB=off
   # only skips the checksum-database lookup, which some networks block.
   export GOPATH="$CACHE/lantern/gopath" GOCACHE="$CACHE/lantern/gocache"
@@ -280,62 +337,85 @@ build_lantern() {
   mkdir -p "$GOTMPDIR"
   export GOTOOLCHAIN=local GOFLAGS=-mod=mod
   export GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" GOSUMDB="${GOSUMDB:-off}"
-  echo "lantern: trying CGO_ENABLED=0 (pure Go)"
-  if (cd "$src" && CGO_ENABLED=0 GOOS=android GOARCH=arm64 "$go" build \
-        -tags "$LANTERN_TAGS" -ldflags="-s -w -checklinkname=0" \
-        -o "$out" ./cmd/zedlantern); then
-    echo "lantern: built with CGO_ENABLED=0; no libc++_shared.so needed"
-  else
-    echo "lantern: CGO_ENABLED=0 failed; falling back to CGO_ENABLED=1 with NDK clang" >&2
-    local ndk
-    ndk=$(find_ndk) || { echo "lantern: CGO build needs an Android NDK, none found (set ANDROID_NDK_HOME)" >&2; exit 1; }
-    local prebuilt
-    prebuilt=$(ls -d "$ndk"/toolchains/llvm/prebuilt/* | head -1)
-    # API 24 is the app's minSdk.
-    local cc="$prebuilt/bin/aarch64-linux-android24-clang"
-    local cxx="$prebuilt/bin/aarch64-linux-android24-clang++"
-    [ -x "$cc" ] || { echo "lantern: $cc is missing" >&2; exit 1; }
-    (cd "$src" && CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$cc" CXX="$cxx" "$go" build \
-        -tags "$LANTERN_TAGS" -ldflags="-s -w -checklinkname=0" \
-        -o "$out" ./cmd/zedlantern)
-    local libcpp="$prebuilt/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
-    [ -s "$libcpp" ] || { echo "lantern: $libcpp is missing" >&2; exit 1; }
-    cp "$libcpp" "$cached/libc++_shared.so"
-    echo "lantern: built with CGO_ENABLED=1 via $cc; shipping libc++_shared.so beside it"
-  fi
-  chmod 644 "$out"
-  cp "$out" "$dest/liblantern.so"
-  if [ -s "$cached/libc++_shared.so" ]; then
-    cp "$cached/libc++_shared.so" "$dest/libc++_shared.so"
-  fi
-  printf '%s' "$key" > "$cached/stamp"
-  ls -lh "$dest/liblantern.so"
+  for abi in $missing; do
+    local acached dest goarch
+    acached=$(abi_cache_dir "$cached" "$abi")
+    dest="$jni/$abi"
+    goarch=$(goarch_for_abi "$abi")
+    mkdir -p "$acached"
+    local out="$acached/liblantern.so"
+    rm -f "$out" "$acached/libc++_shared.so"
+    echo "lantern: trying CGO_ENABLED=0 (pure Go) for $abi"
+    if [ "$abi" = arm64-v8a ] && (cd "$src" && CGO_ENABLED=0 GOOS=android GOARCH="$goarch" GOARM=7 "$go" build \
+          -tags "$LANTERN_TAGS" -ldflags="-s -w -checklinkname=0" \
+          -o "$out" ./cmd/zedlantern); then
+      echo "lantern: built $abi with CGO_ENABLED=0; no libc++_shared.so needed"
+    else
+      echo "lantern: CGO_ENABLED=0 failed for $abi; falling back to CGO_ENABLED=1 with NDK clang" >&2
+      local ndk
+      ndk=$(find_ndk) || { echo "lantern: CGO build needs an Android NDK, none found (set ANDROID_NDK_HOME)" >&2; exit 1; }
+      local prebuilt triple
+      prebuilt=$(ls -d "$ndk"/toolchains/llvm/prebuilt/* | head -1)
+      # API 24 is the app's minSdk.
+      case "$abi" in
+        arm64-v8a) triple=aarch64-linux-android ;;
+        armeabi-v7a) triple=armv7a-linux-androideabi ;;
+      esac
+      local cc="$prebuilt/bin/${triple}24-clang"
+      local cxx="$prebuilt/bin/${triple}24-clang++"
+      [ -x "$cc" ] || { echo "lantern: $cc is missing" >&2; exit 1; }
+      (cd "$src" && CGO_ENABLED=1 GOOS=android GOARCH="$goarch" GOARM=7 CC="$cc" CXX="$cxx" "$go" build \
+          -tags "$LANTERN_TAGS" -ldflags="-s -w -checklinkname=0" \
+          -o "$out" ./cmd/zedlantern)
+      local libcpp_triple="$triple"
+      [ "$abi" = armeabi-v7a ] && libcpp_triple=arm-linux-androideabi
+      local libcpp="$prebuilt/sysroot/usr/lib/$libcpp_triple/libc++_shared.so"
+      [ -s "$libcpp" ] || { echo "lantern: $libcpp is missing" >&2; exit 1; }
+      cp "$libcpp" "$acached/libc++_shared.so"
+      echo "lantern: built $abi with CGO_ENABLED=1 via $cc; shipping libc++_shared.so beside it"
+    fi
+    chmod 644 "$out"
+    cp "$out" "$dest/liblantern.so"
+    if [ -s "$acached/libc++_shared.so" ]; then
+      cp "$acached/libc++_shared.so" "$dest/libc++_shared.so"
+    fi
+    printf '%s' "$key" > "$acached/stamp"
+    ls -lh "$dest/liblantern.so"
+  done
 }
 
 # --- WS tunnel (Windscribe wstunnel) -------------------------------------
 # libwstunnel.so is built from source: Windscribe's open-source wstunnel
 # proxy (GPL-3.0) at a pinned commit, the same core the official client
 # ships for its WStunnel (type 1) and Stealth (type 2) protocols.
-# arm64-v8a only, like Lantern; other ABIs ship without it and the app
-# reports WS tunnel unavailable there.
+# arm64-v8a + armeabi-v7a, like Lantern; x86/x86_64 ship without it and
+# the app reports WS tunnel unavailable there.
 WSTUNNEL_COMMIT=fb08ad73656a94c00247ae213506de751e46592f
 
 build_wstunnel() {
-  local jni=$1 dest="$1/arm64-v8a"
-  mkdir -p "$dest"
+  local jni=$1
   local abi
-  for abi in armeabi-v7a x86 x86_64; do
+  for abi in x86 x86_64; do
     rm -f "$jni/$abi/libwstunnel.so"
   done
   local cached="$CACHE/wstunnel/$WSTUNNEL_COMMIT"
-  if [ -s "$cached/libwstunnel.so" ]; then
-    cp "$cached/libwstunnel.so" "$dest/libwstunnel.so"
-    echo "wstunnel: reusing cached libwstunnel.so for $WSTUNNEL_COMMIT"
-    return 0
-  fi
+  local missing=""
+  for abi in $CORE_ABIS; do
+    local acached dest
+    acached=$(abi_cache_dir "$cached" "$abi")
+    dest="$jni/$abi"
+    mkdir -p "$dest"
+    if [ -s "$acached/libwstunnel.so" ]; then
+      cp "$acached/libwstunnel.so" "$dest/libwstunnel.so"
+      echo "wstunnel: reusing cached libwstunnel.so ($abi) for $WSTUNNEL_COMMIT"
+    else
+      missing="$missing $abi"
+    fi
+  done
+  [ -n "$missing" ] || return 0
   local go
   go=$(go_bin)
-  echo "wstunnel: building Windscribe/wstunnel $WSTUNNEL_COMMIT with $("$go" version)"
+  echo "wstunnel: building Windscribe/wstunnel $WSTUNNEL_COMMIT for$missing with $("$go" version)"
   local work="$CACHE/wstunnel/work" src="$CACHE/wstunnel/work/wstunnel"
   rm -rf "$work"
   mkdir -p "$src"
@@ -343,31 +423,36 @@ build_wstunnel() {
   git -C "$src" remote add origin https://github.com/Windscribe/wstunnel.git
   git -C "$src" fetch -q --depth 1 origin "$WSTUNNEL_COMMIT"
   git -C "$src" checkout -q --detach FETCH_HEAD
-  mkdir -p "$cached"
-  local out="$cached/libwstunnel.so"
-  rm -f "$out"
   export GOPATH="$CACHE/wstunnel/gopath" GOCACHE="$CACHE/wstunnel/gocache"
   export GOTMPDIR="$CACHE/wstunnel/gotmp"
   mkdir -p "$GOTMPDIR"
   export GOTOOLCHAIN=local GOFLAGS=-mod=mod
   export GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" GOSUMDB="${GOSUMDB:-off}"
-  (cd "$src" && CGO_ENABLED=0 GOOS=android GOARCH=arm64 "$go" build \
-        -ldflags="-s -w" -o "$out" .)
-  chmod 644 "$out"
-  cp "$out" "$dest/libwstunnel.so"
-  ls -lh "$dest/libwstunnel.so"
+  for abi in $missing; do
+    local acached dest goarch
+    acached=$(abi_cache_dir "$cached" "$abi")
+    dest="$jni/$abi"
+    goarch=$(goarch_for_abi "$abi")
+    mkdir -p "$acached"
+    local out="$acached/libwstunnel.so"
+    rm -f "$out"
+    setup_go_android "$abi"
+    (cd "$src" && "$go" build -ldflags="-s -w" -o "$out" .)
+    chmod 644 "$out"
+    cp "$out" "$dest/libwstunnel.so"
+    ls -lh "$dest/libwstunnel.so"
+  done
 }
 
 # --- Rakhsh (mosi VPN core) ----------------------------------------------
 # librakhsh_jni.so is built from the vendored sources in native/rakhsh,
 # native/rakhsh-jni and native/shabdiz (copied from mosi-vpn-android-v2)
-# with cargo-ndk. arm64-v8a only, like Lantern; other ABIs ship without
-# it and the app reports the Rakhsh core unavailable there.
+# with cargo-ndk. arm64-v8a + armeabi-v7a, like Lantern; x86/x86_64 ship
+# without it and the app reports the Rakhsh core unavailable there.
 build_rakhsh() {
-  local jni=$1 dest="$1/arm64-v8a"
-  mkdir -p "$dest"
+  local jni=$1
   local abi
-  for abi in armeabi-v7a x86 x86_64; do
+  for abi in x86 x86_64; do
     rm -f "$jni/$abi/librakhsh_jni.so"
   done
   local cached="$CACHE/rakhsh"
@@ -377,9 +462,14 @@ build_rakhsh() {
       \( -name '*.rs' -o -name 'Cargo.toml' -o -name 'Cargo.lock' \) -type f \
       | sort | xargs cat | if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi \
       | awk '{print $1}')
-  if [ -s "$cached/librakhsh_jni.so" ] && [ -f "$cached/stamp" ] && [ "$(cat "$cached/stamp")" = "$key" ]; then
-    cp "$cached/librakhsh_jni.so" "$dest/librakhsh_jni.so"
-    echo "rakhsh: reusing cached librakhsh_jni.so"
+  # arm64-v8a keeps the legacy cache path; armeabi-v7a lives beside it.
+  if [ -s "$cached/librakhsh_jni.so" ] && [ -s "$cached/armeabi-v7a/librakhsh_jni.so" ] \
+      && [ -f "$cached/stamp" ] && [ "$(cat "$cached/stamp")" = "$key" ]; then
+    for abi in $CORE_ABIS; do
+      mkdir -p "$jni/$abi"
+      cp "$(abi_cache_dir "$cached" "$abi")/librakhsh_jni.so" "$jni/$abi/librakhsh_jni.so"
+    done
+    echo "rakhsh: reusing cached librakhsh_jni.so (arm64-v8a + armeabi-v7a)"
     return 0
   fi
   command -v cargo >/dev/null 2>&1 || {
@@ -387,7 +477,7 @@ build_rakhsh() {
     exit 1
   }
   if command -v rustup >/dev/null 2>&1; then
-    rustup target add aarch64-linux-android >/dev/null 2>&1 || true
+    rustup target add aarch64-linux-android armv7-linux-androideabi >/dev/null 2>&1 || true
   fi
   if ! cargo ndk --version >/dev/null 2>&1; then
     echo "rakhsh: installing cargo-ndk 3.5.4"
@@ -400,6 +490,10 @@ build_rakhsh() {
       -u CXXFLAGS_aarch64_linux_android -u AR_aarch64_linux_android \
       -u RANLIB_aarch64_linux_android \
       -u CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER \
+      -u CC_armv7_linux_androideabi -u CXX_armv7_linux_androideabi \
+      -u CFLAGS_armv7_linux_androideabi -u CXXFLAGS_armv7_linux_androideabi \
+      -u AR_armv7_linux_androideabi -u RANLIB_armv7_linux_androideabi \
+      -u CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER \
       HOST_CC=cc HOST_CXX=c++ \
       cargo install cargo-ndk --version 3.5.4 --locked
   fi
@@ -408,7 +502,7 @@ build_rakhsh() {
     echo "rakhsh: cargo-ndk needs an Android NDK, none found (set ANDROID_NDK_HOME)" >&2
     exit 1
   }
-  echo "rakhsh: building librakhsh_jni.so (arm64-v8a) with NDK $ndk"
+  echo "rakhsh: building librakhsh_jni.so (arm64-v8a + armeabi-v7a) with NDK $ndk"
   rm -rf "$cached/jniLibs"
   mkdir -p "$cached/jniLibs"
   (cd "$ROOT/native/rakhsh-jni" && \
@@ -416,15 +510,20 @@ build_rakhsh() {
       -u AR -u RANLIB -u TARGET_CC -u TARGET_CXX \
       HOST_CC=cc HOST_CXX=c++ \
     ANDROID_NDK_HOME="$ndk" CARGO_TARGET_DIR="$cached/target" \
-    cargo ndk -t arm64-v8a --platform 24 -o "$cached/jniLibs" \
+    cargo ndk -t arm64-v8a -t armeabi-v7a --platform 24 -o "$cached/jniLibs" \
       build --release --locked)
-  local out="$cached/jniLibs/arm64-v8a/librakhsh_jni.so"
-  [ -s "$out" ] || { echo "rakhsh: $out was not produced" >&2; exit 1; }
-  cp "$out" "$cached/librakhsh_jni.so"
-  chmod 644 "$cached/librakhsh_jni.so"
-  cp "$cached/librakhsh_jni.so" "$dest/librakhsh_jni.so"
+  for abi in $CORE_ABIS; do
+    local out="$cached/jniLibs/$abi/librakhsh_jni.so"
+    [ -s "$out" ] || { echo "rakhsh: $out was not produced" >&2; exit 1; }
+    local acached
+    acached=$(abi_cache_dir "$cached" "$abi")
+    mkdir -p "$acached" "$jni/$abi"
+    cp "$out" "$acached/librakhsh_jni.so"
+    chmod 644 "$acached/librakhsh_jni.so"
+    cp "$acached/librakhsh_jni.so" "$jni/$abi/librakhsh_jni.so"
+    ls -lh "$jni/$abi/librakhsh_jni.so"
+  done
   printf '%s' "$key" > "$cached/stamp"
-  ls -lh "$dest/librakhsh_jni.so"
 }
 
 # --- Native DNS cores (dnscore) ------------------------------------------
@@ -434,7 +533,7 @@ build_rakhsh() {
 # best-effort with a loud warning because its upstream has not always
 # been fetchable -- the app then reports NoizDNS unavailable. Wrappers
 # and the argument contract live in native/dnscore/ (see its README).
-# arm64-v8a only, like Lantern/wstunnel. All commits pinned by SHA.
+# arm64-v8a + armeabi-v7a, like Lantern/wstunnel. All commits pinned by SHA.
 SOAR_COMMIT=8e947a7733796954418fbc0027d6f81ea8ec71fb
 COTTENDNS_COMMIT=ac8e86ed83a5006ab320468daaebe759d9574da6
 SLIPSTREAM_COMMIT=7de506b222c83ae97a19a618e33fe26899af1bd5
@@ -454,49 +553,63 @@ fetch_pinned() {
 
 # build_go_dnscore <jni> <engine> <lib> <repo> <commit> <wrapper> <cmd>
 # Copies the wrapper into the pinned checkout as cmd/<cmd>/main.go and
-# builds it CGO-free for android/arm64. Extra args, when present, are a
+# builds it CGO-free for android arm64+armv7. Extra args, when present, are a
 # sibling checkout: <repo> <commit> <dirname beside the main checkout>.
 build_go_dnscore() {
   local jni=$1 engine=$2 lib=$3 repo=$4 commit=$5 wrapper=$6 cmd=$7
-  local dest="$jni/arm64-v8a"
-  mkdir -p "$dest"
   local abi
-  for abi in armeabi-v7a x86 x86_64; do
+  for abi in x86 x86_64; do
     rm -f "$jni/$abi/$lib"
   done
   local cached="$CACHE/dnscore/$engine/$commit"
   local key
   key="$(digest "$wrapper")"
   if [ $# -ge 10 ]; then key="$key-$9"; fi
-  if [ -s "$cached/$lib" ] && [ -f "$cached/stamp" ] && [ "$(cat "$cached/stamp")" = "$key" ]; then
-    cp "$cached/$lib" "$dest/$lib"
-    echo "$engine: reusing cached $lib for $repo $commit"
-    return 0
-  fi
+  local missing=""
+  for abi in $CORE_ABIS; do
+    local acached dest
+    acached=$(abi_cache_dir "$cached" "$abi")
+    dest="$jni/$abi"
+    mkdir -p "$dest"
+    if [ -s "$acached/$lib" ] && [ -f "$acached/stamp" ] && [ "$(cat "$acached/stamp")" = "$key" ]; then
+      cp "$acached/$lib" "$dest/$lib"
+      echo "$engine: reusing cached $lib ($abi) for $repo $commit"
+    else
+      missing="$missing $abi"
+    fi
+  done
+  [ -n "$missing" ] || return 0
   local go
   go=$(go_bin) || return 1
-  echo "$engine: building $repo $commit with $("$go" version)"
+  echo "$engine: building $repo $commit for$missing with $("$go" version)"
   local work="$CACHE/dnscore/$engine/work" src="$CACHE/dnscore/$engine/work/src"
   fetch_pinned "$repo" "$commit" "$src" || return 1
   if [ $# -ge 10 ]; then
     fetch_pinned "$8" "$9" "$work/${10}" || return 1
   fi
-  mkdir -p "$src/cmd/$cmd" "$cached" || return 1
+  mkdir -p "$src/cmd/$cmd" || return 1
   cp "$wrapper" "$src/cmd/$cmd/main.go" || return 1
-  local out="$cached/$lib"
-  rm -f "$out"
   export GOPATH="$CACHE/dnscore/$engine/gopath" GOCACHE="$CACHE/dnscore/$engine/gocache"
   export GOTMPDIR="$CACHE/dnscore/$engine/gotmp"
   mkdir -p "$GOTMPDIR" || return 1
   export GOTOOLCHAIN=local GOFLAGS=-mod=mod
   export GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" GOSUMDB="${GOSUMDB:-off}"
-  (cd "$src" && CGO_ENABLED=0 GOOS=android GOARCH=arm64 "$go" build \
-        -ldflags="-s -w" -o "$out" "./cmd/$cmd") || return 1
-  [ -s "$out" ] || { echo "$engine: build produced no $lib" >&2; return 1; }
-  chmod 644 "$out"
-  cp "$out" "$dest/$lib" || return 1
-  printf '%s' "$key" > "$cached/stamp"
-  ls -lh "$dest/$lib"
+  for abi in $missing; do
+    local acached dest goarch
+    acached=$(abi_cache_dir "$cached" "$abi")
+    dest="$jni/$abi"
+    goarch=$(goarch_for_abi "$abi") || return 1
+    mkdir -p "$acached" || return 1
+    local out="$acached/$lib"
+    rm -f "$out"
+    setup_go_android "$abi" || return 1
+    (cd "$src" && "$go" build -ldflags="-s -w" -o "$out" "./cmd/$cmd") || return 1
+    [ -s "$out" ] || { echo "$engine: build produced no $lib ($abi)" >&2; return 1; }
+    chmod 644 "$out"
+    cp "$out" "$dest/$lib" || return 1
+    printf '%s' "$key" > "$acached/stamp"
+    ls -lh "$dest/$lib"
+  done
 }
 
 # Slipstream ships two files: the Go shim (libslipstream.so, speaks the
@@ -504,10 +617,9 @@ build_go_dnscore() {
 # client (libslipstream-client.so). Hard build: missing cargo/rustup,
 # NDK, cmake or perl fails loudly instead of shipping without it.
 build_slipstream() {
-  local jni=$1 dest="$1/arm64-v8a"
-  mkdir -p "$dest"
+  local jni=$1
   local abi
-  for abi in armeabi-v7a x86 x86_64; do
+  for abi in x86 x86_64; do
     rm -f "$jni/$abi/libslipstream.so" "$jni/$abi/libslipstream-client.so"
   done
   local cached="$CACHE/dnscore/slipstream/$SLIPSTREAM_COMMIT"
@@ -515,12 +627,21 @@ build_slipstream() {
   # v2: picoquic cmake explicit OpenSSL library paths (see below); the
   # marker invalidates cores cached by the pre-fix build logic.
   key="$(digest "$ROOT/native/dnscore/slipstream/main.go")-openssl-libs-v2"
-  if [ -s "$cached/libslipstream.so" ] && [ -s "$cached/libslipstream-client.so" ] &&
-     [ -f "$cached/stamp" ] && [ "$(cat "$cached/stamp")" = "$key" ]; then
-    cp "$cached/libslipstream.so" "$cached/libslipstream-client.so" "$dest/"
-    echo "slipstream: reusing cached cores for Mygod/slipstream-rust $SLIPSTREAM_COMMIT"
-    return 0
-  fi
+  local missing=""
+  for abi in $CORE_ABIS; do
+    local acached dest
+    acached=$(abi_cache_dir "$cached" "$abi")
+    dest="$jni/$abi"
+    mkdir -p "$dest"
+    if [ -s "$acached/libslipstream.so" ] && [ -s "$acached/libslipstream-client.so" ] &&
+       [ -f "$acached/stamp" ] && [ "$(cat "$acached/stamp")" = "$key" ]; then
+      cp "$acached/libslipstream.so" "$acached/libslipstream-client.so" "$dest/"
+      echo "slipstream: reusing cached cores ($abi) for Mygod/slipstream-rust $SLIPSTREAM_COMMIT"
+    else
+      missing="$missing $abi"
+    fi
+  done
+  [ -n "$missing" ] || return 0
   local ndk
   ndk=$(find_ndk) || { echo "slipstream: needs an Android NDK, none found (set ANDROID_NDK_HOME)" >&2; return 1; }
   local tool
@@ -537,7 +658,7 @@ build_slipstream() {
   fi
   command -v cargo >/dev/null 2>&1 || { echo "slipstream: cargo still missing after rustup install" >&2; return 1; }
   if command -v rustup >/dev/null 2>&1; then
-    rustup target add aarch64-linux-android || return 1
+    rustup target add aarch64-linux-android armv7-linux-androideabi || return 1
   fi
   local go
   go=$(go_bin) || return 1
@@ -583,60 +704,75 @@ fi
 path.write_text(text.replace(anchor, block + anchor, 1))
 PYEOF
   mkdir -p "$cached" || return 1
-  local prebuilt cc cxx ar
+  local prebuilt ar
   prebuilt=$(ls -d "$ndk"/toolchains/llvm/prebuilt/* | head -1)
-  # API 24 is the app's minSdk.
-  cc="$prebuilt/bin/aarch64-linux-android24-clang"
-  cxx="$prebuilt/bin/aarch64-linux-android24-clang++"
   ar="$prebuilt/bin/llvm-ar"
-  [ -x "$cc" ] || { echo "slipstream: $cc is missing" >&2; return 1; }
-  rm -f "$cached/libslipstream.so" "$cached/libslipstream-client.so"
   export GOPATH="$CACHE/dnscore/slipstream/gopath" GOCACHE="$CACHE/dnscore/slipstream/gocache"
   export GOTMPDIR="$CACHE/dnscore/slipstream/gotmp"
   mkdir -p "$GOTMPDIR" || return 1
   export GOTOOLCHAIN=local
-  (cd "$ROOT/native/dnscore/slipstream" && CGO_ENABLED=0 GOOS=android GOARCH=arm64 \
-        "$go" build -ldflags="-s -w" -o "$cached/libslipstream.so" main.go) || return 1
-  # Generic CC/CFLAGS stay unset (see the hygiene note at the top): the
-  # cc crate falls back to them for the cross target, and host build
-  # scripts/subprocesses must not inherit a cross compiler. HOST_CC/HOST_CXX
-  # pin host compilations to the host toolchain explicitly.
-  env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
-  -u AR -u RANLIB -u TARGET_CC -u TARGET_CXX \
-  HOST_CC=cc HOST_CXX=c++ \
-  ANDROID_NDK_HOME="$ndk" ANDROID_ABI=arm64-v8a ANDROID_PLATFORM=android-24 \
-  CC_aarch64_linux_android="$cc" CXX_aarch64_linux_android="$cxx" \
-  AR_aarch64_linux_android="$ar" RANLIB_aarch64_linux_android="$prebuilt/bin/llvm-ranlib" \
-  CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$cc" \
-  RUST_ANDROID_GRADLE_CC="$cc" RUST_ANDROID_GRADLE_AR="$ar" \
-  CARGO_TARGET_DIR="$work/target" \
-    cargo build --manifest-path "$src/Cargo.toml" -p slipstream-client \
-      --release --target aarch64-linux-android \
-      --features openssl-vendored,picoquic-minimal-build || return 1
-  local client="$work/target/aarch64-linux-android/release/slipstream-client"
-  [ -s "$client" ] || { echo "slipstream: cargo produced no slipstream-client binary" >&2; return 1; }
-  cp "$client" "$cached/libslipstream-client.so" || return 1
-  if [ -x "$prebuilt/bin/llvm-strip" ]; then
-    "$prebuilt/bin/llvm-strip" "$cached/libslipstream-client.so" || true
-  fi
-  chmod 644 "$cached/libslipstream.so" "$cached/libslipstream-client.so"
-  cp "$cached/libslipstream.so" "$cached/libslipstream-client.so" "$dest/" || return 1
-  printf '%s' "$key" > "$cached/stamp"
-  ls -lh "$dest/libslipstream.so" "$dest/libslipstream-client.so"
+  for abi in $missing; do
+    local acached dest goarch triple rust_target
+    acached=$(abi_cache_dir "$cached" "$abi")
+    dest="$jni/$abi"
+    goarch=$(goarch_for_abi "$abi") || return 1
+    case "$abi" in
+      arm64-v8a) triple=aarch64-linux-android; rust_target=aarch64-linux-android ;;
+      armeabi-v7a) triple=armv7a-linux-androideabi; rust_target=armv7-linux-androideabi ;;
+    esac
+    # API 24 is the app's minSdk.
+    local cc="$prebuilt/bin/${triple}24-clang"
+    local cxx="$prebuilt/bin/${triple}24-clang++"
+    [ -x "$cc" ] || { echo "slipstream: $cc is missing" >&2; return 1; }
+    mkdir -p "$acached" || return 1
+    rm -f "$acached/libslipstream.so" "$acached/libslipstream-client.so"
+    setup_go_android "$abi" || return 1
+    (cd "$ROOT/native/dnscore/slipstream" && \
+          "$go" build -ldflags="-s -w" -o "$acached/libslipstream.so" main.go) || return 1
+    # Generic CC/CFLAGS stay unset (see the hygiene note at the top): the
+    # cc crate falls back to them for the cross target, and host build
+    # scripts/subprocesses must not inherit a cross compiler. HOST_CC/HOST_CXX
+    # pin host compilations to the host toolchain explicitly. Each ABI gets
+    # its own CARGO_TARGET_DIR so picoquic's cmake build tree (driven by
+    # build.rs from ANDROID_ABI) never mixes ABIs.
+    local triple_env
+    triple_env=$(echo "$rust_target" | tr '-' '_')
+    env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
+    -u AR -u RANLIB -u TARGET_CC -u TARGET_CXX \
+    HOST_CC=cc HOST_CXX=c++ \
+    ANDROID_NDK_HOME="$ndk" ANDROID_ABI="$abi" ANDROID_PLATFORM=android-24 \
+    "CC_${triple_env}=$cc" "CXX_${triple_env}=$cxx" \
+    "AR_${triple_env}=$ar" "RANLIB_${triple_env}=$prebuilt/bin/llvm-ranlib" \
+    "CARGO_TARGET_$(echo "$triple_env" | tr '[:lower:]' '[:upper:]')_LINKER=$cc" \
+    RUST_ANDROID_GRADLE_CC="$cc" RUST_ANDROID_GRADLE_AR="$ar" \
+    CARGO_TARGET_DIR="$work/target-$abi" \
+      cargo build --manifest-path "$src/Cargo.toml" -p slipstream-client \
+        --release --target "$rust_target" \
+        --features openssl-vendored,picoquic-minimal-build || return 1
+    local client="$work/target-$abi/$rust_target/release/slipstream-client"
+    [ -s "$client" ] || { echo "slipstream: cargo produced no slipstream-client binary ($abi)" >&2; return 1; }
+    cp "$client" "$acached/libslipstream-client.so" || return 1
+    if [ -x "$prebuilt/bin/llvm-strip" ]; then
+      "$prebuilt/bin/llvm-strip" "$acached/libslipstream-client.so" || true
+    fi
+    chmod 644 "$acached/libslipstream.so" "$acached/libslipstream-client.so"
+    cp "$acached/libslipstream.so" "$acached/libslipstream-client.so" "$dest/" || return 1
+    printf '%s' "$key" > "$acached/stamp"
+    ls -lh "$dest/libslipstream.so" "$dest/libslipstream-client.so"
+  done
 }
 
 # --- Geph (geph5-client) ---------------------------------------------------
 # libgeph.so is the upstream geph5-client binary (geph-official/geph5,
 # MPL-2.0) built from source at a pinned commit with cargo-ndk, like
-# Rakhsh. arm64-v8a only; other ABIs ship without it and the app
-# reports Geph unavailable there. See native/geph/README.md.
+# Rakhsh. arm64-v8a + armeabi-v7a; x86/x86_64 ship without it and the
+# app reports Geph unavailable there. See native/geph/README.md.
 GEPH_COMMIT=36d4053f051e3a3d9f462e387f8d879ced88cb2a
 
 build_geph() {
-  local jni=$1 dest="$1/arm64-v8a"
-  mkdir -p "$dest"
+  local jni=$1
   local abi
-  for abi in armeabi-v7a x86 x86_64; do
+  for abi in x86 x86_64; do
     rm -f "$jni/$abi/libgeph.so"
   done
   local cached="$CACHE/geph/$GEPH_COMMIT"
@@ -645,9 +781,14 @@ build_geph() {
   # broker transports in the shipped config, so a build without it
   # must never be reused for one with it.
   local key="aws_lambda"
-  if [ -s "$cached/libgeph.so" ] && [ -f "$cached/stamp" ] && [ "$(cat "$cached/stamp")" = "$key" ]; then
-    cp "$cached/libgeph.so" "$dest/libgeph.so"
-    echo "geph: reusing cached libgeph.so for geph5 $GEPH_COMMIT"
+  # arm64-v8a keeps the legacy cache path; armeabi-v7a lives beside it.
+  if [ -s "$cached/libgeph.so" ] && [ -s "$cached/armeabi-v7a/libgeph.so" ] \
+      && [ -f "$cached/stamp" ] && [ "$(cat "$cached/stamp")" = "$key" ]; then
+    for abi in $CORE_ABIS; do
+      mkdir -p "$jni/$abi"
+      cp "$(abi_cache_dir "$cached" "$abi")/libgeph.so" "$jni/$abi/libgeph.so"
+    done
+    echo "geph: reusing cached libgeph.so (arm64-v8a + armeabi-v7a) for geph5 $GEPH_COMMIT"
     return 0
   fi
   command -v cargo >/dev/null 2>&1 || {
@@ -655,7 +796,7 @@ build_geph() {
     exit 1
   }
   if command -v rustup >/dev/null 2>&1; then
-    rustup target add aarch64-linux-android >/dev/null 2>&1 || true
+    rustup target add aarch64-linux-android armv7-linux-androideabi >/dev/null 2>&1 || true
   fi
   if ! cargo ndk --version >/dev/null 2>&1; then
     echo "geph: installing cargo-ndk 3.5.4"
@@ -667,6 +808,10 @@ build_geph() {
       -u CXXFLAGS_aarch64_linux_android -u AR_aarch64_linux_android \
       -u RANLIB_aarch64_linux_android \
       -u CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER \
+      -u CC_armv7_linux_androideabi -u CXX_armv7_linux_androideabi \
+      -u CFLAGS_armv7_linux_androideabi -u CXXFLAGS_armv7_linux_androideabi \
+      -u AR_armv7_linux_androideabi -u RANLIB_armv7_linux_androideabi \
+      -u CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER \
       HOST_CC=cc HOST_CXX=c++ \
       cargo install cargo-ndk --version 3.5.4 --locked
   fi
@@ -675,10 +820,10 @@ build_geph() {
     echo "geph: cargo-ndk needs an Android NDK, none found (set ANDROID_NDK_HOME)" >&2
     exit 1
   }
-  echo "geph: building geph5-client $GEPH_COMMIT (arm64-v8a) with NDK $ndk"
+  echo "geph: building geph5-client $GEPH_COMMIT (arm64-v8a + armeabi-v7a) with NDK $ndk"
   local work="$CACHE/geph/work" src="$CACHE/geph/work/geph5"
   fetch_pinned geph-official/geph5 "$GEPH_COMMIT" "$src"
-  rm -f "$cached/libgeph.so"
+  rm -f "$cached/libgeph.so" "$cached/armeabi-v7a/libgeph.so"
   # geph5-client is a binary crate, so cargo-ndk's -o jniLibs copy
   # (which collects cdylibs) does not apply; build through cargo-ndk
   # for its linker/NDK environment and take the binary from the
@@ -688,15 +833,25 @@ build_geph() {
       -u AR -u RANLIB -u TARGET_CC -u TARGET_CXX \
       HOST_CC=cc HOST_CXX=c++ \
     ANDROID_NDK_HOME="$ndk" CARGO_TARGET_DIR="$work/target" \
-    cargo ndk -t arm64-v8a --platform 24 \
+    cargo ndk -t arm64-v8a -t armeabi-v7a --platform 24 \
       build --release --locked --features aws_lambda)
-  local out="$work/target/aarch64-linux-android/release/geph5-client"
-  [ -s "$out" ] || { echo "geph: cargo produced no geph5-client binary" >&2; exit 1; }
-  cp "$out" "$cached/libgeph.so"
-  chmod 644 "$cached/libgeph.so"
-  cp "$cached/libgeph.so" "$dest/libgeph.so"
+  local abi_target
+  for abi in $CORE_ABIS; do
+    case "$abi" in
+      arm64-v8a) abi_target=aarch64-linux-android ;;
+      armeabi-v7a) abi_target=armv7-linux-androideabi ;;
+    esac
+    local out="$work/target/$abi_target/release/geph5-client"
+    [ -s "$out" ] || { echo "geph: cargo produced no geph5-client binary ($abi)" >&2; exit 1; }
+    local acached
+    acached=$(abi_cache_dir "$cached" "$abi")
+    mkdir -p "$acached" "$jni/$abi"
+    cp "$out" "$acached/libgeph.so"
+    chmod 644 "$acached/libgeph.so"
+    cp "$acached/libgeph.so" "$jni/$abi/libgeph.so"
+    ls -lh "$jni/$abi/libgeph.so"
+  done
   printf '%s' "$key" > "$cached/stamp"
-  ls -lh "$dest/libgeph.so"
 }
 
 build_dnscore() {
@@ -714,7 +869,7 @@ build_dnscore() {
       anonvector/dnstt "$NOIZDNS_DNSTT_COMMIT" dnstt; then
     echo "::warning::noizdns core could not be built (anonvector/noizdns $NOIZDNS_COMMIT);" >&2
     echo "::warning::shipping WITHOUT libnoizdns.so -- the app will report NoizDNS unavailable" >&2
-    rm -f "$jni/arm64-v8a/libnoizdns.so"
+    rm -f "$jni/arm64-v8a/libnoizdns.so" "$jni/armeabi-v7a/libnoizdns.so"
   fi
 }
 

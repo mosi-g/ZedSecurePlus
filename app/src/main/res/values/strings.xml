@@ -698,16 +698,16 @@
     <string name="aether_no_ech_key">Aether stopped: ECH is on, but no usable ECH key was found. Without one the server name would have gone out in the clear.</string>
     <string name="aether_timeout">Aether found no working WARP gateway in time. Try another scan mode, IP version or endpoint.</string>
     <string name="aether_failed_reason">Aether: %1$s</string>
-    <string name="wstunnel_missing">The WS tunnel core is not available for this device (arm64 only)</string>
+    <string name="wstunnel_missing">The WS tunnel core is not available for this device (arm64/armv7 only)</string>
     <string name="wstunnel_failed">WS tunnel could not reach the server. Check the connection and try again.</string>
-    <string name="lantern_missing">The Lantern core is not available for this device (arm64 only)</string>
+    <string name="lantern_missing">The Lantern core is not available for this device (arm64/armv7 only)</string>
     <string name="lantern_stopped">The Lantern core stopped running</string>
     <string name="lantern_timeout">Lantern found no working server in time. Check the connection and try again.</string>
     <string name="lantern_failed_reason">Lantern: %1$s</string>
     <string name="lantern_selected_failed">The selected Lantern server did not connect (%1$s). Pick Auto or another server in the profile\'s edit sheet.</string>
-    <string name="rakhsh_missing">The Rakhsh core is not available for this device (arm64 only)</string>
+    <string name="rakhsh_missing">The Rakhsh core is not available for this device (arm64/armv7 only)</string>
     <string name="rakhsh_timeout">Rakhsh did not open its local proxy in time. Check the connection and the entry config, then try again.</string>
     <string name="rakhsh_invalid">The Rakhsh entry config is invalid: %1$s</string>
     <string name="rakhsh_start_failed">Rakhsh could not start (code %1$d)</string>
-    <string name="geph_missing">The Geph core is not available for this device (arm64 only)</string>
+    <string name="geph_missing">The Geph core is not available for this device (arm64/armv7 only)</string>
 </resources>

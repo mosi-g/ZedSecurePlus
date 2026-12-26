@@ -1,9 +1,9 @@
 # Lantern core
 
-`app/src/main/jniLibs/arm64-v8a/liblantern.so` is not a prebuilt download: it is
+`app/src/main/jniLibs/<abi>/liblantern.so` is not a prebuilt download: it is
 [`getlantern/radiance`](https://github.com/getlantern/radiance) compiled as a single child
-process for this app. `tools/get-cores.sh android` builds it (arm64-v8a only; other ABIs
-ship without it and the UI reports Lantern unavailable there), so CI needs no extra step.
+process for this app. `tools/get-cores.sh android` builds it for arm64-v8a and
+armeabi-v7a (x86/x86_64 ship without it and the UI reports Lantern unavailable there), so CI needs no extra step.
 
 The build, in `get-cores.sh`:
 
@@ -11,13 +11,14 @@ The build, in `get-cores.sh`:
   (shallow, by SHA) and applies `netlink.patch`;
 - copies `main.go` from this directory to `cmd/zedlantern/` in that checkout;
 - builds with tags `novpn,with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme`
-  for `GOOS=android GOARCH=arm64`, trying `CGO_ENABLED=0` first and falling back to
+  for `GOOS=android`: arm64 tries `CGO_ENABLED=0` first and falls back to
   `CGO_ENABLED=1` with the NDK clang (`aarch64-linux-android24-clang`) if the pure-Go
-  build fails;
+  build fails; armv7 (`GOARCH=arm GOARM=7`) always uses the CGO path with
+  `armv7a-linux-androideabi24-clang`, since android/arm requires external linking;
 - ensures Go ≥ 1.27: a system `go` that new is used as-is, otherwise the pinned
   Go 1.27.5 tarball is downloaded into the cores cache and checksum-verified;
 - on the CGO path, copies `libc++_shared.so` from the NDK sysroot
-  (`sysroot/usr/lib/aarch64-linux-android/`) next to `liblantern.so`, because the
+  (`sysroot/usr/lib/<triple>/`) next to `liblantern.so`, because the
   binary then carries a `DT_NEEDED` on it (`operator new`, `__cxa_*`) and that library
   is not on Android's default search path. `LanternController` sets
   `LD_LIBRARY_PATH` to `nativeLibraryDir` before exec'ing, which is how the loader

@@ -224,7 +224,7 @@ class GephController(context: Context) {
      * resources; this stays usable before they exist.
      */
     fun failureMessage(): String = when (failure) {
-        Failure.Missing -> "Geph core is not available on this device (arm64 only)"
+        Failure.Missing -> "Geph core is not available on this device (arm64/armv7 only)"
         Failure.InvalidSecret -> "Geph profile has no account secret"
         Failure.Timeout -> "Geph did not connect in time"
         Failure.Exited, null ->

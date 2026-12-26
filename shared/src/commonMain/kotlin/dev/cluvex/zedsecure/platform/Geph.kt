@@ -12,7 +12,7 @@ import kotlin.concurrent.Volatile
  * returns the account secret), fetch the broker exit list for the
  * picker, and validate a pasted secret against the broker. All three
  * are blocking and must be called off the main thread. Null on
- * platforms without the core (desktop, iOS, non-arm64): the sheet
+ * platforms without the core (desktop, iOS, non-ARM): the sheet
  * says Geph is unavailable there instead of pretending. The secret
  * returned by [register] is the whole account: hand it straight to
  * the repository's sealed store, never to a log.

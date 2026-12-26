@@ -2634,7 +2634,7 @@ class ZedVpnService : VpnService() {
 
 /**
  * JNI bridge to the embedded Rakhsh entry (librakhsh_jni.so, built
- * from native/rakhsh-jni by tools/get-cores.sh, arm64 only). The
+ * from native/rakhsh-jni by tools/get-cores.sh, arm64/armv7). The
  * native side keeps one runtime: [start] returns 0 when it started,
  * a negative code when it refused (already running, bad config path),
  * and [LOAD_FAILED] when the library is absent/unloadable on this

@@ -1,16 +1,17 @@
 # Geph core
 
-`app/src/main/jniLibs/arm64-v8a/libgeph.so` is not a prebuilt download: it is
+`app/src/main/jniLibs/<abi>/libgeph.so` is not a prebuilt download: it is
 [`geph-official/geph5`](https://github.com/geph-official/geph5)'s `geph5-client`
 binary (MPL-2.0) compiled from source for this app. `tools/get-cores.sh android`
-builds it (arm64-v8a only; other ABIs ship without it and the UI reports Geph
-unavailable there), so CI needs no extra step.
+builds it for arm64-v8a and armeabi-v7a (x86/x86_64 ship without it and the
+UI reports Geph unavailable there), so CI needs no extra step.
 
 The build, in `get-cores.sh` (`build_geph`, modelled on `build_rakhsh`):
 
 - fetches geph5 at the pinned commit `36d4053f051e3a3d9f462e387f8d879ced88cb2a`
   (shallow, by SHA);
-- builds `binaries/geph5-client` with cargo-ndk (`-t arm64-v8a --platform 24`,
+- builds `binaries/geph5-client` with cargo-ndk (`-t arm64-v8a -t armeabi-v7a
+  --platform 24`,
   `--release --locked --features aws_lambda`); `aws_lambda` is one of the broker
   transports in the shipped config, so it is part of the cache key;
 - takes the resulting `geph5-client` executable from the cargo target dir and

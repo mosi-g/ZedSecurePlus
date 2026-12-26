@@ -3,11 +3,11 @@
 Process cores for the DNS-tunnel engines that the in-process `zeddns`
 AAR does not cover. `dnstt` and `vaydns` stay on `zeddns`; these four
 engines run as child processes, like `liblantern.so` and
-`libwstunnel.so`. `tools/get-cores.sh android` builds them (arm64-v8a
-only; other ABIs ship without them and the app reports the engine
-unavailable there), so CI needs no extra workflow step.
+`libwstunnel.so`. `tools/get-cores.sh android` builds them for arm64-v8a and
+armeabi-v7a (x86/x86_64 ship without them and the app reports the
+engine unavailable there), so CI needs no extra workflow step.
 
-| Engine | Core in `jniLibs/arm64-v8a/` | Upstream (pinned in `get-cores.sh`) | Licence |
+| Engine | Core in `jniLibs/<abi>/` | Upstream (pinned in `get-cores.sh`) | Licence |
 | --- | --- | --- | --- |
 | `soar` | `libsoar.so` | [getlantern/soar](https://github.com/getlantern/soar), wrapper in `soar/main.go` copied to `cmd/zedsoar/` | Apache-2.0 |
 | `cottendns` | `libcottedns.so` | [WhiteDNS/CottenDNS](https://github.com/WhiteDNS/CottenDNS), wrapper in `cotten/main.go` copied to `cmd/zedcotten/` | MIT |
@@ -74,11 +74,14 @@ public-key field carries whichever the engine needs:
 
 ## Build notes
 
-- soar / CottenDNS / noizdns / the slipstream shim are pure Go:
-  `CGO_ENABLED=0 GOOS=android GOARCH=arm64`, same `go_bin` helper as
-  Lantern (Go ≥ 1.27, pinned tarball fallback).
+- soar / CottenDNS / noizdns / the slipstream shim are Go, same
+  `go_bin` helper as Lantern (Go ≥ 1.27, pinned tarball fallback):
+  arm64 builds `CGO_ENABLED=0 GOOS=android GOARCH=arm64`; armv7 needs
+  external linking, so it builds `CGO_ENABLED=1 GOARCH=arm GOARM=7`
+  with the NDK's `armv7a-linux-androideabi24-clang`.
 - slipstream-client is Rust: `cargo build -p slipstream-client
-  --release --target aarch64-linux-android --features
+  --release --target aarch64-linux-android` (armv7:
+  `armv7-linux-androideabi`, `ANDROID_ABI=armeabi-v7a`) `--features
   openssl-vendored,picoquic-minimal-build`, with the picoquic
   submodule initialized, the NDK clang as linker/CC, and
   `ANDROID_NDK_HOME`/`ANDROID_ABI`/`ANDROID_PLATFORM` set for the

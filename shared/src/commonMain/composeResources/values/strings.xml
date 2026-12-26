@@ -2358,7 +2358,7 @@
     <string name="geph_free_access">Free account</string>
     <string name="geph_hint">One tap creates a free Geph account on this device (the core solves a proof-of-work puzzle; it can take a few minutes) and installs it as an account. Or paste the secret of an account you already have; it is checked with Geph before anything is saved, and stored sealed — it is never shown again.</string>
     <string name="geph_first_run_note">If it does not connect on your network, turn on a VPN outside the app for the first run.</string>
-    <string name="geph_unavailable">The Geph core is not available on this device (arm64 Android only).</string>
+    <string name="geph_unavailable">The Geph core is not available on this device (arm64/armv7 Android only).</string>
     <string name="geph_current_exit">Current exit: %1$s</string>
     <string name="geph_exit_label">Exit country</string>
     <string name="geph_exit_auto">Auto</string>

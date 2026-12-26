@@ -94,7 +94,7 @@ in [Where each part comes from](#where-each-part-comes-from) and [NOTICE](NOTICE
 ### Lantern
 
 - Lantern core (radiance) brought in from mosi's own svpn source, built in CI
-  for arm64 only. It is a manual-tab entry: "Fetch servers" connects the core,
+  for arm64 and armv7. It is a manual-tab entry: "Fetch servers" connects the core,
   reads its server list and adds the servers automatically — no waiting for a
   save button and no subscription link. Servers can be tested (TCP plus the
   real delay Lantern itself measured) and pinned, or left on Auto; a pinned
@@ -135,7 +135,7 @@ in [Where each part comes from](#where-each-part-comes-from) and [NOTICE](NOTICE
 ### Geph, Amnezia
 
 - **Geph**: the upstream `geph5-client` core (MPL-2.0, pinned commit
-  `36d4053`, built unmodified in CI as `libgeph.so`, arm64 only — see
+  `36d4053`, built unmodified in CI as `libgeph.so` for arm64 and armv7 — see
   `native/geph/README.md`). One tap registers a free account through the
   core's own proof-of-work; an existing account secret can be pasted and is
   validated with the broker before it is stored sealed. Exit pin is Auto or

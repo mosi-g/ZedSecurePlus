@@ -15,8 +15,8 @@ import java.net.Socket
  *   (lib<engine>.so in nativeLibraryDir, built by tools/get-cores.sh
  *   from native/dnscore wrappers) with the uniform argument contract
  *   --domain --resolvers --listen --pubkey --workdir, serving SOCKS5 on
- *   the listen port. Those cores are arm64-only; where the .so is
- *   absent the engine reports unavailable instead of failing obscurely.
+ *   the listen port. Those cores ship for arm64-v8a and armeabi-v7a;
+ *   where the .so is absent the engine reports unavailable instead of failing obscurely.
  */
 class DnsTunnelController(
     private val settings: DnsTunnelProfile,
@@ -201,7 +201,7 @@ class DnsTunnelController(
         val bin = nativeLibDir?.let { File(it, coreFile) }
         if (bin == null || !bin.isFile || !bin.canExecute()) {
             lastError = "$engine core unavailable: $coreFile is not in this build " +
-                "(process cores ship for arm64-v8a only)"
+                "(process cores ship for arm64-v8a and armeabi-v7a)"
             Log.e(TAG, lastError!!)
             return -1
         }
