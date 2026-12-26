@@ -31,7 +31,7 @@ ZedSecure は Android、Linux、Windows、macOS 向けの VPN・プロキシク�
 | sing-box | TUIC、Naive、AnyTLS、ShadowTLS、OpenVPN の `.ovpn` ファイル、素の sing-box JSON |
 | Psiphon | Psiphon 独自のネットワーク。自前のサーバーは不要です |
 | Tor | obfs4、Snowflake、Conjure ブリッジ |
-| DNS トンネル | DNSTT、VayDNS、MasterDNS（UDP、TCP、DoT、DoH 経由） |
+| DNS トンネル | DNSTT、MasterDNS（UDP、TCP、DoT、DoH 経由） |
 | OpenConnect | Cisco AnyConnect および互換ゲートウェイ |
 | IKEv2 | Android 組み込みの IPsec クライアント |
 | SSH | 単体で、または上記いずれかを経由して |
@@ -70,12 +70,6 @@ Android ではすべてのエンジンを使えます。Linux、Windows、macOS 
 各エンジンは [ZedSecure-Cores](https://github.com/CluvexStudio/ZedSecure-Cores) で、エンジンごとに 1 つのワークフローを使い、その `pins.txt` に記載されたフォークと正確なコミットからビルドされます。[`tools/cores.txt`](tools/cores.txt) には、各リリースが使うビルドが記載されています。`v*` タグをプッシュすると、CI で Android とすべてのデスクトップ OS 向けにビルドされ、1 つのリリースにまとめられます。Android とデスクトップは同じバージョンを共有します。
 
 ## クレジット
-
-DNS トンネルの DNSTT モードと VayDNS モードは、[dnstt](https://www.bamsoftware.com/software/dnstt/) のフォークである [VayDNS](https://github.com/net2share/vaydns) ライブラリで構築されています。MasterDNS モードは別のエンジンで、下記にクレジットを記載しています。
-
-トンネルの主なアイデアは anonvector 氏の [SlipNet](https://github.com/anonvector/SlipNet) に由来します：素の TCP 上の DNS（VayDNS 単体にはありません）、spread count 付きのファンアウトおよびラウンドロビンのリゾルバーモード、接続のたびに最も速いリゾルバーを選ぶ DNS プール、グローバルなリゾルバー上書きと DNS フォールバック防止の設定、そして DNS と SSH の設定画面のデザインと文言です。
-
-3.0.9 より前のバージョンでは、コア内で SlipNet 独自のエンジン（その TCP トランスポートを含む）を使っていました。3.0.9 以降、エンジンはこのアプリのために書かれた `zeddns` です。機能は同じですが、コードは独自のものです。
 
 ZedSecure は [Xray-core](https://github.com/XTLS/Xray-core)、[sing-box](https://github.com/SagerNet/sing-box)、[Psiphon](https://github.com/Psiphon-Labs/psiphon-tunnel-core)、[Tor](https://www.torproject.org/)、[MasterDnsVPN](https://github.com/masterking32/MasterDnsVPN)、[AmneziaWG](https://github.com/amnezia-vpn/amneziawg-go)、[OpenConnect](https://www.infradead.org/openconnect/)、[hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel)、[zeptun](https://github.com/Noisemux/zeptun) の上にも成り立っています。それぞれのライセンスは [NOTICE](NOTICE) にあります。
 

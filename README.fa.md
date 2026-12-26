@@ -40,7 +40,7 @@ ZedSecure یک کلاینت VPN و پروکسی برای اندروید، لین
 | sing-box | TUIC، Naive، AnyTLS، ShadowTLS، فایل‌های OpenVPN (`.ovpn`) و JSON خودِ sing-box |
 | سایفون | شبکهٔ خودِ سایفون؛ سرور شخصی لازم ندارد |
 | Tor | پل‌های obfs4 و Snowflake و Conjure |
-| تونل DNS | DNSTT، VayDNS و MasterDNS، روی UDP یا TCP یا DoT یا DoH |
+| تونل DNS | DNSTT و MasterDNS، روی UDP یا TCP یا DoT یا DoH |
 | OpenConnect | سرورهای Cisco AnyConnect و سازگارها |
 | IKEv2 | کلاینت IPsec داخلی خودِ اندروید |
 | SSH | به‌تنهایی، یا از داخل هر کدام از بالایی‌ها |
@@ -94,19 +94,6 @@ APK مخصوص دستگاهتان از [Releases](https://github.com/CluvexStudi
 شمارهٔ نسخه دارند.
 
 ## سپاسگزاری
-
-حالت‌های DNSTT و VayDNS تونل DNS با کتابخانهٔ [VayDNS](https://github.com/net2share/vaydns)
-ساخته شده‌اند که فورکی از [dnstt](https://www.bamsoftware.com/software/dnstt/) است. حالت MasterDNS
-موتور جداگانه‌ای است که پایین‌تر از آن نام برده شده.
-
-ایده‌های اصلی این تونل از [SlipNet](https://github.com/anonvector/SlipNet) ساختهٔ anonvector
-آمده است: DNS روی TCP ساده (که VayDNS به‌تنهایی ندارد)، حالت‌های رزالور fan-out و round-robin
-همراه با تعداد پخش، استخر DNS که در هر اتصال سریع‌ترین رزالورها را انتخاب می‌کند، تنظیمات
-override سراسری رزالور و جلوگیری از fallback ی DNS، و طراحی و متن تنظیمات DNS و SSH.
-
-نسخه‌های پیش از 3.0.9 موتور خود SlipNet، از جمله لایهٔ انتقال TCP آن، را داخل هسته داشتند. از
-نسخهٔ 3.0.9 موتور `zeddns` است که برای همین اپ نوشته شده؛ همان قابلیت‌ها را دارد، اما با کد
-خودش.
 
 ZedSecure همچنین روی
 [Xray-core](https://github.com/XTLS/Xray-core)، [sing-box](https://github.com/SagerNet/sing-box)،
