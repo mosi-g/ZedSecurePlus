@@ -194,6 +194,16 @@ fun AetherSheet(
                         onSelect = { p = p.copy(fingerprint = it) },
                     )
                     if (!p.onHttp2) {
+                        // Foreign exit (Aether v2.5.0): handshake through
+                        // Psiphon in the chosen country, then traffic
+                        // moves to the direct line; exit stays abroad.
+                        PresetField(
+                            p.handshakeVia,
+                            Res.string.aether_handshake,
+                            Aether.HANDSHAKE_PRESETS.map { it to it.ifEmpty { stringResource(Res.string.aether_off) } },
+                            stringResource(Res.string.aether_off),
+                        ) { p = p.copy(handshakeVia = it) }
+                        Hint(Res.string.aether_handshake_hint)
                         PickerField(
                             label = stringResource(Res.string.aether_opener),
                             options = Aether.OPENERS.map { it to openerLabel(it) },
@@ -215,7 +225,7 @@ fun AetherSheet(
                 if (p.twoHops) {
                     Field(p.outer, Res.string.aether_outer, Res.string.aether_hop_hint) { p = p.copy(outer = it) }
                     Field(p.inner, Res.string.aether_inner, Res.string.aether_hop_hint) { p = p.copy(inner = it) }
-                    if (p.protocol == Aether.PROTOCOL_WG_OVER_MASQUE) {
+                    if (p.protocol == Aether.PROTOCOL_WG_OVER_MASQUE || p.protocol == Aether.PROTOCOL_GOOL) {
                         PresetField(
                             p.nat64,
                             Res.string.aether_nat64,
@@ -569,6 +579,7 @@ private fun problemText(problem: AetherProblem): StringResource = when (problem)
     AetherProblem.Dns -> Res.string.aether_problem_dns
     AetherProblem.ExitLoc -> Res.string.aether_problem_exit_loc
     AetherProblem.Nat64 -> Res.string.aether_problem_nat64
+    AetherProblem.HandshakeVia -> Res.string.aether_problem_handshake
     AetherProblem.EchDns -> Res.string.aether_problem_ech_dns
     AetherProblem.EchDomain -> Res.string.aether_problem_ech_domain
     AetherProblem.FinalMask -> Res.string.aether_problem_endpoint

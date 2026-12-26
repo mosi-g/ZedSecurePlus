@@ -52,7 +52,10 @@ object AetherCommand {
                     p.opener.takeIf { it in Aether.OPENERS && it != Aether.AUTO }?.let { addAll(listOf("--opener", it)) }
                 }
             }
-            if (handshakeVia != null && p.overMasque && !http2) addAll(listOf("--handshake-via", handshakeVia))
+            // An explicit carrier (chain profile) wins; otherwise the
+            // profile's own exit-country handshake applies on h3.
+            val via = handshakeVia ?: Aether.handshakeViaOf(p.handshakeVia)?.takeIf { it.isNotEmpty() && p.takesHandshakeVia }
+            if (via != null && p.overMasque && !http2) addAll(listOf("--handshake-via", via))
             when {
                 p.protocol == Aether.PROTOCOL_WG_OVER_MASQUE -> {
                     AetherEndpoint.parse(p.outer).takeUnless { scan }?.let { addAll(listOf("--peer", it.toString())) }
@@ -66,6 +69,11 @@ object AetherCommand {
                     outer?.let { addAll(listOf("$hop-outer", it.toString())) }
                     inner?.let { addAll(listOf("$hop-inner", it.toString())) }
                     if (outer == null && inner == null) add("$hop-scan")
+                    // gool exits through a public NAT64 (v2.5.0); the
+                    // chosen country is the exit country, auto if unset.
+                    if (p.protocol == Aether.PROTOCOL_GOOL) {
+                        Aether.nat64Of(p.nat64)?.takeIf { it.isNotEmpty() }?.let { addAll(listOf("--nat64", it)) }
+                    }
                 }
                 !scan -> AetherEndpoint.parse(p.endpoint)?.let { addAll(listOf("--peer", it.toString())) }
             }
@@ -179,7 +187,9 @@ object AetherLink {
             endpoint = if (two) "" else AetherEndpoint.parse(authority)?.toString().orEmpty(),
             outer = if (two) outer?.toString().orEmpty() else "",
             inner = if (two) inner?.toString().orEmpty() else "",
-            nat64 = query["nat64"]?.takeIf { protocol == Aether.PROTOCOL_WG_OVER_MASQUE }?.let { Aether.nat64Of(it) }.orEmpty(),
+            nat64 = query["nat64"]?.takeIf { protocol == Aether.PROTOCOL_WG_OVER_MASQUE || protocol == Aether.PROTOCOL_GOOL }
+                ?.let { Aether.nat64Of(it) }.orEmpty(),
+            handshakeVia = query["handshake_via"]?.let { Aether.handshakeViaOf(it) }.orEmpty(),
         )
         return name to profile
     }
@@ -211,7 +221,10 @@ object AetherLink {
             AetherEndpoint.parse(p.outer)?.let { query["outer"] = it.toString() }
             AetherEndpoint.parse(p.inner)?.let { query["inner"] = it.toString() }
         }
-        if (p.protocol == Aether.PROTOCOL_WG_OVER_MASQUE) Aether.nat64Of(p.nat64)?.takeIf { it.isNotEmpty() }?.let { query["nat64"] = it }
+        if (p.protocol == Aether.PROTOCOL_WG_OVER_MASQUE || p.protocol == Aether.PROTOCOL_GOOL) {
+            Aether.nat64Of(p.nat64)?.takeIf { it.isNotEmpty() }?.let { query["nat64"] = it }
+        }
+        if (p.takesHandshakeVia) Aether.handshakeViaOf(p.handshakeVia)?.takeIf { it.isNotEmpty() }?.let { query["handshake_via"] = it }
         val endpoint = if (p.twoHops) "" else AetherEndpoint.parse(p.endpoint)?.toString().orEmpty()
         val text = query.entries.joinToString("&") { "${it.key}=${encode(it.value)}" }
         return "${Aether.SCHEME}$endpoint?$text#${encode(name)}"

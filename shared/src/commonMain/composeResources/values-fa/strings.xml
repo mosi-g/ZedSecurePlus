@@ -2250,8 +2250,8 @@
     <string name="aether_carrier_reverse_tor">Tor → WARP</string>
     <string name="aether_carrier_only_tor">فقط Tor</string>
     <string name="aether_tor_note">Tor از بریج‌های تنظیمات › Tor استفاده می‌کند</string>
-    <string name="aether_handshake">دست‌دهی از طریق Psiphon</string>
-    <string name="aether_handshake_hint">دست‌دهی از کشور Psiphon انجام می‌شود و بعد تونل روی مسیر مستقیم می‌رود</string>
+    <string name="aether_handshake">کشور خروجی (دست‌دهی از طریق)</string>
+    <string name="aether_handshake_hint">فقط HTTP/3. دست‌دهی از طریق سایفون در این کشور انجام می‌شود (یا پروکسی خودتان را بنویسید، مثل socks5://host:port)، بعد ترافیک روی خط مستقیم خودتان می‌رود و خروجی در همان کشور می‌ماند. خالی = خاموش.</string>
     <string name="aether_endpoint">اندپوینت (IP:port)</string>
     <string name="aether_endpoint_hint">خالی بگذارید تا موقع اتصال اسکن شود</string>
     <string name="aether_address">نشانی</string>
@@ -2260,7 +2260,7 @@
     <string name="aether_inner">هاپ درونی (IP:port)</string>
     <string name="aether_hop_hint">خالی بگذارید تا اسکن شود</string>
     <string name="aether_nat64">NAT64</string>
-    <string name="aether_nat64_hint">auto، off، NL، GB، FI، US یا پیشوندهای IPv6 /96. خروجی در همان کشور است.</string>
+    <string name="aether_nat64_hint">کشور خروجی از طریق NAT64: auto، off، NL، GB، FI، US یا پیشوندهای IPv6 /96. خالی = خودکار.</string>
     <string name="aether_ip">نسخهٔ IP</string>
     <string name="aether_ip_both">IPv4 + IPv6</string>
     <string name="aether_other">تنظیمات دیگر</string>
@@ -2302,6 +2302,7 @@
     <string name="aether_problem_dns">آدرس DNSها را مثل 1.1.1.1 یا 10.0.0.1:5353 با کاما جدا کنید</string>
     <string name="aether_problem_exit_loc">کد دوحرفی کشورها را با کاما جدا کنید؛ برای رد کردن ! بگذارید</string>
     <string name="aether_problem_nat64">NAT64 فقط auto، off، NL، GB، FI، US یا پیشوند IPv6 /96 می‌گیرد</string>
+    <string name="aether_problem_handshake">کشور خروجی باید کد دوحرفی کشور یا آدرس پروکسی مثل socks5://host:port باشد</string>
     <string name="aether_problem_ech_dns">محل دریافت ECH باید udp://IP، tcp://IP یا یک آدرس https:// برای DoH باشد</string>
     <string name="aether_problem_ech_domain">دامنهٔ ECH باید یک دامنه مثل cloudflare-ech.com باشد</string>
     <string name="aether_problem_final_mask">finalmask باید یک شیء JSON باشد</string>

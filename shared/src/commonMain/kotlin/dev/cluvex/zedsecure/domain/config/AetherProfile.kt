@@ -55,9 +55,13 @@ data class AetherProfile(
     val handshakeRegion: String?
         get() = handshakeVia.trim().uppercase().takeIf { it.length == 2 && it.all { c -> c in 'A'..'Z' } }
 
-    val takesHandshakeVia: Boolean get() = false
+    // Aether v2.5.0: --handshake-via works on MASQUE over HTTP/3 only;
+    // the handshake goes through Psiphon in that country (or a proxy of
+    // the user's), then QUIC migration moves traffic to the direct line
+    // and the exit stays in the handshake country.
+    val takesHandshakeVia: Boolean get() = overMasque && !onHttp2
 
-    val usesHandshakeVia: Boolean get() = false
+    val usesHandshakeVia: Boolean get() = takesHandshakeVia && !Aether.handshakeViaOf(handshakeVia).isNullOrEmpty()
 
     val connectsOverTcp: Boolean get() = onHttp2
 
@@ -89,7 +93,7 @@ data class AetherProfile(
     fun handshakePsiphonProfile(): PsiphonProfile =
         PsiphonProfile(country = handshakeRegion.orEmpty(), mode = psiphonMode, cdnIps = psiphonCdnIps, cdnSni = psiphonCdnSni)
 
-    fun warpOnly(): AetherProfile = copy(psiphon = Aether.OFF, tor = Aether.OFF, handshakeVia = "", exitProfileId = "")
+    fun warpOnly(): AetherProfile = copy(psiphon = Aether.OFF, tor = Aether.OFF, exitProfileId = "")
 
     fun problem(): AetherProblem? {
         if (hasCommand) return if (AetherCommand.words(command).isEmpty()) AetherProblem.Command else null
@@ -111,7 +115,8 @@ data class AetherProfile(
         }
         if (Aether.dnsList(dns) == null) return AetherProblem.Dns
         if (exitLoc.isNotBlank() && Aether.exitLocOf(exitLoc) == null) return AetherProblem.ExitLoc
-        if (protocol == Aether.PROTOCOL_WG_OVER_MASQUE && Aether.nat64Of(nat64) == null) return AetherProblem.Nat64
+        if ((protocol == Aether.PROTOCOL_WG_OVER_MASQUE || protocol == Aether.PROTOCOL_GOOL) && Aether.nat64Of(nat64) == null) return AetherProblem.Nat64
+        if (takesHandshakeVia && Aether.handshakeViaOf(handshakeVia) == null) return AetherProblem.HandshakeVia
         if (overMasque && ech) {
             if (echDns.isNotBlank() && !Aether.isEchDns(echDns.trim())) return AetherProblem.EchDns
             if (echDomain.isNotBlank() && !Aether.isDomain(echDomain.trim())) return AetherProblem.EchDomain
@@ -131,7 +136,7 @@ data class AetherProfile(
         echDomain = echDomain.trim().takeUnless { it == Aether.DEFAULT_ECH_DOMAIN }.orEmpty(),
         // Legacy carrier / exit-node settings are dropped on save: chaining
         // is done with the app's chain profiles around this tunnel.
-        handshakeVia = "",
+        handshakeVia = Aether.handshakeViaOf(handshakeVia) ?: handshakeVia.trim(),
         psiphon = Aether.OFF,
         psiphonMode = PsiphonConfigBuilder.MODE_AUTO,
         psiphonCdnIps = "",
@@ -168,6 +173,7 @@ enum class AetherProblem {
     Dns,
     ExitLoc,
     Nat64,
+    HandshakeVia,
     EchDns,
     EchDomain,
     FinalMask,
@@ -237,6 +243,10 @@ object Aether {
     )
 
     val NAT64_PRESETS = listOf("", OFF, "NL", "GB", "FI", "US")
+
+    // Psiphon egress countries offered for --handshake-via; any other
+    // two-letter code or a proxy address can be typed instead.
+    val HANDSHAKE_PRESETS = listOf("", "DE", "NL", "GB", "FI", "US", "FR", "CA", "JP", "AU", "SE", "CH", "AT", "PL", "ES", "IT")
     val FINAL_MASK_PRESETS = listOf(
         "{\"tcp\":[{\"type\":\"fragment\",\"settings\":{\"packets\":\"tlshello\",\"length\":\"0\"}}]}",
         "{\"tcp\":[{\"type\":\"fragment\",\"settings\":{\"packets\":\"tlshello\",\"length\":\"100-200\",\"interval\":\"10-20\"}}]}",
@@ -301,6 +311,27 @@ object Aether {
             }
         }
         return items.distinct().joinToString(",")
+    }
+
+    /**
+     * --handshake-via value: empty/off, a two-letter Psiphon country, or
+     * the user's own proxy (socks5://, http:// or https:// host:port,
+     * optional user:pass@). Null when malformed, so it never reaches argv.
+     */
+    fun handshakeViaOf(value: String): String? {
+        val spec = value.trim()
+        if (spec.isEmpty() || spec.equals(OFF, ignoreCase = true)) return ""
+        if (spec.length == 2 && spec.all { it.isLetter() }) return spec.uppercase()
+        if (spec.any { it.isWhitespace() || it == '"' || it == '\'' }) return null
+        val scheme = spec.substringBefore("://", "").lowercase()
+        if (scheme !in setOf("socks5", "socks5h", "http", "https")) return null
+        val authority = spec.substringAfter("://").substringBefore('/')
+        val hostPort = authority.substringAfterLast('@')
+        val host = hostPort.substringBeforeLast(':', "")
+        val port = hostPort.substringAfterLast(':', "")
+        if (host.isEmpty() || port.toIntOrNull() !in 1..65535) return null
+        if (!AetherEndpoint.isIpLiteral(host.trim('[', ']')) && !isDomain(host)) return null
+        return spec
     }
 
     fun isEchDns(value: String): Boolean {

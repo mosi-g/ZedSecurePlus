@@ -2279,8 +2279,8 @@
     <string name="aether_carrier_reverse_tor">Tor → WARP</string>
     <string name="aether_carrier_only_tor">Tor only</string>
     <string name="aether_tor_note">Tor uses the bridges set in Settings › Tor</string>
-    <string name="aether_handshake">Handshake through Psiphon</string>
-    <string name="aether_handshake_hint">The handshake goes through a Psiphon country, then the tunnel moves to the direct path</string>
+    <string name="aether_handshake">Exit country (handshake via)</string>
+    <string name="aether_handshake_hint">HTTP/3 only. The handshake goes through Psiphon in this country (or type your own proxy, e.g. socks5://host:port), then traffic moves to your direct line and the exit stays in that country. Empty = off.</string>
     <string name="aether_endpoint">Endpoint (IP:port)</string>
     <string name="aether_endpoint_hint">Leave empty to scan when connecting</string>
     <string name="aether_address">Address</string>
@@ -2289,7 +2289,7 @@
     <string name="aether_inner">Inner hop (IP:port)</string>
     <string name="aether_hop_hint">Leave empty to scan</string>
     <string name="aether_nat64">NAT64</string>
-    <string name="aether_nat64_hint">auto, off, NL, GB, FI, US or IPv6 /96 prefixes. The exit lands in that country.</string>
+    <string name="aether_nat64_hint">Exit country through NAT64: auto, off, NL, GB, FI, US or IPv6 /96 prefixes. Empty = auto.</string>
     <string name="aether_ip">IP version</string>
     <string name="aether_ip_both">IPv4 + IPv6</string>
     <string name="aether_other">Other settings</string>
@@ -2331,6 +2331,7 @@
     <string name="aether_problem_dns">Write resolver addresses such as 1.1.1.1 or 10.0.0.1:5353, separated by commas</string>
     <string name="aether_problem_exit_loc">Write two-letter country codes separated by commas, with a leading ! to refuse them</string>
     <string name="aether_problem_nat64">NAT64 takes auto, off, NL, GB, FI, US or IPv6 /96 prefixes</string>
+    <string name="aether_problem_handshake">Exit country must be a two-letter country code or a proxy address like socks5://host:port</string>
     <string name="aether_problem_ech_dns">The ECH lookup must be udp://IP, tcp://IP or an https:// DNS-over-HTTPS address</string>
     <string name="aether_problem_ech_domain">The ECH domain must be a domain name such as cloudflare-ech.com</string>
     <string name="aether_problem_final_mask">The finalmask must be a JSON object</string>
