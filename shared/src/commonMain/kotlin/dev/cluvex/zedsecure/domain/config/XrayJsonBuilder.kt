@@ -1295,14 +1295,35 @@ object XrayJsonBuilder {
                 put("skipFallback", true)
             }
             options.serverDns.forEach { add(it) }
-            add(options.remoteDns)
+            // Engine fronts (DNS tunnels especially) answer DNS in
+            // seconds, not milliseconds: Xray's default 4s nameserver
+            // timeout kills DoH queries that would have succeeded,
+            // and every app retry then piles onto the tunnel. Give
+            // the front's remote server a tunnel-sized timeout and
+            // serve stale answers while refreshing.
+            fun remoteServer() {
+                if (options.engineFront != null) addJsonObject {
+                    put("address", options.remoteDns)
+                    put("timeoutMs", 15_000)
+                    put("serveStale", true)
+                } else add(options.remoteDns)
+            }
+            remoteServer()
             if (fakeDnsActive(options)) addJsonObject {
                 put("address", options.remoteDns)
+                if (options.engineFront != null) {
+                    put("timeoutMs", 15_000)
+                    put("serveStale", true)
+                }
                 putJsonArray("domains") { REAL_ANSWER_DOMAINS.forEach { add(it) } }
                 put("skipFallback", true)
             }
             if (split.proxyDomains.isNotEmpty()) addJsonObject {
                 put("address", options.remoteDns)
+                if (options.engineFront != null) {
+                    put("timeoutMs", 15_000)
+                    put("serveStale", true)
+                }
                 putJsonArray("domains") { split.proxyDomains.forEach { add(it) } }
             }
             split.domesticServers.forEach { (tag, domains) ->

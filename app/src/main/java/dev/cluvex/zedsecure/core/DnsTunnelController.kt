@@ -61,6 +61,11 @@ class DnsTunnelController(
      *  of waiting out the core's retry loop / ready timeout. */
     @Volatile private var mtuFailureRounds = 0
 
+    /** Full configured resolver list, handed to soar as discovery
+     *  candidates: its own authenticated vetting replaces paths that
+     *  stop answering, which a one-shot plain-DNS probe cannot. */
+    @Volatile private var discoveryCandidates: String = ""
+
     @Synchronized
     fun start(): Int {
         cancelled = false
@@ -103,7 +108,17 @@ class DnsTunnelController(
             // them a wider verified slice than zeddns gets. The probe
             // only ranks NOERROR answers, so forged fast replies from
             // filtering resolvers cannot win the slice.
-            val want = if (processCore != null) RESOLVERS_FOR_CORE else RESOLVERS_FOR_ZEDDNS
+            val want = when {
+                // Soar uses every resolver as a path at once; 32 paths
+                // (mostly one operator) flood resolvers into rate
+                // limiting until no authenticated answer returns and
+                // the session is presumed lost. Start with the best
+                // slice and let discovery vet replacements.
+                normalizeEngine(settings.engine) == ENGINE_SOAR -> RESOLVERS_FOR_SOAR
+                processCore != null -> RESOLVERS_FOR_CORE
+                else -> RESOLVERS_FOR_ZEDDNS
+            }
+            discoveryCandidates = configured.joinToString(",")
             val fastest = DnsProbe.fastest(
                 configured,
                 count = want,
@@ -218,6 +233,12 @@ class DnsTunnelController(
             "--pubkey", settings.publicKey.trim(),
             "--workdir", dir.absolutePath,
         )
+        if (engine == ENGINE_SOAR && discoveryCandidates.isNotBlank()) {
+            cmd += listOf(
+                "--candidates", discoveryCandidates,
+                "--discovery-country", "IR",
+            )
+        }
         if (engine == ENGINE_COTTENDNS) {
             // Must match the server's DATA_ENCRYPTION_METHOD, carried
             // in the whitedns.profile encryption_method field.
@@ -389,6 +410,7 @@ class DnsTunnelController(
         )
 
         private const val RESOLVERS_FOR_CORE = 32
+        private const val RESOLVERS_FOR_SOAR = 16
         private const val RESOLVERS_FOR_ZEDDNS = 8
         private const val CORE_READY_TIMEOUT_MS = 90_000L
 

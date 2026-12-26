@@ -41,6 +41,8 @@ func main() {
 	resolvers := flag.String("resolvers", "", "comma-separated recursive resolvers, host[:port]")
 	listen := flag.String("listen", "127.0.0.1:10850", "SOCKS5 listen address")
 	pubkey := flag.String("pubkey", "", "server Ed25519 public key, base64 or hex")
+	candidates := flag.String("candidates", "", "extra resolvers for discovery to vet, host[:port] list")
+	discoveryCountry := flag.String("discovery-country", "", "ISO country for bundled discovery lists, e.g. IR")
 	_ = flag.String("workdir", "", "unused; accepted for the uniform contract")
 	_ = flag.String("upstream-socks", "", "unsupported by soar; must be empty")
 	flag.Parse()
@@ -56,13 +58,29 @@ func main() {
 	if len(paths) == 0 {
 		log.Fatal("--resolvers: no usable UDP resolver (host[:port] entries required)")
 	}
+	// Discovery vets candidates by the tunnel's own authenticated
+	// handshake and replaces paths that stop answering. Without it a
+	// fixed resolver set that hits rate limiting loses the session
+	// ("no authenticated answers; session presumed lost") and never
+	// recovers. Candidates are the profile's own resolvers first;
+	// the country list is upstream's bundled in-country set.
+	cands := normalizeResolvers(*candidates)
+	discovery := soar.Discovery{
+		Enabled:    len(cands) > 0 || *discoveryCountry != "",
+		Country:    *discoveryCountry,
+		Candidates: cands,
+		Want:       16,
+	}
 	client, err := soar.NewClient(soar.Config{
 		Zone:      *domain,
 		ServerKey: key,
 		Resolvers: paths,
-		// Discovery stays off: the app passes its pool/profile resolvers
-		// explicitly, and probing bundled candidates from the phone is a
-		// visible pattern the user did not ask for.
+		Discovery: discovery,
+		// Gentler than the defaults (128/32): a phone full of apps
+		// retrying at once floods resolvers into rate limiting,
+		// which is what killed sessions after ~25s.
+		MaxInflight:   64,
+		MaxPathWindow: 16,
 	})
 	if err != nil {
 		log.Fatalf("soar client: %v", err)
