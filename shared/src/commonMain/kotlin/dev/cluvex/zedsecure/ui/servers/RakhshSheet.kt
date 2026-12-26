@@ -15,6 +15,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
@@ -32,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import dev.cluvex.zedsecure.data.config.ConfigRepository
 import dev.cluvex.zedsecure.shared.resources.Res
 import dev.cluvex.zedsecure.shared.resources.*
+import dev.cluvex.zedsecure.ui.platform.LocalPlatform
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 import org.jetbrains.compose.resources.stringResource
 
@@ -91,6 +93,7 @@ private fun RakhshPanel(
     showTitle: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val platform = LocalPlatform.current
     var toml by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -115,6 +118,26 @@ private fun RakhshPanel(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        // Server-side build guide (docs/rakhsh-server.md in the repo):
+        // how to stand up the four-route exit this sheet connects to.
+        val guideLabel = stringResource(Res.string.rakhsh_server_guide)
+        if (dev.cluvex.zedsecure.ui.noir.Noir.active) {
+            dev.cluvex.zedsecure.ui.noir.NoirButton(
+                text = guideLabel,
+                onClick = { platform.openUri(RAKHSH_SERVER_GUIDE_URL) },
+                kind = dev.cluvex.zedsecure.ui.noir.NoirButtonKind.Secondary,
+                height = 52.dp,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            OutlinedButton(
+                onClick = { platform.openUri(RAKHSH_SERVER_GUIDE_URL) },
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+            ) {
+                Text(guideLabel, fontWeight = FontWeight.SemiBold)
+            }
+        }
         OutlinedTextField(
             value = toml,
             onValueChange = { toml = it },
@@ -165,3 +188,6 @@ private fun RakhshPanel(
         }
     }
 }
+
+private const val RAKHSH_SERVER_GUIDE_URL =
+    "https://github.com/mosi-g/ZedSecurePlus/blob/main/docs/rakhsh-server.md"

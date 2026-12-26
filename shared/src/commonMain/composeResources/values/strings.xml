@@ -630,7 +630,7 @@
     <string name="windscribe_add_title">Add Windscribe</string>
     <string name="windscribe_added">Windscribe added</string>
     <string name="proton_add_title">Proton VPN</string>
-    <string name="proton_hint">One tap creates a free Proton guest account and installs its free servers as WireGuard configs inside one subscription — no sign-up page, nothing to fill in. Changing server never recreates it; refresh reuses the saved guest/account session and only signs in again if it expired. Or sign in with your own account.</string>
+    <string name="proton_hint">One tap creates a free Proton guest account and installs its free servers as WireGuard configs inside one subscription — no sign-up page, nothing to fill in. Changing server never recreates it; refresh reuses the saved guest/account session and only signs in again if it expired. Or sign in with your own account. If Proton does not connect or its servers do not come up on this line, turn on another VPN first, then try again.</string>
     <string name="proton_sign_in">Sign in to Proton</string>
     <string name="proton_guest">Create free Proton — one tap</string>
     <string name="proton_err_guest">Proton guest creation is unavailable right now. Try sign-in instead.</string>
@@ -2352,6 +2352,7 @@
     <string name="rakhsh_add_routes">Add routes</string>
     <string name="rakhsh_failed">That entry config could not be used.</string>
     <string name="rakhsh_added">Rakhsh routes added</string>
+    <string name="rakhsh_server_guide">Build the Rakhsh server side</string>
     <string name="geph_add_title">Geph</string>
     <string name="geph_added">Geph added</string>
     <string name="geph_free_access">Free account</string>

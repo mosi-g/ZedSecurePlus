@@ -117,19 +117,19 @@ enum class AmneziaPortMode { ALL_BPB, WELL_KNOWN, FIXED_2408 }
  */
 @Serializable
 data class AmneziaScanSettings(
-    val candidateCount: Int = 300,
-    val topCount: Int = 5,
-    val ipVersion: String = AmneziaIpVersion.IPV4.name,
+    val candidateCount: Int = 500,
+    val topCount: Int = 10,
+    val ipVersion: String = AmneziaIpVersion.BOTH.name,
     val randomFromPool: Boolean = true,
     val randomSeed: Long? = null,
     val pool162: Boolean = true,
-    val pool188: Boolean = true,
-    val pool8: Boolean = true,
+    val pool188: Boolean = false,
+    val pool8: Boolean = false,
     val portMode: String = AmneziaPortMode.ALL_BPB.name,
     val junkPackets: Boolean = true,
-    val junkPacketCount: Int = 5,
-    val concurrency: Int = 12,
-    val timeoutMs: Int = 4_000,
+    val junkPacketCount: Int = 2,
+    val concurrency: Int = 24,
+    val timeoutMs: Int = 2_000,
     val finalistAttempts: Int = 3,
 ) {
     val ipVersionMode: AmneziaIpVersion

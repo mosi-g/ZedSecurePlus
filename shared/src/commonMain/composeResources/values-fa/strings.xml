@@ -622,6 +622,7 @@
     <string name="lantern_installed">%1$d سرور Lantern گرفته شد. فقط Lantern · Auto اضافه شد؛ برای پین‌کردن ویرایشش کن.</string>
     <string name="windscribe_add_title">افزودن Windscribe</string>
     <string name="windscribe_added">Windscribe اضافه شد</string>
+    <string name="proton_hint">با یک ضربه یک حساب مهمان رایگان پروتون ساخته می‌شود و سرورهای رایگانش به‌صورت کانفیگ WireGuard داخل یک سابسکریپشن نصب می‌شوند؛ بدون صفحه ثبت‌نام و بدون چیزی برای پر کردن. عوض کردن سرور آن را از نو نمی‌سازد؛ رفرش از نشست ذخیره‌شده مهمان/حساب استفاده می‌کند و فقط اگر منقضی شده باشد دوباره وارد می‌شود. یا با حساب خودت وارد شو. اگر پروتون وصل نشد یا سرورهایش روی این خط نیامد، اول یک VPN دیگر را روشن کن و بعد دوباره تلاش کن.</string>
     <string name="windscribe_hint">یک بار وارد شو (حساب رایگان هم کار می‌کند). حسابت به‌صورت یک سابسکریپشن ذخیره می‌شود و همه سرورها و پروتکل‌هایی که حسابت اجازه دارد به‌صورت کانفیگ داخلش می‌آیند؛ بعداً از لیست ساب‌ها رفرشش کن. رمزت فقط برای خود Windscribe فرستاده می‌شود و ذخیره نمی‌شود.</string>
     <string name="windscribe_username">نام کاربری</string>
     <string name="windscribe_password">رمز عبور</string>
@@ -2322,6 +2323,7 @@
     <string name="rakhsh_add_routes">افزودن مسیرها</string>
     <string name="rakhsh_failed">این کانفیگ ورودی قابل استفاده نبود.</string>
     <string name="rakhsh_added">مسیرهای Rakhsh اضافه شد</string>
+    <string name="rakhsh_server_guide">ساخت سمت سرور رخش</string>
     <string name="geph_add_title">Geph (گف)</string>
     <string name="geph_added">Geph اضافه شد</string>
     <string name="geph_free_access">حساب رایگان</string>

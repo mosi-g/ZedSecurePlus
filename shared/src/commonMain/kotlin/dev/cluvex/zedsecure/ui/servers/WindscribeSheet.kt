@@ -65,6 +65,9 @@ import dev.cluvex.zedsecure.ui.components.PickerField
 import dev.cluvex.zedsecure.ui.platform.appVerticalScroll
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -99,7 +102,11 @@ private fun modeOf(initialMode: String?, initialMeta: WindscribeMeta?): Windscri
  * until the session is established and is never stored.
  *
  * Servers install automatically as soon as a login or fetch
- * completes (like Proton) — there is no Save step to wait for; the
+ * completes (like Proton) — there is no Save step to wait for. The
+ * session is sealed as pending the moment login succeeds and the
+ * login/fetch/install flow runs outside the composition scope, so
+ * closing the sheet mid-flow loses neither the login nor the
+ * install. The
  * sheet stays open showing the account, the installed summary and
  * the server list, and Direct / Over-Aether changes apply to the
  * installed subscription immediately.
@@ -195,6 +202,11 @@ private fun WindscribePanel(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
+    // Login -> fetch -> install runs here, NOT in the composition
+    // scope: closing the sheet mid-flow must not cancel it and lose
+    // the account (the session is also sealed as pending the moment
+    // login succeeds, so even process death keeps it).
+    val workScope = remember { CoroutineScope(SupervisorJob() + Dispatchers.Main) }
     val api = remember { WindscribeApi() }
     var username by remember { mutableStateOf(initialUsername.ifBlank { initialMeta?.username.orEmpty() }) }
     var password by remember { mutableStateOf("") }
@@ -344,8 +356,8 @@ private fun WindscribePanel(
     // and does NOT go off fetching the server catalog — fetching is
     // the explicit button below (or the card's refresh icon). The
     // add/edit flows keep loading the catalog for the picker.
-    LaunchedEffect(Unit) {
-        val stored = repository.storedWindscribeSession(existingSubId) ?: return@LaunchedEffect
+    suspend fun restoreSession() {
+        val stored = repository.storedWindscribeSession(existingSubId) ?: return
         if (username.isBlank()) username = stored.username
         if (checkAccount) session = stored
         busy = WindscribeBusy.LOGIN
@@ -368,11 +380,15 @@ private fun WindscribePanel(
         }
     }
 
+    LaunchedEffect(Unit) {
+        workScope.launch { restoreSession() }
+    }
+
     fun login() {
         if (!canLogin) return
         busy = WindscribeBusy.LOGIN
         error = null
-        scope.launch {
+        workScope.launch {
             try {
                 val established = when (val token = captchaToken) {
                     null -> when (val result = api.beginLogin(username, password, twoFa)) {
@@ -406,6 +422,10 @@ private fun WindscribePanel(
                     }
                 }
                 session = established
+                // Seal the session right now, before the fetch and
+                // install below: closing the sheet from here on
+                // cannot lose the login.
+                repository.savePendingWindscribeSession(established)
                 password = ""
                 twoFa = ""
                 captchaToken = null
@@ -426,7 +446,7 @@ private fun WindscribePanel(
         if (working || username.isBlank() || password.isEmpty()) return
         busy = WindscribeBusy.LOGIN
         error = null
-        scope.launch {
+        workScope.launch {
             try {
                 when (val result = api.beginLogin(username, password, twoFa)) {
                     is WindscribeLogin.Captcha -> {
@@ -436,6 +456,7 @@ private fun WindscribePanel(
                     }
                     is WindscribeLogin.Done -> {
                         session = result.session
+                        repository.savePendingWindscribeSession(result.session)
                         password = ""; twoFa = ""
                         captchaToken = null; captchaArt = null; captchaAnswer = ""
                         loadCatalog(result.session)
@@ -502,7 +523,7 @@ private fun WindscribePanel(
         val active = session ?: return
         val loaded = catalog ?: return
         if (working) return
-        scope.launch { install(active, loaded) }
+        workScope.launch { install(active, loaded) }
     }
 
     val summary = initialSummary ?: initialMeta?.let { meta ->
@@ -615,7 +636,7 @@ private fun WindscribePanel(
                 // a fresh login.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
-                        onClick = { scope.launch { loadCatalog(activeSession) } },
+                        onClick = { workScope.launch { loadCatalog(activeSession) } },
                         enabled = !working,
                     ) {
                         Text(

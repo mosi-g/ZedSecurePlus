@@ -1460,6 +1460,7 @@ class ConfigRepository(private val store: KeyValueStore) {
                 windscribeSessionKey(primary.id),
                 Ikev2Profile.sealSecret(session.toStoredJson()),
             )
+            store.remove(WINDSCRIBE_PENDING_SESSION_KEY)
         }
         val keepActive = previousActive?.let { old -> builtAll.firstOrNull { it.id == old.id } }
         if (keepActive != null) setActive(keepActive.id)
@@ -2056,6 +2057,21 @@ class ConfigRepository(private val store: KeyValueStore) {
     // refresh reuses the session and only an expired one logs in again.
 
     private fun windscribeSessionKey(subId: String) = "windscribe_session_$subId"
+
+    /**
+     * A freshly logged-in session, sealed the moment login succeeds —
+     * before the catalog fetch / provisioning that installs the
+     * configs. If the sheet is closed (or the process dies) in
+     * between, the next open reuses this session instead of asking
+     * for the password (and captcha) again. Moved onto the
+     * subscription by [installWindscribeSubscription].
+     */
+    fun savePendingWindscribeSession(session: WindscribeSession) {
+        store.putString(
+            WINDSCRIBE_PENDING_SESSION_KEY,
+            Ikev2Profile.sealSecret(session.toStoredJson()),
+        )
+    }
     private fun protonAuthKey(subId: String) = "proton_auth_$subId"
 
     private fun accountSubId(subId: String?, kind: String): String? =
@@ -2072,7 +2088,10 @@ class ConfigRepository(private val store: KeyValueStore) {
             val raw = store.getString(windscribeSessionKey(id)) ?: continue
             return windscribeSessionFromStoredJson(Ikev2Profile.openSecret(raw))
         }
-        return null
+        // Login succeeded but the install never finished (sheet
+        // closed mid-fetch): the pending session still counts.
+        val pending = store.getString(WINDSCRIBE_PENDING_SESSION_KEY) ?: return null
+        return windscribeSessionFromStoredJson(Ikev2Profile.openSecret(pending))
     }
 
     /** Drop the saved Windscribe session (expired, or other account). */
@@ -2080,6 +2099,7 @@ class ConfigRepository(private val store: KeyValueStore) {
         val ids = _subscriptions.value.filter { it.isWindscribe }.map { it.id } +
             listOfNotNull(subId)
         ids.distinct().forEach { store.remove(windscribeSessionKey(it)) }
+        store.remove(WINDSCRIBE_PENDING_SESSION_KEY)
     }
 
     /** Saved Proton guest/account auth for [subId] (or the Proton sub). */
@@ -3137,6 +3157,7 @@ class ConfigRepository(private val store: KeyValueStore) {
 
     companion object {
         private const val PREFS = "zed_configs"
+        private const val WINDSCRIBE_PENDING_SESSION_KEY = "windscribe_session_pending"
         private const val KEY_PROFILES = "profiles"
         private const val KEY_PROFILES_UNREAD = "profiles_unread"
         private const val KEY_SUBS = "subscriptions"

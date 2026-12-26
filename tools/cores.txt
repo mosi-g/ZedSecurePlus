@@ -1,5 +1,5 @@
-zedcore      CluvexStudio/ZedSecure-Cores   zedcore-r12
-xray         CluvexStudio/ZedSecure-Cores   xray-r12
+zedcore      CluvexStudio/ZedSecure-Cores   zedcore-r14
+xray         CluvexStudio/ZedSecure-Cores   xray-r14
 dns-tunnels  CluvexStudio/ZedSecure-Cores   dns-tunnels-r11
 psiphon      CluvexStudio/ZedSecure-Cores   psiphon-r10
 tor          CluvexStudio/ZedSecure-Cores   tor-r9
