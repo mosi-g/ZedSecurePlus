@@ -133,7 +133,7 @@ private fun sourceName(source: LogSource): String = when (source) {
     LogSource.Tor -> "Tor"
     LogSource.Psiphon -> "Psiphon"
     LogSource.Lantern -> "Lantern"
-    LogSource.DnsTunnel -> "DNSTT · VayDNS"
+    LogSource.DnsTunnel -> "DNSTT"
     LogSource.MasterDns -> "MasterDNS"
     LogSource.Ssh -> "SSH"
     LogSource.OpenConnect -> "OpenConnect"

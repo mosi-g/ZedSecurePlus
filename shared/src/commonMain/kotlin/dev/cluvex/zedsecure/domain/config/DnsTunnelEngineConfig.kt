@@ -19,7 +19,7 @@ object DnsTunnelEngineConfig {
             })
             put("strategy", if (profile.resolverMode == DnsTunnelProfile.MODE_ROUND_ROBIN) "rotate" else "all")
             put("perQuery", profile.rrSpreadCount)
-            put("wire", if (!profile.isVaydns || profile.dnsttCompat) "dnstt" else "vaydns")
+            put("wire", "dnstt")
             if (profile.socksUser.isNotEmpty()) {
                 putJsonObject("exitAuth") {
                     put("user", profile.socksUser)
@@ -33,23 +33,7 @@ object DnsTunnelEngineConfig {
                     put("pass", via.pass)
                 }
             }
-            if (profile.isVaydns) {
-                put("record", profile.recordType)
-                // nameLimit 101 gave effective MTU 48 on the phone and KCP
-                // refused it ("failed to set KCP MTU to 48"); floor it so
-                // the MTU is usable whatever the saved slider says.
-                put("nameLimit", profile.maxQnameLen.coerceAtLeast(MIN_NAME_LIMIT))
-                if (profile.rps > 0) put("queriesPerSecond", profile.rps)
-                if (profile.idleTimeout > 0) put("idleSeconds", profile.idleTimeout)
-                if (profile.keepalive > 0) put("keepaliveSeconds", profile.keepalive)
-                if (profile.udpTimeout > 0) put("resolverTimeoutMs", profile.udpTimeout)
-                if (profile.maxNumLabels > 0) put("labelLimit", profile.maxNumLabels)
-                if (profile.clientIdSize > 0) put("idBytes", profile.clientIdSize)
-            } else {
-                put("authoritative", profile.authoritative)
-                if (profile.dnsPayloadSize > 0) put("payloadLimit", profile.dnsPayloadSize)
-            }
+            put("authoritative", profile.authoritative)
+            if (profile.dnsPayloadSize > 0) put("payloadLimit", profile.dnsPayloadSize)
         }.toString()
-
-    private const val MIN_NAME_LIMIT = 180
 }

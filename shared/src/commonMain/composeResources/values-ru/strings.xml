@@ -297,7 +297,7 @@
     <string name="mode_vpn_explained">VPN</string>
     <string name="mode_vpn_explained_body">Создаёт системный туннель, через который проходит трафик всех приложений. Обычный выбор.</string>
     <string name="mode_proxy_explained">Только прокси</string>
-    <string name="mode_proxy_explained_body">Запускает локальный SOCKS-прокси (и HTTP, если включён) без туннеля. Проходит трафик только приложений, направленных на порт. Работает с Xray, Psiphon, Tor, SSH, DNSTT, VayDNS и MasterDNS; sing-box, OpenConnect, IKEv2 и цепочки всегда запускаются как VPN.</string>
+    <string name="mode_proxy_explained_body">Запускает локальный SOCKS-прокси (и HTTP, если включён) без туннеля. Проходит трафик только приложений, направленных на порт. Работает с Xray, Psiphon, Tor, SSH, DNSTT и MasterDNS; sing-box, OpenConnect, IKEv2 и цепочки всегда запускаются как VPN.</string>
 
     <string name="mode_system_proxy">Системный прокси</string>
     <string name="mode_system_proxy_body">Настраивает системный прокси в GNOME, KDE, Windows или macOS. Браузеры и большинство приложений используют его, права администратора не нужны. Режим по умолчанию.</string>
@@ -320,7 +320,7 @@
     <string name="group_manual">Вручную</string>
 
     <string name="about_version">Версия %1$s</string>
-    <string name="about_built_on">Построено на ядрах Xray и sing-box, вместе с Psiphon, Tor, Snowflake, obfs4, Conjure, DNSTT, VayDNS, MasterDNS, AmneziaWG, OpenVPN, OpenConnect и IKEv2.</string>
+    <string name="about_built_on">Построено на ядрах Xray и sing-box, вместе с Psiphon, Tor, Snowflake, obfs4, Conjure, DNSTT, MasterDNS, AmneziaWG, OpenVPN, OpenConnect и IKEv2.</string>
     <string name="about_telegram">Канал в Telegram</string>
     <string name="about_github">GitHub</string>
     <string name="about_source_title">Открытое ядро</string>
@@ -628,7 +628,7 @@
     <string name="title_tor_settings">Tor</string>
     <string name="summary_tor_settings">Мосты, Snowflake, узлы</string>
     <string name="dns_protocols_about_title">О разделе</string>
-    <string name="dns_protocols_about_body">Эти настройки применяются к конфигурациям DNSTT и VayDNS. Каждая конфигурация несёт свой домен, ключ и резолвер; параметры здесь — глобальные переопределения.</string>
+    <string name="dns_protocols_about_body">Эти настройки применяются к конфигурациям DNSTT. Каждая конфигурация несёт свой домен, ключ и резолвер; параметры здесь — глобальные переопределения.</string>
     <string name="dns_global_resolver_group">Глобальный резолвер</string>
     <string name="dns_global_resolver_enable">Переопределять резолверы профиля</string>
     <string name="dns_global_resolver_enable_sum">Использовать резолверы ниже для каждого DNS-туннеля</string>
@@ -1428,7 +1428,7 @@
     <string name="tour_set_routing_title">Маршрутизация</string>
     <string name="tour_set_routing_body">Правила, что идёт через туннель, а что напрямую, список по приложениям и файлы geoip и geosite, по которым сверяются правила.</string>
     <string name="tour_set_tunnels_title">Туннели</string>
-    <string name="tour_set_tunnels_body">DNS-туннели (VayDNS и DNSTT) и их резолверы, Tor с мостами и Snowflake, а также шифр, сжатие и каналы SSH-туннеля.</string>
+    <string name="tour_set_tunnels_body">DNS-туннели (DNSTT) и их резолверы, Tor с мостами и Snowflake, а также шифр, сжатие и каналы SSH-туннеля.</string>
     <string name="tour_set_core_title">Ядро</string>
     <string name="tour_set_core_body">Адрес туннеля, MTU и DNS; входящий SOCKS, sniffing и уровень логов; мультиплексирование; фрагментация TLS; часть sing-box; как «Авто» выбирает и меняет серверы; адреса теста задержки и автоподключение.</string>
     <string name="tour_set_tools_title">Карта и тест скорости</string>
@@ -1914,7 +1914,7 @@
     <string name="dnsscan_use">Использовать в DNS-конфиге</string>
     <string name="dnsscan_use_sum">Заменяет резолверы конфига выбранными или 8 лучшими</string>
     <string name="dnsscan_used">Сохранено в %1$s</string>
-    <string name="dnsscan_use_none">У вас пока нет конфигов DNSTT, VayDNS или MasterDNS.</string>
+    <string name="dnsscan_use_none">У вас пока нет конфигов DNSTT или MasterDNS.</string>
     <string name="dnsscan_clear">Очистить результаты</string>
     <string name="dnsscan_source_country">Страна</string>
     <string name="dnsscan_country">Страна</string>

@@ -278,7 +278,7 @@ object XrayJsonBuilder {
     }
 
     /**
-     * Standalone DoH profile (SlipNet-style, DNS-only): DNS queries go
+     * Standalone DoH profile (DNS-only): DNS queries go
      * to the chosen DoH server through Xray's DNS module, everything
      * else leaves direct through freedom. No tunnel domain/key and no
      * proxy hop — the profile is only the DoH server.

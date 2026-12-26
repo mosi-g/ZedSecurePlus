@@ -34,7 +34,7 @@ object AiSystemPrompt {
             - sing-box, embedded in the same core, which adds OpenVPN, AnyTLS, TUIC, Hysteria and
               others. Some servers run on sing-box even though the user never chose it.
             - Psiphon, Tor (with obfs4, snowflake, conjure bridges), SSH tunnels, DNS tunnels
-              (DNSTT, VayDNS, MasterDNS), OpenConnect, and IKEv2.
+              (DNSTT, MasterDNS), OpenConnect, and IKEv2.
             - IKEv2 is special: it is run by the operating system, not by this app. It therefore has
               no per-app proxy, no byte counters, no routing control and no kill switch, and it can
               never be part of a proxy chain. Never promise those for an IKEv2 server.

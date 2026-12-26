@@ -54,7 +54,7 @@
     <string name="settings_about">О приложении</string>
 
     <string name="title_tunnels_settings">Туннели</string>
-    <string name="title_dns_protocols">DNS-протоколы (VayDNS и DNSTT)</string>
+    <string name="title_dns_protocols">DNS-протоколы (DNSTT)</string>
     <string name="title_tor_settings">Tor</string>
     <string name="title_ssh_settings">SSH-туннель</string>
     <string name="kill_switch">Аварийное отключение</string>

@@ -11,12 +11,12 @@ object DeepLinkParser {
         "zedsecure", "v2rayng", "hiddify", "sing-box", "clash", "clashmeta", "v2raytun", "streisand",
         "happ", "vless", "vmess", "trojan", "ss", "hysteria", "hysteria2", "hy2", "wireguard",
         "wg", "awg", "socks", "socks5", "snispoof",
-        "slipnet", "soar", "cottendns", "masterdns",
+        "soar", "cottendns", "masterdns",
     )
 
     private val CONFIG_SCHEMES = setOf(
         "vless", "vmess", "trojan", "ss", "hysteria", "hysteria2", "hy2", "wireguard", "wg", "awg", "socks", "socks5",
-        "snispoof", "slipnet", "soar", "cottendns", "masterdns",
+        "snispoof", "soar", "cottendns", "masterdns",
     )
 
     private const val MAX_LENGTH = 64 * 1024

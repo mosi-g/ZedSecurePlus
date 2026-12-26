@@ -102,8 +102,7 @@ fun DnsTunnelSheet(
     var clientIdSize by remember { mutableStateOf(initial?.clientIdSize?.takeIf { it > 0 }?.toString() ?: "") }
     var socksUser by remember { mutableStateOf(initial?.socksUser ?: "") }
     var socksPass by remember { mutableStateOf(initial?.socksPass ?: "") }
-    var advancedOpen by remember { mutableStateOf(false) }
-    // SlipNet-style DoH block state.
+    // DoH block state.
     var dohCustomTestUrls by remember { mutableStateOf("") }
     var dohListOpen by remember { mutableStateOf(false) }
     var dohGuideOpen by remember { mutableStateOf(false) }
@@ -166,7 +165,7 @@ fun DnsTunnelSheet(
     var encryptionMethod by remember { mutableStateOf(initial?.encryptionMethod ?: 1) }
 
     // Standalone DoH (its own add entry, or a legacy profile saved
-    // with the DoH transport): only the SlipNet block below exists.
+    // with the DoH transport): only the DoH block below exists.
     // Nothing above or below it may interfere with saving/working.
     val isDoh = engine == DnsTunnelProfile.ENGINE_DOH ||
         transport == DnsTunnelProfile.TRANSPORT_DOH
@@ -215,8 +214,6 @@ fun DnsTunnelSheet(
         forwardDnsThroughSsh = forwardDns,
         encryptionMethod = encryptionMethod,
     )
-
-    val isVaydns = engine == DnsTunnelProfile.ENGINE_VAYDNS
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -284,7 +281,7 @@ fun DnsTunnelSheet(
             }
 
             if (isDoh) {
-                // Exactly the SlipNet DoH profile block: preset server
+                // The DoH profile block: preset server
                 // picker (name + URL), custom URL, custom URLs to test,
                 // import list, Presets/Custom test buttons, the
                 // DNS-only warning and the server setup guide.
@@ -440,7 +437,7 @@ fun DnsTunnelSheet(
                 ResolverScanTools(
                     repository = repository,
                     domain = domain,
-                    recordType = if (isVaydns) recordType.uppercase() else "TXT",
+                    recordType = "TXT",
                     profile = {
                         current().takeIf { it.domain.isNotBlank() }
                             ?.let { VpnProfile.fromDnsTunnel(it, id = "scan-preview", addedAt = 0L, name = name.trim()) }
@@ -470,7 +467,7 @@ fun DnsTunnelSheet(
                 }
             }
 
-            // Below the SlipNet DoH block there is nothing: no
+            // Below the DoH block there is nothing: no
             // authoritative/query-size/SOCKS/SSH fields for DoH.
             if (!isDoh) {
             if (engine == DnsTunnelProfile.ENGINE_DNSTT) {
@@ -478,76 +475,17 @@ fun DnsTunnelSheet(
                 if (authoritative) Warn(Res.string.dns_tunnel_authoritative_warn)
             }
 
-            if (isVaydns) {
-                Label(Res.string.dns_tunnel_record_type)
-                Row(
-                    Modifier.draggableHorizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    DnsTunnelProfile.RECORD_TYPES.forEach { rt ->
-                        FilterChip(
-                            selected = recordType == rt,
-                            onClick = { recordType = rt },
-                            label = { Text(rt.uppercase()) },
-                        )
-                    }
-                }
-                run {
-                    Label(Res.string.dns_tunnel_query_len, suffix = "$qnameLen")
-                    @Suppress("DEPRECATION")
-                    Slider(
-                        value = qnameLen.toFloat(),
-                        onValueChange = { qnameLen = it.toInt() },
-                        valueRange = 60f..253f,
+            Label(Res.string.dns_tunnel_query_size, suffix = if (payloadSize == 0) "full" else "$payloadSize")
+            Row(
+                Modifier.draggableHorizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                DnsTunnelProfile.PAYLOAD_PRESETS.forEach { p ->
+                    FilterChip(
+                        selected = payloadSize == p,
+                        onClick = { payloadSize = p },
+                        label = { Text(if (p == 0) "Full" else "$p") },
                     )
-                    Field(rps, Res.string.dns_tunnel_rps, placeholder = "0", numeric = true) { rps = it }
-                }
-
-                Surface(
-                    onClick = { advancedOpen = !advancedOpen },
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            stringResource(Res.string.dns_tunnel_advanced),
-                            modifier = Modifier.weight(1f),
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Icon(
-                            painter = org.jetbrains.compose.resources.painterResource(
-                                if (advancedOpen) Res.drawable.ic_keyboard_arrow_down else Res.drawable.ic_chevron_right,
-                            ),
-                            contentDescription = null,
-                        )
-                    }
-                }
-                AnimatedVisibility(advancedOpen) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Field(idleTimeout, Res.string.dns_tunnel_idle, placeholder = "10", numeric = true) { idleTimeout = it }
-                        Field(keepalive, Res.string.dns_tunnel_keepalive, placeholder = "2", numeric = true) { keepalive = it }
-                        Field(udpTimeout, Res.string.dns_tunnel_udp_timeout, placeholder = "500", numeric = true) { udpTimeout = it }
-                        Field(maxLabels, Res.string.dns_tunnel_max_labels, placeholder = "0", numeric = true) { maxLabels = it }
-                        Field(clientIdSize, Res.string.dns_tunnel_client_id, placeholder = "2", numeric = true) { clientIdSize = it }
-                    }
-                }
-            } else {
-                Label(Res.string.dns_tunnel_query_size, suffix = if (payloadSize == 0) "full" else "$payloadSize")
-                Row(
-                    Modifier.draggableHorizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    DnsTunnelProfile.PAYLOAD_PRESETS.forEach { p ->
-                        FilterChip(
-                            selected = payloadSize == p,
-                            onClick = { payloadSize = p },
-                            label = { Text(if (p == 0) "Full" else "$p") },
-                        )
-                    }
                 }
             }
 

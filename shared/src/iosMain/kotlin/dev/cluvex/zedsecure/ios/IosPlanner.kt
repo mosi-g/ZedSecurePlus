@@ -218,6 +218,9 @@ internal object IosPlanner {
                         dns = engineDns,
                     )
                 }
+                if (!dnsTunnel.isSupported) {
+                    throw UnsupportedOnIosException("This DNS tunnel engine is not supported")
+                }
                 val effective = dnsTunnelFor(dnsTunnel)
                 val port = LocalPorts.DNS_TUNNEL
                 return named.copy(

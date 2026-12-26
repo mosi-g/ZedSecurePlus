@@ -564,9 +564,9 @@ class ZedVpnService : VpnService() {
             dnsProfile,
             listenPort = LocalPorts.DNS_TUNNEL,
             maxListenPort = LocalPorts.DNS_TUNNEL_MAX,
-            // Process cores (soar/cottendns/slipstream/noizdns) exec
+            // Process cores (soar/cottendns) exec
             // from nativeLibraryDir and keep generated configs under
-            // filesDir/dnscore; dnstt/vaydns ignore both (zeddns AAR).
+            // filesDir/dnscore; dnstt ignores both (zeddns AAR).
             nativeLibDir = java.io.File(applicationInfo.nativeLibraryDir),
             workDir = java.io.File(filesDir, "dnscore"),
             onEncryptionMethodProven = { method ->

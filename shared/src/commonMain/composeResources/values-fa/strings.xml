@@ -272,7 +272,7 @@
     <string name="group_manual">دستی</string>
 
     <string name="about_version">نسخه %1$s</string>
-    <string name="about_built_on">ساخته شده بر پایهٔ هسته‌های Xray و sing-box، همراه با Psiphon، Tor، Snowflake، obfs4، Conjure، DNSTT، VayDNS، MasterDNS، AmneziaWG، OpenVPN، OpenConnect و IKEv2.</string>
+    <string name="about_built_on">ساخته شده بر پایهٔ هسته‌های Xray و sing-box، همراه با Psiphon، Tor، Snowflake، obfs4، Conjure، DNSTT، MasterDNS، AmneziaWG، OpenVPN، OpenConnect و IKEv2.</string>
     <string name="about_telegram">کانال تلگرام</string>
     <string name="about_github">گیت‌هاب</string>
     <string name="about_source_title">هستهٔ اوپن‌سورس</string>
@@ -422,7 +422,7 @@
     <string name="mode_vpn_explained">VPN</string>
     <string name="mode_vpn_explained_body">یک تونل سیستمی می‌سازد تا همهٔ برنامه‌ها از آن عبور کنند. انتخاب معمول همین است.</string>
     <string name="mode_proxy_explained">فقط پروکسی</string>
-    <string name="mode_proxy_explained_body">پروکسی محلی SOCKS (و در صورت فعال بودن، HTTP) را بدون تونل اجرا می‌کند. فقط برنامه‌هایی که به این پورت وصلشان کنید عبور می‌کنند. با Xray، سایفون، Tor، SSH، DNSTT، VayDNS و MasterDNS کار می‌کند؛ sing-box، OpenConnect، IKEv2 و زنجیره‌ها همیشه به‌صورت VPN اجرا می‌شوند.</string>
+    <string name="mode_proxy_explained_body">پروکسی محلی SOCKS (و در صورت فعال بودن، HTTP) را بدون تونل اجرا می‌کند. فقط برنامه‌هایی که به این پورت وصلشان کنید عبور می‌کنند. با Xray، سایفون، Tor، SSH، DNSTT و MasterDNS کار می‌کند؛ sing-box، OpenConnect، IKEv2 و زنجیره‌ها همیشه به‌صورت VPN اجرا می‌شوند.</string>
     <string name="mode_system_proxy">پروکسی سیستم</string>
     <string name="mode_system_proxy_body">پروکسی سیستم را روی GNOME، KDE، ویندوز یا مک تنظیم می‌کند. مرورگرها و بیشتر برنامه‌ها از آن پیروی می‌کنند و دسترسی مدیر لازم نیست. حالت پیش‌فرض همین است.</string>
     <string name="mode_socks">فقط SOCKS</string>
@@ -750,7 +750,7 @@
     <string name="title_tor_settings">تور</string>
     <string name="summary_tor_settings">پل‌ها، Snowflake، نودها</string>
     <string name="dns_protocols_about_title">درباره</string>
-    <string name="dns_protocols_about_body">این تنظیمات روی کانفیگ‌های DNSTT و VayDNS اعمال می‌شن. هر کانفیگ دامنه، کلید و رزالور خودش رو داره؛ گزینه‌های اینجا override سراسری‌ان.</string>
+    <string name="dns_protocols_about_body">این تنظیمات روی کانفیگ‌های DNSTT اعمال می‌شن. هر کانفیگ دامنه، کلید و رزالور خودش رو داره؛ گزینه‌های اینجا override سراسری‌ان.</string>
     <string name="dns_global_resolver_group">رزالور سراسری</string>
     <string name="dns_global_resolver_enable">جایگزینی رزالورهای پروفایل</string>
     <string name="dns_global_resolver_enable_sum">برای همهٔ تونل‌های DNS از رزالورهای زیر استفاده کن</string>
@@ -888,9 +888,6 @@
     <string name="title_pref_amoled">مشکی AMOLED</string>
     <string name="summary_pref_amoled">سطوح کاملاً مشکی در حالت تیره</string>
     <string name="dns_add_dnstt">افزودن DNSTT</string>
-    <string name="dns_add_noizdns">افزودن NoizDNS</string>
-    <string name="dns_add_vaydns">افزودن VayDNS</string>
-    <string name="dns_add_slipstream">افزودن Slipstream</string>
     <string name="dns_add_doh">افزودن DOH</string>
     <string name="dns_add_soar">افزودن Soar</string>
     <string name="dns_add_cottendns">افزودن CottenDNS</string>
@@ -1569,7 +1566,7 @@
     <string name="tour_set_routing_title">مسیریابی</string>
     <string name="tour_set_routing_body">قانون‌های این‌که چه ترافیکی از تونل برود و چه چیزی مستقیم، لیست جدا برای هر برنامه، و فایل‌های geoip و geosite که قانون‌ها با آن‌ها تطبیق می‌شوند.</string>
     <string name="tour_set_tunnels_title">تونل‌ها</string>
-    <string name="tour_set_tunnels_body">تونل‌های DNS (VayDNS و DNSTT) و ریزالورشان، Tor با پل‌ها و Snowflake، و رمز و فشرده‌سازی و کانال‌های تونل SSH.</string>
+    <string name="tour_set_tunnels_body">تونل‌های DNS (DNSTT) و ریزالورشان، Tor با پل‌ها و Snowflake، و رمز و فشرده‌سازی و کانال‌های تونل SSH.</string>
     <string name="tour_set_core_title">هسته</string>
     <string name="tour_set_core_body">آدرس تونل و MTU و DNS؛ ورودی SOCKS و sniffing و سطح لاگ؛ مالتی‌پلکس؛ تکه‌تکه‌کردن TLS؛ بخش sing-box؛ این‌که Auto چطور سرور را انتخاب و عوض می‌کند؛ و آدرس‌های تست تأخیر و اتصال خودکار.</string>
     <string name="tour_set_tools_title">نقشه و تست سرعت</string>
@@ -2055,7 +2052,7 @@
     <string name="dnsscan_use">استفاده در یک کانفیگ DNS</string>
     <string name="dnsscan_use_sum">DNSهای آن کانفیگ را با انتخاب‌های شما یا ۸ تای بهتر عوض می‌کند</string>
     <string name="dnsscan_used">در %1$s ذخیره شد</string>
-    <string name="dnsscan_use_none">هنوز کانفیگ DNSTT، VayDNS یا MasterDNS ندارید.</string>
+    <string name="dnsscan_use_none">هنوز کانفیگ DNSTT یا MasterDNS ندارید.</string>
     <string name="dnsscan_clear">پاک کردن نتیجه‌ها</string>
     <string name="dnsscan_source_country">کشور</string>
     <string name="dnsscan_country">کشور</string>

@@ -528,18 +528,12 @@ build_rakhsh() {
 
 # --- Native DNS cores (dnscore) ------------------------------------------
 # Process cores for the DNS-tunnel engines zeddns does not cover:
-# soar, cottendns and slipstream are hard builds (a failure fails this
-# script, so a release never silently loses a core); noizdns is
-# best-effort with a loud warning because its upstream has not always
-# been fetchable -- the app then reports NoizDNS unavailable. Wrappers
+# soar and cottendns are hard builds (a failure fails this script, so a
+# release never silently loses a core). Wrappers
 # and the argument contract live in native/dnscore/ (see its README).
 # arm64-v8a + armeabi-v7a, like Lantern/wstunnel. All commits pinned by SHA.
 SOAR_COMMIT=8e947a7733796954418fbc0027d6f81ea8ec71fb
 COTTENDNS_COMMIT=ac8e86ed83a5006ab320468daaebe759d9574da6
-SLIPSTREAM_COMMIT=7de506b222c83ae97a19a618e33fe26899af1bd5
-NOIZDNS_COMMIT=f76c585093c7c31e9be6c10a1b425be033eb4938
-# noizdns's go.mod replaces dnstt with a sibling ../dnstt checkout.
-NOIZDNS_DNSTT_COMMIT=fcb87c37a1b36ef7cde08918deafd13fd5ebe6ff
 
 fetch_pinned() {
   local repo=$1 commit=$2 dest=$3
@@ -609,167 +603,6 @@ build_go_dnscore() {
     cp "$out" "$dest/$lib" || return 1
     printf '%s' "$key" > "$acached/stamp"
     ls -lh "$dest/$lib"
-  done
-}
-
-# Slipstream ships two files: the Go shim (libslipstream.so, speaks the
-# dnscore contract and forwards to the client) and the unmodified Rust
-# client (libslipstream-client.so). Hard build: missing cargo/rustup,
-# NDK, cmake or perl fails loudly instead of shipping without it.
-build_slipstream() {
-  local jni=$1
-  local abi
-  for abi in x86 x86_64; do
-    rm -f "$jni/$abi/libslipstream.so" "$jni/$abi/libslipstream-client.so"
-  done
-  local cached="$CACHE/dnscore/slipstream/$SLIPSTREAM_COMMIT"
-  local key
-  # v2: picoquic cmake explicit OpenSSL library paths (see below); the
-  # marker invalidates cores cached by the pre-fix build logic.
-  # v3: per-ABI picoquic build tree (see the rm below); invalidates any
-  # armv7 core cached from the mixed-ABI build.
-  key="$(digest "$ROOT/native/dnscore/slipstream/main.go")-openssl-libs-v3"
-  local missing=""
-  for abi in $CORE_ABIS; do
-    local acached dest
-    acached=$(abi_cache_dir "$cached" "$abi")
-    dest="$jni/$abi"
-    mkdir -p "$dest"
-    if [ -s "$acached/libslipstream.so" ] && [ -s "$acached/libslipstream-client.so" ] &&
-       [ -f "$acached/stamp" ] && [ "$(cat "$acached/stamp")" = "$key" ]; then
-      cp "$acached/libslipstream.so" "$acached/libslipstream-client.so" "$dest/"
-      echo "slipstream: reusing cached cores ($abi) for Mygod/slipstream-rust $SLIPSTREAM_COMMIT"
-    else
-      missing="$missing $abi"
-    fi
-  done
-  [ -n "$missing" ] || return 0
-  local ndk
-  ndk=$(find_ndk) || { echo "slipstream: needs an Android NDK, none found (set ANDROID_NDK_HOME)" >&2; return 1; }
-  local tool
-  for tool in cmake perl; do
-    command -v "$tool" >/dev/null 2>&1 || {
-      echo "slipstream: $tool is required (picoquic/openssl-vendored build) and missing" >&2
-      return 1
-    }
-  done
-  if ! command -v cargo >/dev/null 2>&1; then
-    echo "slipstream: cargo missing; installing rustup (minimal, stable)"
-    curl -fsSL --retry 3 https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable || return 1
-    export PATH="$HOME/.cargo/bin:$PATH"
-  fi
-  command -v cargo >/dev/null 2>&1 || { echo "slipstream: cargo still missing after rustup install" >&2; return 1; }
-  if command -v rustup >/dev/null 2>&1; then
-    rustup target add aarch64-linux-android armv7-linux-androideabi || return 1
-  fi
-  local go
-  go=$(go_bin) || return 1
-  echo "slipstream: building Mygod/slipstream-rust $SLIPSTREAM_COMMIT with $(cargo --version)"
-  local work="$CACHE/dnscore/slipstream/work" src="$CACHE/dnscore/slipstream/work/src"
-  fetch_pinned Mygod/slipstream-rust "$SLIPSTREAM_COMMIT" "$src" || return 1
-  # picoquic (+ picotls) is a submodule; the upstream build.rs drives
-  # its cmake build for Android from ANDROID_NDK_HOME/ABI/PLATFORM.
-  git -C "$src" submodule update --init --recursive vendor/picoquic || return 1
-  # The Android CMake toolchain sets CMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY,
-  # which re-roots FindOpenSSL's library search into the NDK sysroot: the
-  # vendored OpenSSL headers (passed explicitly) are found, but libcrypto
-  # under OPENSSL_ROOT_DIR is not, and picoquic configure dies with
-  # "missing: OPENSSL_CRYPTO_LIBRARY". Explicit -D library paths are not
-  # re-rooted, so teach the upstream script to derive them from
-  # OPENSSL_ROOT_DIR (which slipstream-ffi's build.rs sets to the vendored
-  # openssl-sys install) when they are not already set.
-  python3 - "$src/scripts/build_picoquic.sh" <<'PYEOF' || return 1
-import pathlib, sys
-path = pathlib.Path(sys.argv[1])
-text = path.read_text()
-marker = "OPENSSL_CRYPTO_LIBRARY=${OPENSSL_ROOT_DIR}"
-if marker in text:
-    sys.exit(0)
-anchor = 'cmake -S "${PICOQUIC_DIR}"'
-if text.count(anchor) != 1:
-    sys.exit("build_picoquic.sh: cmake anchor not found exactly once")
-block = """# ZedSecurePlus: explicit OpenSSL library paths (Android find-root ONLY
-# mode hides libcrypto under OPENSSL_ROOT_DIR from FindOpenSSL).
-if [[ -n "${OPENSSL_ROOT_DIR:-}" && -z "${OPENSSL_CRYPTO_LIBRARY:-}" ]]; then
-  for _ssl_libdir in lib lib64; do
-    if [[ -f "${OPENSSL_ROOT_DIR}/${_ssl_libdir}/libcrypto.a" ]]; then
-      CMAKE_ARGS+=("-DOPENSSL_CRYPTO_LIBRARY=${OPENSSL_ROOT_DIR}/${_ssl_libdir}/libcrypto.a")
-      if [[ -f "${OPENSSL_ROOT_DIR}/${_ssl_libdir}/libssl.a" ]]; then
-        CMAKE_ARGS+=("-DOPENSSL_SSL_LIBRARY=${OPENSSL_ROOT_DIR}/${_ssl_libdir}/libssl.a")
-      fi
-      break
-    fi
-  done
-fi
-
-"""
-path.write_text(text.replace(anchor, block + anchor, 1))
-PYEOF
-  mkdir -p "$cached" || return 1
-  local prebuilt ar
-  prebuilt=$(ls -d "$ndk"/toolchains/llvm/prebuilt/* | head -1)
-  ar="$prebuilt/bin/llvm-ar"
-  export GOPATH="$CACHE/dnscore/slipstream/gopath" GOCACHE="$CACHE/dnscore/slipstream/gocache"
-  export GOTMPDIR="$CACHE/dnscore/slipstream/gotmp"
-  mkdir -p "$GOTMPDIR" || return 1
-  export GOTOOLCHAIN=local
-  for abi in $missing; do
-    local acached dest goarch triple rust_target
-    acached=$(abi_cache_dir "$cached" "$abi")
-    dest="$jni/$abi"
-    goarch=$(goarch_for_abi "$abi") || return 1
-    case "$abi" in
-      arm64-v8a) triple=aarch64-linux-android; rust_target=aarch64-linux-android ;;
-      armeabi-v7a) triple=armv7a-linux-androideabi; rust_target=armv7-linux-androideabi ;;
-    esac
-    # API 24 is the app's minSdk.
-    local cc="$prebuilt/bin/${triple}24-clang"
-    local cxx="$prebuilt/bin/${triple}24-clang++"
-    [ -x "$cc" ] || { echo "slipstream: $cc is missing" >&2; return 1; }
-    mkdir -p "$acached" || return 1
-    rm -f "$acached/libslipstream.so" "$acached/libslipstream-client.so"
-    setup_go_android "$abi" || return 1
-    (cd "$ROOT/native/dnscore/slipstream" && \
-          "$go" build -ldflags="-s -w" -o "$acached/libslipstream.so" main.go) || return 1
-    # Generic CC/CFLAGS stay unset (see the hygiene note at the top): the
-    # cc crate falls back to them for the cross target, and host build
-    # scripts/subprocesses must not inherit a cross compiler. HOST_CC/HOST_CXX
-    # pin host compilations to the host toolchain explicitly. Each ABI gets
-    # its own CARGO_TARGET_DIR, but that alone is not enough: slipstream-ffi's
-    # build.rs builds picoquic into a fixed .picoquic-build tree inside the
-    # source checkout (visible as -L .../src/.picoquic-build at link time),
-    # shared across ABIs. The arm64 run populated it first and the armv7 run
-    # reused its arm64 cmake cache/objects, so linking the armv7 client died
-    # with "bbr.c.o is incompatible with armelf_linux_eabi" (CI 2026-12-26).
-    # Remove the tree before every ABI so picoquic is configured and compiled
-    # fresh for ANDROID_ABI each time.
-    rm -rf "$src/.picoquic-build"
-    local triple_env
-    triple_env=$(echo "$rust_target" | tr '-' '_')
-    env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
-    -u AR -u RANLIB -u TARGET_CC -u TARGET_CXX \
-    HOST_CC=cc HOST_CXX=c++ \
-    ANDROID_NDK_HOME="$ndk" ANDROID_ABI="$abi" ANDROID_PLATFORM=android-24 \
-    CMAKE_ANDROID_ARCH_ABI="$abi" \
-    CMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
-    "CC_${triple_env}=$cc" "CXX_${triple_env}=$cxx" \
-    "AR_${triple_env}=$ar" "RANLIB_${triple_env}=$prebuilt/bin/llvm-ranlib" \
-    "CARGO_TARGET_$(echo "$triple_env" | tr '[:lower:]' '[:upper:]')_LINKER=$cc" \
-    RUST_ANDROID_GRADLE_CC="$cc" RUST_ANDROID_GRADLE_AR="$ar" \
-    CARGO_TARGET_DIR="$work/target-$abi" \
-      cargo build --manifest-path "$src/Cargo.toml" -p slipstream-client \
-        --release --target "$rust_target" \
-        --features openssl-vendored,picoquic-minimal-build || return 1
-    local client="$work/target-$abi/$rust_target/release/slipstream-client"
-    [ -s "$client" ] || { echo "slipstream: cargo produced no slipstream-client binary ($abi)" >&2; return 1; }
-    cp "$client" "$acached/libslipstream-client.so" || return 1
-    if [ -x "$prebuilt/bin/llvm-strip" ]; then
-      "$prebuilt/bin/llvm-strip" "$acached/libslipstream-client.so" || true
-    fi
-    chmod 644 "$acached/libslipstream.so" "$acached/libslipstream-client.so"
-    cp "$acached/libslipstream.so" "$acached/libslipstream-client.so" "$dest/" || return 1
-    printf '%s' "$key" > "$acached/stamp"
-    ls -lh "$dest/libslipstream.so" "$dest/libslipstream-client.so"
   done
 }
 
@@ -871,17 +704,6 @@ build_dnscore() {
     "$ROOT/native/dnscore/soar/main.go" zedsoar
   build_go_dnscore "$jni" cottendns libcottedns.so WhiteDNS/CottenDNS "$COTTENDNS_COMMIT" \
     "$ROOT/native/dnscore/cotten/main.go" zedcotten
-  build_slipstream "$jni"
-  # Best-effort, deliberately last: a fetch/build failure here must not
-  # take the whole cores build down, but it must never be silent --
-  # the app reports NoizDNS unavailable when the core is absent.
-  if ! build_go_dnscore "$jni" noizdns libnoizdns.so anonvector/noizdns "$NOIZDNS_COMMIT" \
-      "$ROOT/native/dnscore/noiz/main.go" zednoiz \
-      anonvector/dnstt "$NOIZDNS_DNSTT_COMMIT" dnstt; then
-    echo "::warning::noizdns core could not be built (anonvector/noizdns $NOIZDNS_COMMIT);" >&2
-    echo "::warning::shipping WITHOUT libnoizdns.so -- the app will report NoizDNS unavailable" >&2
-    rm -f "$jni/arm64-v8a/libnoizdns.so" "$jni/armeabi-v7a/libnoizdns.so"
-  fi
 }
 
 case "$TARGET" in

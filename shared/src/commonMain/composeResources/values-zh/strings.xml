@@ -297,7 +297,7 @@
     <string name="mode_vpn_explained">VPN</string>
     <string name="mode_vpn_explained_body">创建系统隧道，路由所有应用的流量。这是常规选择。</string>
     <string name="mode_proxy_explained">仅代理</string>
-    <string name="mode_proxy_explained_body">运行本地 SOCKS 代理（开启后还有 HTTP），不建立隧道。只有指向该端口的应用才会走代理。适用于 Xray、Psiphon、Tor、SSH、DNSTT、VayDNS 和 MasterDNS；sing-box、OpenConnect、IKEv2 和链式连接始终以 VPN 方式运行。</string>
+    <string name="mode_proxy_explained_body">运行本地 SOCKS 代理（开启后还有 HTTP），不建立隧道。只有指向该端口的应用才会走代理。适用于 Xray、Psiphon、Tor、SSH、DNSTT 和 MasterDNS；sing-box、OpenConnect、IKEv2 和链式连接始终以 VPN 方式运行。</string>
 
     <string name="mode_system_proxy">系统代理</string>
     <string name="mode_system_proxy_body">在 GNOME、KDE、Windows 或 macOS 上设置系统代理。浏览器和大多数应用会遵循它，无需管理员权限。这是默认模式。</string>
@@ -320,7 +320,7 @@
     <string name="group_manual">手动</string>
 
     <string name="about_version">版本 %1$s</string>
-    <string name="about_built_on">基于 Xray 与 sing-box 核心构建，并集成 Psiphon、Tor、Snowflake、obfs4、Conjure、DNSTT、VayDNS、MasterDNS、AmneziaWG、OpenVPN、OpenConnect 与 IKEv2。</string>
+    <string name="about_built_on">基于 Xray 与 sing-box 核心构建，并集成 Psiphon、Tor、Snowflake、obfs4、Conjure、DNSTT、MasterDNS、AmneziaWG、OpenVPN、OpenConnect 与 IKEv2。</string>
     <string name="about_telegram">Telegram 频道</string>
     <string name="about_github">GitHub</string>
     <string name="about_source_title">开源核心</string>
@@ -628,7 +628,7 @@
     <string name="title_tor_settings">Tor</string>
     <string name="summary_tor_settings">网桥、Snowflake、节点</string>
     <string name="dns_protocols_about_title">关于</string>
-    <string name="dns_protocols_about_body">这些设置适用于 DNSTT 和 VayDNS 配置。每个配置都有自己的域名、密钥和解析器；此处的选项为全局覆盖。</string>
+    <string name="dns_protocols_about_body">这些设置适用于 DNSTT 配置。每个配置都有自己的域名、密钥和解析器；此处的选项为全局覆盖。</string>
     <string name="dns_global_resolver_group">全局解析器</string>
     <string name="dns_global_resolver_enable">覆盖配置的解析器</string>
     <string name="dns_global_resolver_enable_sum">对每个 DNS 隧道都使用下方的解析器</string>
@@ -1428,7 +1428,7 @@
     <string name="tour_set_routing_title">路由</string>
     <string name="tour_set_routing_body">决定哪些流量走隧道、哪些直连的规则，按应用分流的名单，以及规则所依据的 geoip 和 geosite 文件。</string>
     <string name="tour_set_tunnels_title">隧道</string>
-    <string name="tour_set_tunnels_body">DNS 隧道（VayDNS 与 DNSTT）及其解析器、带网桥和 Snowflake 的 Tor，以及 SSH 隧道的加密、压缩和通道数。</string>
+    <string name="tour_set_tunnels_body">DNS 隧道（DNSTT）及其解析器、带网桥和 Snowflake 的 Tor，以及 SSH 隧道的加密、压缩和通道数。</string>
     <string name="tour_set_core_title">内核</string>
     <string name="tour_set_core_body">隧道地址、MTU 与 DNS；SOCKS 入站、嗅探与日志级别；多路复用；TLS 分片；sing-box 部分；自动选择如何挑选和切换服务器；以及延迟测试地址与自动连接。</string>
     <string name="tour_set_tools_title">地图与测速</string>
@@ -1914,7 +1914,7 @@
     <string name="dnsscan_use">用于 DNS 配置</string>
     <string name="dnsscan_use_sum">用你选中的或最好的 8 个替换该配置的解析服务器</string>
     <string name="dnsscan_used">已保存到 %1$s</string>
-    <string name="dnsscan_use_none">你还没有 DNSTT、VayDNS 或 MasterDNS 配置。</string>
+    <string name="dnsscan_use_none">你还没有 DNSTT 或 MasterDNS 配置。</string>
     <string name="dnsscan_clear">清除结果</string>
     <string name="dnsscan_source_country">国家</string>
     <string name="dnsscan_country">国家</string>

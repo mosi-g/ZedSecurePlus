@@ -10,8 +10,8 @@ import java.net.Socket
 
 /**
  * DNS-tunnel engines, two ways:
- * - dnstt / vaydns run in-process through the zeddns AAR;
- * - soar / cottendns / slipstream / noizdns run as native process cores
+ * - dnstt runs in-process through the zeddns AAR;
+ * - soar / cottendns run as native process cores
  *   (lib<engine>.so in nativeLibraryDir, built by tools/get-cores.sh
  *   from native/dnscore wrappers) with the uniform argument contract
  *   --domain --resolvers --listen --pubkey --workdir, serving SOCKS5 on
@@ -66,7 +66,12 @@ class DnsTunnelController(
         cancelled = false
         lastError = null
         val processCore = PROCESS_CORES[normalizeEngine(settings.engine)]
-        if (settings.domain.isBlank() || (settings.publicKey.isBlank() && normalizeEngine(settings.engine) != ENGINE_SLIPSTREAM)) {
+        if (!settings.isSupported) {
+            lastError = "this tunnel engine is not supported"
+            Log.e(TAG, lastError!!)
+            return -1
+        }
+        if (settings.domain.isBlank() || settings.publicKey.isBlank()) {
             lastError = "domain and public key are required"
             Log.e(TAG, lastError!!)
             return -1
@@ -189,12 +194,10 @@ class DnsTunnelController(
         val engine = normalizeEngine(settings.engine)
         lastAttemptMtuFailed = false
         mtuFailureRounds = 0
-        if (upstreamSocks != null && engine != ENGINE_NOIZDNS) {
-            // Only noizdns can chain its transport through a SOCKS5.
-            // Starting the others direct would silently bypass the
-            // cross-chain carrier, so refuse instead.
-            lastError = "$engine cannot run behind an upstream SOCKS (cross-chain inner); " +
-                "use dnstt/vaydns/noizdns there"
+        if (upstreamSocks != null) {
+            // Process cores cannot chain through a SOCKS5; starting them
+            // direct would bypass the cross-chain carrier, so refuse.
+            lastError = "$engine cannot run behind an upstream SOCKS (cross-chain inner); use dnstt there"
             Log.e(TAG, lastError!!)
             return -1
         }
@@ -223,9 +226,6 @@ class DnsTunnelController(
                 encryptionMethod.coerceIn(0, 5).toString(),
             )
         }
-        if (upstreamSocks != null) {
-            cmd += listOf("--upstream-socks", upstreamSocks)
-        }
         Log.i(TAG, "starting $engine core $coreFile on $listenAddr (resolvers=$dnsAddr, domain=${settings.domain}" +
             (if (engine == ENGINE_COTTENDNS) ", encryption-method=$encryptionMethod" else "") + ")")
         val tail = ArrayDeque<String>()
@@ -233,8 +233,7 @@ class DnsTunnelController(
             val pb = ProcessBuilder(cmd).directory(dir).redirectErrorStream(true)
             pb.environment()["TMPDIR"] = dir.absolutePath
             pb.environment()["HOME"] = dir.absolutePath
-            // The slipstream shim execs its sibling client core; the
-            // loader must find any bundled .so next to the cores.
+            // The loader must find any bundled .so next to the cores.
             pb.environment()["LD_LIBRARY_PATH"] = bin.parentFile.absolutePath
             pb.start()
         } catch (e: Throwable) {
@@ -382,15 +381,11 @@ class DnsTunnelController(
         // the user-facing list; these strings are the wire contract.
         const val ENGINE_SOAR = "soar"
         const val ENGINE_COTTENDNS = "cottendns"
-        const val ENGINE_SLIPSTREAM = "slipstream"
-        const val ENGINE_NOIZDNS = "noizdns"
 
         /** Engine id -> process-core file in nativeLibraryDir. */
         val PROCESS_CORES: Map<String, String> = mapOf(
             ENGINE_SOAR to "libsoar.so",
             ENGINE_COTTENDNS to "libcottedns.so",
-            ENGINE_SLIPSTREAM to "libslipstream.so",
-            ENGINE_NOIZDNS to "libnoizdns.so",
         )
 
         private const val RESOLVERS_FOR_CORE = 32
@@ -398,11 +393,9 @@ class DnsTunnelController(
         private const val CORE_READY_TIMEOUT_MS = 90_000L
 
         /** Canonical engine id, accepting the aliases other apps use
-         *  in share links (cotten/cottondns, noiz, slip). */
+         *  in share links (cotten/cottondns). */
         fun normalizeEngine(engine: String): String = when (engine.trim().lowercase()) {
             ENGINE_COTTENDNS, "cotten", "cotton", "cottondns" -> ENGINE_COTTENDNS
-            ENGINE_NOIZDNS, "noiz" -> ENGINE_NOIZDNS
-            ENGINE_SLIPSTREAM, "slip" -> ENGINE_SLIPSTREAM
             else -> engine.trim().lowercase()
         }
 

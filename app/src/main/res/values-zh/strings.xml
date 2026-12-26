@@ -54,7 +54,7 @@
     <string name="settings_about">关于</string>
 
     <string name="title_tunnels_settings">隧道</string>
-    <string name="title_dns_protocols">基于 DNS 的协议 (VayDNS 和 DNSTT)</string>
+    <string name="title_dns_protocols">基于 DNS 的协议 (DNSTT)</string>
     <string name="title_tor_settings">Tor</string>
     <string name="title_ssh_settings">SSH 隧道</string>
     <string name="kill_switch">断网保护</string>

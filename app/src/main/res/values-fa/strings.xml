@@ -448,12 +448,12 @@
     <string name="dns_tunnel_max_labels">حداکثر لیبل</string>
     <string name="dns_tunnel_client_id">اندازهٔ شناسهٔ کلاینت (بایت)</string>
     <string name="title_tunnels_settings">تونل‌ها</string>
-    <string name="title_dns_protocols">پروتکل‌های مبتنی بر DNS (VayDNS و DNSTT)</string>
+    <string name="title_dns_protocols">پروتکل‌های مبتنی بر DNS (DNSTT)</string>
     <string name="summary_dns_protocols">تنظیمات سراسری رزالور برای تونل‌های DNS</string>
     <string name="title_tor_settings">تور</string>
     <string name="summary_tor_settings">پل‌ها، Snowflake، نودها</string>
     <string name="dns_protocols_about_title">درباره</string>
-    <string name="dns_protocols_about_body">این تنظیمات روی کانفیگ‌های DNSTT و VayDNS اعمال می‌شن. هر کانفیگ دامنه، کلید و رزالور خودش رو داره؛ گزینه‌های اینجا override سراسری‌ان.</string>
+    <string name="dns_protocols_about_body">این تنظیمات روی کانفیگ‌های DNSTT اعمال می‌شن. هر کانفیگ دامنه، کلید و رزالور خودش رو داره؛ گزینه‌های اینجا override سراسری‌ان.</string>
     <string name="dns_global_resolver_group">رزالور سراسری</string>
     <string name="dns_global_resolver_enable">جایگزینی رزالورهای پروفایل</string>
     <string name="dns_global_resolver_enable_sum">برای همهٔ تونل‌های DNS از رزالورهای زیر استفاده کن</string>

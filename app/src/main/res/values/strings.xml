@@ -456,12 +456,12 @@
     <string name="dns_tunnel_max_labels">Max labels</string>
     <string name="dns_tunnel_client_id">Client ID size (bytes)</string>
     <string name="title_tunnels_settings">Tunnels</string>
-    <string name="title_dns_protocols">DNS-based protocols (VayDNS &amp; DNSTT)</string>
+    <string name="title_dns_protocols">DNS-based protocols (DNSTT)</string>
     <string name="summary_dns_protocols">Global resolver settings for DNS tunnels</string>
     <string name="title_tor_settings">Tor</string>
     <string name="summary_tor_settings">Bridges, Snowflake, nodes</string>
     <string name="dns_protocols_about_title">About</string>
-    <string name="dns_protocols_about_body">These settings apply to DNSTT and VayDNS configs. Each config carries its own domain, key and resolver; the options here are global overrides.</string>
+    <string name="dns_protocols_about_body">These settings apply to DNSTT configs. Each config carries its own domain, key and resolver; the options here are global overrides.</string>
     <string name="dns_global_resolver_group">Global resolver</string>
     <string name="dns_global_resolver_enable">Override profile resolvers</string>
     <string name="dns_global_resolver_enable_sum">Use the resolvers below for every DNS tunnel</string>

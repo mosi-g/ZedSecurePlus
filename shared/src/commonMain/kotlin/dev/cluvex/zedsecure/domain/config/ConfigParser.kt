@@ -661,16 +661,14 @@ object ConfigParser {
 
 /**
  * DNS-tunnel share links from other apps:
- *  - `slipnet://<base64>` — pipe-delimited `v|tunnelType|name|domain|resolvers|...`
- *    with the DNSTT public key at field index 10 (v >= 1).
  *  - `soar://`, `cottendns://`, `masterdns://<base64url JSON>` — whitedns.profile
  *    v1 payloads; the exact nesting varies, so fields are hunted defensively
  *    through nested objects.
- * DoH in either format is a transport, not an engine: it lands on
+ * DoH is a transport, not an engine: it lands on
  * [DnsTunnelProfile.TRANSPORT_DOH] with the DoH URL filled in.
  */
 object DnsTunnelLink {
-    val SCHEMES = setOf("slipnet", "soar", "cottendns", "masterdns")
+    val SCHEMES = setOf("soar", "cottendns", "masterdns")
 
     sealed interface Parsed {
         val name: String
@@ -692,64 +690,8 @@ object DnsTunnelLink {
         val payload = rest.substringBefore('#').substringBefore('?').trim()
         if (payload.isEmpty()) return null
         return runCatching {
-            if (scheme == "slipnet") parseSlipnet(payload, fragment)
-            else parseWhiteDns(scheme, payload, fragment)
+            parseWhiteDns(scheme, payload, fragment)
         }.getOrNull()
-    }
-
-    // ---- slipnet:// -------------------------------------------------------
-
-    private fun parseSlipnet(payload: String, fragment: String?): Parsed? {
-        val decoded = ConfigParser.decodeBase64Utf8(ConfigParser.percentDecode(payload))
-        val fields = decoded.split('|')
-        if (fields.size < 4) return null
-        val version = fields[0].trim().toIntOrNull() ?: return null
-        if (version < 1) return null
-        val tunnelType = fields[1].trim().lowercase()
-        val name = fields[2].trim().ifBlank { fragment.orEmpty() }
-        val domain = fields[3].trim()
-        if (domain.isBlank()) return null
-        val resolvers = splitResolvers(fields.getOrNull(4).orEmpty())
-        // Field 10 is the DNSTT public key; if it is blank, fall back to any
-        // later field that looks like a hex key.
-        val publicKey = fields.getOrNull(10)?.trim()?.takeIf { it.isNotEmpty() }
-            ?: fields.drop(5).firstOrNull { it.trim().let { f -> f.length >= 32 && f.all { c -> c.isHex() } } }
-                ?.trim().orEmpty()
-
-        if ("master" in tunnelType) {
-            return Parsed.Master(
-                name = name.ifBlank { "MasterDNS" },
-                settings = MasterDnsProfile(
-                    domains = domain,
-                    encryptionKey = publicKey,
-                    resolvers = resolvers.joinToString("\n"),
-                ),
-            )
-        }
-        val engine = when {
-            "noiz" in tunnelType -> DnsTunnelProfile.ENGINE_NOIZDNS
-            "cott" in tunnelType -> DnsTunnelProfile.ENGINE_COTTENDNS
-            "soar" in tunnelType -> DnsTunnelProfile.ENGINE_SOAR
-            "vay" in tunnelType -> DnsTunnelProfile.ENGINE_VAYDNS
-            "slip" in tunnelType -> DnsTunnelProfile.ENGINE_SLIPSTREAM
-            "dnstt" in tunnelType -> DnsTunnelProfile.ENGINE_DNSTT
-            // slipnet is Slipstream's own format; an unrecognised type is
-            // most likely its native engine (possibly spelled differently).
-            else -> DnsTunnelProfile.ENGINE_SLIPSTREAM
-        }
-        val dohUrl = resolvers.firstOrNull { it.startsWith("http", ignoreCase = true) }.orEmpty()
-        val isDoh = "doh" in tunnelType || dohUrl.isNotEmpty()
-        return Parsed.Tunnel(
-            name = name.ifBlank { DnsTunnelProfile.labelOf(engine) },
-            settings = DnsTunnelProfile(
-                engine = engine,
-                domain = domain,
-                publicKey = publicKey,
-                dnsTransport = if (isDoh) DnsTunnelProfile.TRANSPORT_DOH else DnsTunnelProfile.TRANSPORT_UDP,
-                resolvers = resolvers.filterNot { it.startsWith("http", ignoreCase = true) }.joinToString(","),
-                dohUrl = dohUrl,
-            ),
-        )
     }
 
     // ---- soar:// cottendns:// masterdns:// (whitedns.profile v1) ----------
@@ -894,5 +836,4 @@ object DnsTunnelLink {
     private fun splitResolvers(raw: String): List<String> =
         raw.split(',', ';', '\n', ' ', '\t').map { it.trim() }.filter { it.isNotEmpty() }
 
-    private fun Char.isHex(): Boolean = this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
 }

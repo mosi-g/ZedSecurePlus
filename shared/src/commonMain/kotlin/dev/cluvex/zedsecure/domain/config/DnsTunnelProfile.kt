@@ -63,20 +63,23 @@ data class DnsTunnelProfile(
      *  core's own default for profiles that do not carry it. */
     val encryptionMethod: Int = 1,
 ) {
-    val isVaydns: Boolean get() = engine == ENGINE_VAYDNS
-    val isNoizDns: Boolean get() = engine == ENGINE_NOIZDNS
-    val isSlipstream: Boolean get() = engine == ENGINE_SLIPSTREAM
     val isSoar: Boolean get() = engine == ENGINE_SOAR
     val isCottenDns: Boolean get() = engine == ENGINE_COTTENDNS
 
-    /** Standalone SlipNet-style DoH profile: DNS-only, no tunnel
+    /** Standalone DoH profile: DNS-only, no tunnel
      *  domain/key. Legacy profiles saved as a tunnel engine with the
      *  DoH transport and no domain are the same thing. */
     val isDohOnly: Boolean
         get() = engine == ENGINE_DOH || (dnsTransport == TRANSPORT_DOH && domain.isBlank())
 
-    /** Display label for [engine] (DNSTT, VayDNS, NoizDNS, ...). */
+    /** Display label for [engine] (DNSTT, Soar, ...). */
     val engineLabel: String get() = labelOf(engine)
+
+    /** False for a saved profile whose engine this app no longer ships;
+     *  such a profile must not be run as some other engine. */
+    val isSupported: Boolean
+        get() = isDohOnly || ENGINES.any { it.first == engine.trim().lowercase() } ||
+            engine.trim().lowercase() in setOf("", "cotten", "cotton", "cottondns")
 
     fun dnsAddress(): String {
         val list = resolvers.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
@@ -105,9 +108,6 @@ data class DnsTunnelProfile(
 
     companion object {
         const val ENGINE_DNSTT = "dnstt"
-        const val ENGINE_VAYDNS = "vaydns"
-        const val ENGINE_NOIZDNS = "noizdns"
-        const val ENGINE_SLIPSTREAM = "slipstream"
         const val ENGINE_SOAR = "soar"
         const val ENGINE_COTTENDNS = "cottendns"
         const val ENGINE_DOH = "doh"
@@ -118,23 +118,17 @@ data class DnsTunnelProfile(
          *  with its own add entry, not a tunnel engine. */
         val ENGINES = listOf(
             ENGINE_DNSTT to "DNSTT",
-            ENGINE_VAYDNS to "VayDNS",
-            ENGINE_NOIZDNS to "NoizDNS",
-            ENGINE_SLIPSTREAM to "Slipstream",
             ENGINE_SOAR to "Soar",
             ENGINE_COTTENDNS to "CottenDNS",
         )
 
         fun labelOf(engine: String): String = when (engine.trim().lowercase()) {
             ENGINE_DNSTT, "" -> "DNSTT"
-            ENGINE_VAYDNS, "vay" -> "VayDNS"
-            ENGINE_NOIZDNS, "noiz" -> "NoizDNS"
-            ENGINE_SLIPSTREAM, "slip" -> "Slipstream"
             ENGINE_SOAR -> "Soar"
             ENGINE_COTTENDNS, "cotten", "cottondns", "cotton" -> "CottenDNS"
             ENGINE_DOH -> "DoH"
             "masterdns", "master" -> "MasterDNS"
-            else -> engine.trim().uppercase()
+            else -> "Unsupported"
         }
 
         const val AUTH_PASSWORD = "password"
@@ -150,7 +144,7 @@ data class DnsTunnelProfile(
 
         /** Transports a tunnel engine can pick. DoH is deliberately
          *  absent: standalone DoH is its own profile (ENGINE_DOH), so
-         *  no tunnel form shows the SlipNet DoH block inside it. */
+         *  no tunnel form shows the DoH block inside it. */
         val TRANSPORTS = listOf(
             TRANSPORT_UDP to "UDP", TRANSPORT_TCP to "TCP", TRANSPORT_DOT to "DoT",
         )

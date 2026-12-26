@@ -149,14 +149,7 @@ dnstt
 -----
 Source: https://www.bamsoftware.com/software/dnstt/ — David Fifield
 License: public domain (CC0 1.0)
-The DNS tunnel speaks the dnstt wire format; the engine below is a fork of it.
-
-VayDNS
-------
-Source: https://github.com/anonvector/vaydns (module path github.com/net2share/vaydns)
-License: CC0 1.0 Universal
-A public-domain fork of dnstt. It is the engine behind both DNS-tunnel modes in
-this app, driven by our own `zeddns` package.
+The DNS tunnel speaks the dnstt wire format; the zeddns engine uses it.
 
 SlipNet
 -------
@@ -343,41 +336,6 @@ SOCKS5 port) and talks to only over that port and its command line.
 It is not linked into the app. The corresponding source is the
 pinned commit above; the full license text is in that repository's
 LICENSE file.
-
-slipstream-rust
----------------
-Source: https://github.com/Mygod/slipstream-rust (commit pinned in
-tools/get-cores.sh), with its picoquic/picotls submodule
-(https://github.com/Mygod/slipstream-picoquic) and a vendored
-OpenSSL build
-License: Apache-2.0 (slipstream-rust); picoquic and picotls under
-their own permissive licenses; OpenSSL under Apache-2.0
-
-The unmodified `slipstream-client` is built in CI and shipped as
-`libslipstream-client.so` in `app/src/main/jniLibs/arm64-v8a/` on
-Android, supervised by our Go shim `libslipstream.so`
-(native/dnscore/slipstream). Both are standalone executables the app
-runs as separate processes and talks to only over a local TCP port
-and their command lines. Neither is linked into the app. The
-corresponding source is the pinned commit above; the full license
-texts are in those repositories' LICENSE files.
-
-NoizDNS
--------
-Source: https://github.com/anonvector/noizdns (commit pinned in
-tools/get-cores.sh), with the sibling dnstt fork it builds against,
-https://github.com/anonvector/dnstt (also pinned)
-License: AGPL-3.0
-
-Built in CI with our wrapper (native/dnscore/noiz) and shipped as
-`libnoizdns.so` in `app/src/main/jniLibs/arm64-v8a/` on Android: a
-standalone executable the app runs as a separate process (the
-NoizDNS engine serving a local SOCKS5 port) and talks to only over
-that port and its command line. It is not linked into the app. This
-core is best-effort in CI: when the upstream cannot be fetched, the
-build ships without it and the app reports NoizDNS unavailable. The
-corresponding source is the pinned commits above; the full license
-text is in that repository's LICENSE file.
 
 Lantern (radiance)
 ------------------

@@ -19,6 +19,9 @@ class DesktopDnsTunnel(
     val isRunning: Boolean get() = process?.isAlive == true
 
     fun start(): Int {
+        if (!profile.isSupported) {
+            LogBus.append("E/DesktopDns this tunnel engine is not supported"); return -1
+        }
         if (profile.domain.isBlank() || profile.publicKey.isBlank()) {
             LogBus.append("E/DesktopDns domain and public key are required"); return -1
         }
@@ -55,23 +58,12 @@ class DesktopDnsTunnel(
         add("-listen"); add(listenAddr)
         add("-resolver-mode"); add(profile.resolverMode)
         add("-rr-spread"); add(profile.rrSpreadCount.toString())
-        if (!profile.isVaydns || profile.dnsttCompat) add("-dnstt-compat")
+        add("-dnstt-compat")
         if (profile.socksUser.isNotEmpty()) {
             add("-socks-user"); add(profile.socksUser); add("-socks-pass"); add(profile.socksPass)
         }
-        if (profile.isVaydns) {
-            if (profile.recordType != "txt") { add("-record-type"); add(profile.recordType) }
-            if (profile.maxQnameLen != 101) { add("-max-qname-len"); add(profile.maxQnameLen.toString()) }
-            if (profile.rps > 0) { add("-rps"); add(profile.rps.toString()) }
-            if (profile.idleTimeout > 0) { add("-idle-timeout"); add(profile.idleTimeout.toString()) }
-            if (profile.keepalive > 0) { add("-keepalive"); add(profile.keepalive.toString()) }
-            if (profile.udpTimeout > 0) { add("-udp-timeout"); add(profile.udpTimeout.toString()) }
-            if (profile.maxNumLabels > 0) { add("-max-num-labels"); add(profile.maxNumLabels.toString()) }
-            if (profile.clientIdSize > 0) { add("-clientid-size"); add(profile.clientIdSize.toString()) }
-        } else {
-            if (profile.authoritative) add("-authoritative")
-            if (profile.dnsPayloadSize > 0) { add("-max-payload"); add(profile.dnsPayloadSize.toString()) }
-        }
+        if (profile.authoritative) add("-authoritative")
+        if (profile.dnsPayloadSize > 0) { add("-max-payload"); add(profile.dnsPayloadSize.toString()) }
     }
 
     fun stop() {

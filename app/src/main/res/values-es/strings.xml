@@ -419,12 +419,12 @@
     <string name="dns_tunnel_max_labels">Máximo de etiquetas</string>
     <string name="dns_tunnel_client_id">Tamaño del ID de cliente (bytes)</string>
     <string name="title_tunnels_settings">Túneles</string>
-    <string name="title_dns_protocols">Protocolos basados en DNS (VayDNS y DNSTT)</string>
+    <string name="title_dns_protocols">Protocolos basados en DNS (DNSTT)</string>
     <string name="summary_dns_protocols">Ajustes globales de resolvedores para túneles DNS</string>
     <string name="title_tor_settings">Tor</string>
     <string name="summary_tor_settings">Puentes, Snowflake, nodos</string>
     <string name="dns_protocols_about_title">Acerca de</string>
-    <string name="dns_protocols_about_body">Estos ajustes se aplican a las configuraciones DNSTT y VayDNS. Cada configuración tiene su propio dominio, clave y resolvedor; las opciones de aquí son ajustes globales que tienen prioridad.</string>
+    <string name="dns_protocols_about_body">Estos ajustes se aplican a las configuraciones DNSTT. Cada configuración tiene su propio dominio, clave y resolvedor; las opciones de aquí son ajustes globales que tienen prioridad.</string>
     <string name="dns_global_resolver_group">Resolvedor global</string>
     <string name="dns_global_resolver_enable">Reemplazar resolvedores de los perfiles</string>
     <string name="dns_global_resolver_enable_sum">Usa los resolvedores de abajo para todos los túneles DNS</string>

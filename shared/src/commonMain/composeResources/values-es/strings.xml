@@ -276,7 +276,7 @@
     <string name="mode_vpn_explained">VPN</string>
     <string name="mode_vpn_explained_body">Crea un túnel del sistema por el que pasan todas las apps. Es la opción habitual.</string>
     <string name="mode_proxy_explained">Solo proxy</string>
-    <string name="mode_proxy_explained_body">Ejecuta el proxy SOCKS local (y HTTP, si está activado) sin túnel. Solo se enrutan las apps que configures para usar el puerto. Funciona con Xray, Psiphon, Tor, SSH, DNSTT, VayDNS y MasterDNS; sing-box, OpenConnect, IKEv2 y las cadenas siempre funcionan como VPN.</string>
+    <string name="mode_proxy_explained_body">Ejecuta el proxy SOCKS local (y HTTP, si está activado) sin túnel. Solo se enrutan las apps que configures para usar el puerto. Funciona con Xray, Psiphon, Tor, SSH, DNSTT y MasterDNS; sing-box, OpenConnect, IKEv2 y las cadenas siempre funcionan como VPN.</string>
     <string name="mode_system_proxy">Proxy del sistema</string>
     <string name="mode_system_proxy_body">Configura el proxy del sistema en GNOME, KDE, Windows o macOS. Los navegadores y la mayoría de las apps lo usan, y no se necesitan permisos de administrador. Es la opción predeterminada.</string>
     <string name="mode_socks">Solo SOCKS</string>
@@ -297,7 +297,7 @@
     <string name="group_all">Todos</string>
     <string name="group_manual">Manual</string>
     <string name="about_version">Versión %1$s</string>
-    <string name="about_built_on">Basado en los núcleos de Xray y sing-box, con Psiphon, Tor, Snowflake, obfs4, Conjure, DNSTT, VayDNS, MasterDNS, AmneziaWG, OpenVPN, OpenConnect e IKEv2.</string>
+    <string name="about_built_on">Basado en los núcleos de Xray y sing-box, con Psiphon, Tor, Snowflake, obfs4, Conjure, DNSTT, MasterDNS, AmneziaWG, OpenVPN, OpenConnect e IKEv2.</string>
     <string name="about_telegram">Canal de Telegram</string>
     <string name="about_github">GitHub</string>
     <string name="about_source_title">Núcleo de código abierto</string>
@@ -592,7 +592,7 @@
     <string name="title_tor_settings">Tor</string>
     <string name="summary_tor_settings">Puentes, Snowflake, nodos</string>
     <string name="dns_protocols_about_title">Acerca de</string>
-    <string name="dns_protocols_about_body">Estos ajustes se aplican a las configuraciones DNSTT y VayDNS. Cada configuración lleva su propio dominio, clave y resolvedor; las opciones de aquí son globales y prevalecen sobre esos valores.</string>
+    <string name="dns_protocols_about_body">Estos ajustes se aplican a las configuraciones DNSTT. Cada configuración lleva su propio dominio, clave y resolvedor; las opciones de aquí son globales y prevalecen sobre esos valores.</string>
     <string name="dns_global_resolver_group">Resolvedor global</string>
     <string name="dns_global_resolver_enable">Reemplazar los resolvedores del perfil</string>
     <string name="dns_global_resolver_enable_sum">Usa los resolvedores de abajo para todos los túneles DNS</string>
@@ -1381,7 +1381,7 @@
     <string name="tour_set_routing_title">Enrutamiento</string>
     <string name="tour_set_routing_body">Reglas sobre qué va por el túnel y qué va directo, una lista por aplicación y los archivos geoip y geosite con los que se comparan esas reglas.</string>
     <string name="tour_set_tunnels_title">Túneles</string>
-    <string name="tour_set_tunnels_body">Los túneles DNS (VayDNS y DNSTT) y sus resolvedores, Tor con sus puentes y Snowflake, y el cifrado, la compresión y los canales del túnel SSH.</string>
+    <string name="tour_set_tunnels_body">Los túneles DNS (DNSTT) y sus resolvedores, Tor con sus puentes y Snowflake, y el cifrado, la compresión y los canales del túnel SSH.</string>
     <string name="tour_set_core_title">El núcleo</string>
     <string name="tour_set_core_body">Dirección del túnel, MTU y DNS; la entrada SOCKS, la detección de tráfico y el nivel de registro; la multiplexación; la fragmentación TLS; la parte sing-box; cómo Auto elige y cambia de servidor; y las URL de prueba de latencia y la conexión automática.</string>
     <string name="tour_set_tools_title">Mapa y prueba de velocidad</string>
@@ -1867,7 +1867,7 @@
     <string name="dnsscan_use">Usar en una configuración DNS</string>
     <string name="dnsscan_use_sum">Sustituye los resolvedores de esa configuración por los que tocaste o los 8 mejores</string>
     <string name="dnsscan_used">Guardado en %1$s</string>
-    <string name="dnsscan_use_none">Aún no tienes ninguna configuración DNSTT, VayDNS o MasterDNS.</string>
+    <string name="dnsscan_use_none">Aún no tienes ninguna configuración DNSTT o MasterDNS.</string>
     <string name="dnsscan_clear">Borrar resultados</string>
     <string name="dnsscan_source_country">País</string>
     <string name="dnsscan_country">País</string>

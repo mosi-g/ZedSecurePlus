@@ -1,6 +1,6 @@
 package dev.cluvex.zedsecure.domain.config
 
-/** DoH preset servers, the same list and order as SlipNet's DoH
+/** DoH preset servers, the same list and order as the DoH
  * profile screen (29 presets). */
 object DohPresets {
     data class Server(val name: String, val url: String)

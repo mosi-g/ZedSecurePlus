@@ -17,12 +17,12 @@ import java.net.URI
 class AndroidTunnelTester : TunnelTester {
     override fun supports(profile: VpnProfile): Boolean {
         val src = profile.source as? ProfileSource.DnsTunnel ?: return false
-        return src.settings.dnsTransport != DnsTunnelProfile.TRANSPORT_DOH && src.settings.domain.isNotBlank()
+        return src.settings.isSupported && src.settings.dnsTransport != DnsTunnelProfile.TRANSPORT_DOH && src.settings.domain.isNotBlank()
     }
 
     override suspend fun test(profile: VpnProfile, resolver: String, full: Boolean, url: String, timeoutMs: Int): TunnelProbe =
         withContext(Dispatchers.IO) {
-            val settings = (profile.source as? ProfileSource.DnsTunnel)?.settings
+            val settings = (profile.source as? ProfileSource.DnsTunnel)?.settings?.takeIf { it.isSupported }
                 ?: return@withContext TunnelProbe(ok = false, error = "unsupported")
             val one = settings.copy(resolvers = resolver, resolverMode = DnsTunnelProfile.MODE_FANOUT)
             val port = ServerSocket(0).use { it.localPort }
