@@ -308,19 +308,6 @@ line. It is not linked into the app. The corresponding source is the
 pinned commit above; the full license text is in that repository's
 LICENSE file.
 
-Soar
-----
-Source: https://github.com/getlantern/soar (commit pinned in
-tools/get-cores.sh)
-License: Apache-2.0
-
-Built in CI with our wrapper (native/dnscore/soar) and shipped as
-`libsoar.so` in `app/src/main/jniLibs/arm64-v8a/` on Android: a
-standalone executable the app runs as a separate process (the Soar
-DNS-tunnel engine behind a local SOCKS5 port) and talks to only over
-that port and its command line. It is not linked into the app. The
-corresponding source is the pinned commit above; the full license
-text is in that repository's LICENSE file.
 
 CottenDNS
 ---------

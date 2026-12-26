@@ -11,7 +11,7 @@ import java.net.Socket
 /**
  * DNS-tunnel engines, two ways:
  * - dnstt runs in-process through the zeddns AAR;
- * - soar / cottendns run as native process cores
+ * - cottendns runs as a native process core
  *   (lib<engine>.so in nativeLibraryDir, built by tools/get-cores.sh
  *   from native/dnscore wrappers) with the uniform argument contract
  *   --domain --resolvers --listen --pubkey --workdir, serving SOCKS5 on
@@ -61,11 +61,6 @@ class DnsTunnelController(
      *  of waiting out the core's retry loop / ready timeout. */
     @Volatile private var mtuFailureRounds = 0
 
-    /** Full configured resolver list, handed to soar as discovery
-     *  candidates: its own authenticated vetting replaces paths that
-     *  stop answering, which a one-shot plain-DNS probe cannot. */
-    @Volatile private var discoveryCandidates: String = ""
-
     @Synchronized
     fun start(): Int {
         cancelled = false
@@ -108,17 +103,7 @@ class DnsTunnelController(
             // them a wider verified slice than zeddns gets. The probe
             // only ranks NOERROR answers, so forged fast replies from
             // filtering resolvers cannot win the slice.
-            val want = when {
-                // Soar uses every resolver as a path at once; 32 paths
-                // (mostly one operator) flood resolvers into rate
-                // limiting until no authenticated answer returns and
-                // the session is presumed lost. Start with the best
-                // slice and let discovery vet replacements.
-                normalizeEngine(settings.engine) == ENGINE_SOAR -> RESOLVERS_FOR_SOAR
-                processCore != null -> RESOLVERS_FOR_CORE
-                else -> RESOLVERS_FOR_ZEDDNS
-            }
-            discoveryCandidates = configured.joinToString(",")
+            val want = if (processCore != null) RESOLVERS_FOR_CORE else RESOLVERS_FOR_ZEDDNS
             val fastest = DnsProbe.fastest(
                 configured,
                 count = want,
@@ -233,12 +218,6 @@ class DnsTunnelController(
             "--pubkey", settings.publicKey.trim(),
             "--workdir", dir.absolutePath,
         )
-        if (engine == ENGINE_SOAR && discoveryCandidates.isNotBlank()) {
-            cmd += listOf(
-                "--candidates", discoveryCandidates,
-                "--discovery-country", "IR",
-            )
-        }
         if (engine == ENGINE_COTTENDNS) {
             // Must match the server's DATA_ENCRYPTION_METHOD, carried
             // in the whitedns.profile encryption_method field.
@@ -400,17 +379,14 @@ class DnsTunnelController(
 
         // Engine ids for the process cores. The profile/UI layer owns
         // the user-facing list; these strings are the wire contract.
-        const val ENGINE_SOAR = "soar"
         const val ENGINE_COTTENDNS = "cottendns"
 
         /** Engine id -> process-core file in nativeLibraryDir. */
         val PROCESS_CORES: Map<String, String> = mapOf(
-            ENGINE_SOAR to "libsoar.so",
             ENGINE_COTTENDNS to "libcottedns.so",
         )
 
         private const val RESOLVERS_FOR_CORE = 32
-        private const val RESOLVERS_FOR_SOAR = 16
         private const val RESOLVERS_FOR_ZEDDNS = 8
         private const val CORE_READY_TIMEOUT_MS = 90_000L
 

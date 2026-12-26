@@ -528,11 +528,10 @@ build_rakhsh() {
 
 # --- Native DNS cores (dnscore) ------------------------------------------
 # Process cores for the DNS-tunnel engines zeddns does not cover:
-# soar and cottendns are hard builds (a failure fails this script, so a
-# release never silently loses a core). Wrappers
+# cottendns is a hard build (a failure fails this script, so a
+# release never silently loses the core). Wrappers
 # and the argument contract live in native/dnscore/ (see its README).
 # arm64-v8a + armeabi-v7a, like Lantern/wstunnel. All commits pinned by SHA.
-SOAR_COMMIT=8e947a7733796954418fbc0027d6f81ea8ec71fb
 COTTENDNS_COMMIT=ac8e86ed83a5006ab320468daaebe759d9574da6
 
 fetch_pinned() {
@@ -700,8 +699,6 @@ build_geph() {
 
 build_dnscore() {
   local jni=$1
-  build_go_dnscore "$jni" soar libsoar.so getlantern/soar "$SOAR_COMMIT" \
-    "$ROOT/native/dnscore/soar/main.go" zedsoar
   build_go_dnscore "$jni" cottendns libcottedns.so WhiteDNS/CottenDNS "$COTTENDNS_COMMIT" \
     "$ROOT/native/dnscore/cotten/main.go" zedcotten
 }

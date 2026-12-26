@@ -3143,7 +3143,6 @@ private fun AddServerSheet(
 
             OptionGroup(Res.string.add_group_dns)
             Option(Res.drawable.ic_public, Res.string.dns_add_doh, onClick = { onDnsTunnel("doh", "doh") })
-            Option(Res.drawable.ic_public, Res.string.dns_add_soar, onClick = { onDnsTunnel("soar", null) })
             Option(Res.drawable.ic_public, Res.string.dns_add_cottendns, onClick = { onDnsTunnel("cottendns", null) })
             Option(Res.drawable.ic_public, Res.string.master_dns_add_title, onMasterDns)
 
@@ -3323,7 +3322,6 @@ private fun GlassAddServerSheet(
         }
         dev.cluvex.zedsecure.ui.glass.GlassSheetGroup(stringResource(Res.string.add_group_dns)) {
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_doh), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("doh", "doh") })
-            dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_soar), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("soar", null) })
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.dns_add_cottendns), ios.blue(false), icons.Globe, onClick = { onDnsTunnel("cottendns", null) })
             dev.cluvex.zedsecure.ui.glass.GlassSheetRow(stringResource(Res.string.master_dns_add_title), ios.teal(false), icons.Globe, onMasterDns)
         }

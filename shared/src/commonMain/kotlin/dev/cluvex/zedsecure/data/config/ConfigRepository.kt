@@ -1600,8 +1600,8 @@ class ConfigRepository(private val store: KeyValueStore) {
     }
 
     // ── WhiteDNS / Rakhsh accounts ───────────────────────────────────
-    // WhiteDNS (Soar) is a panel subscription link held as an account:
-    // the link is fetched (base64 or plain soar:// / cottendns:// /
+    // WhiteDNS is a panel subscription link held as an account:
+    // the link is fetched (base64 or plain cottendns:// /
     // masterdns:// lines) and the configs go through the normal import
     // path, exactly like a link subscription, but under kind=whitedns
     // so it lives in Accounts and refresh re-fetches the same link.
@@ -1612,7 +1612,7 @@ class ConfigRepository(private val store: KeyValueStore) {
     // from that TOML with the profile's route promoted to primary.
 
     /**
-     * Add or refresh a WhiteDNS/Soar account from its panel
+     * Add or refresh a WhiteDNS account from its panel
      * subscription [url] (`https://panel/sub/<token>`). Re-adding the
      * same link (or passing [existingSubId]) refreshes that account in
      * place, keeping profile identities, pings and traffic counters.
@@ -1627,14 +1627,14 @@ class ConfigRepository(private val store: KeyValueStore) {
             val link = url.trim()
             // The panel hands out two shapes: an https subscription
             // link to fetch, and a direct profile link
-            // (soar:// / cottendns:// / masterdns:// + base64 JSON)
+            // (cottendns:// / masterdns:// + base64 JSON)
             // that IS the config. A direct link is imported as-is,
             // never fetched; it is stored as the account url so a
             // refresh simply re-imports the same profile.
             val directLines = link.lines().map { it.trim() }.filter { it.isNotEmpty() }
             val direct = directLines.isNotEmpty() && directLines.all { line ->
                 line.substringBefore("://", "").lowercase() in
-                    setOf("soar", "cottendns", "masterdns")
+                    setOf("cottendns", "masterdns")
             }
             require(
                 direct ||

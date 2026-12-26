@@ -49,7 +49,7 @@ data class Subscription(
     val isProton: Boolean get() = kind == KIND_PROTON
     val isLantern: Boolean get() = kind == KIND_LANTERN
 
-    /** WhiteDNS/Soar panel account: [url] is the panel subscription link. */
+    /** WhiteDNS panel account: [url] is the panel subscription link. */
     val isWhiteDns: Boolean get() = kind == KIND_WHITEDNS
 
     /** Rakhsh (mosi VPN) account: profiles carry the entry TOML in their note. */

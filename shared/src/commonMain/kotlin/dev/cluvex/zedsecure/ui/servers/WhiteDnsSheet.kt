@@ -40,9 +40,9 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * WhiteDNS/Soar account sheet: paste the panel subscription link
+ * WhiteDNS account sheet: paste the panel subscription link
  * (`https://panel/sub/<token>`), the configs are fetched (base64 or
- * plain soar:// / cottendns:// / masterdns:// lines) and installed
+ * plain cottendns:// / masterdns:// lines) and installed
  * as a kind=whitedns account subscription. With [existingSubId] the
  * same sheet re-fetches/replaces that account's link.
  */

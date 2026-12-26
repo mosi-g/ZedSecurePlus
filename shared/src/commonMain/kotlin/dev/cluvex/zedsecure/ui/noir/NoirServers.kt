@@ -1074,7 +1074,6 @@ fun NoirServersAddSheet(
             free,
             listOf(
                 NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_doh, onClick = { onDnsTunnel("doh", "doh") }),
-                NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_soar, onClick = { onDnsTunnel("soar", null) }),
                 NoirServersAddEntry(GlassIcons.Globe, Res.string.dns_add_cottendns, onClick = { onDnsTunnel("cottendns", null) }),
                 NoirServersAddEntry(GlassIcons.Antenna, Res.string.master_dns_add_title, onMasterDns),
             ),

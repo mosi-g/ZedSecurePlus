@@ -910,7 +910,6 @@
     <string name="summary_pref_amoled">Pure-black surfaces in dark mode</string>
     <string name="dns_add_dnstt">Add DNSTT</string>
     <string name="dns_add_doh">Add DOH</string>
-    <string name="dns_add_soar">Add Soar</string>
     <string name="dns_add_cottendns">Add CottenDNS</string>
     <string name="master_dns_add_title">Add MasterDNS</string>
     <string name="master_dns_domains">Tunnel domains</string>
@@ -2337,8 +2336,8 @@
     <string name="aether_problem_final_mask">The finalmask must be a JSON object</string>
     <string name="aether_problem_command">The command has no arguments</string>
     <string name="account_not_added_tap">Not added — tap to add</string>
-    <string name="whitedns_add_title">WhiteDNS / Soar</string>
-    <string name="whitedns_hint">Paste the subscription link from your WhiteDNS panel. The configs are fetched and added as an account; refresh re-fetches the same link.</string>
+    <string name="whitedns_add_title">WhiteDNS</string>
+    <string name="whitedns_hint">Paste the subscription link from your WhiteDNS panel. Only MasterDNS and CottenDNS configs are added from it; refresh re-fetches the same link.</string>
     <string name="whitedns_link_label">Subscription link</string>
     <string name="whitedns_fetch_add">Fetch &amp; add</string>
     <string name="whitedns_fetching">Fetching…</string>

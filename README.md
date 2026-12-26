@@ -32,7 +32,7 @@ blocked, the next one is already installed: Xray and sing-box for the usual
 protocols, Psiphon, Tor and Lantern for when nothing else connects, DNS tunnels
 for networks that let little more than DNS through, and WireGuard, AmneziaWG,
 OpenConnect and IKEv2 for servers you already run. Free-account providers
-(Windscribe, Proton VPN), a WhiteDNS/Soar panel account and the Rakhsh tunnel
+(Windscribe, Proton VPN), a WhiteDNS panel account and the Rakhsh tunnel
 can be added as accounts whose servers land in subscriptions automatically.
 Engines can be chained through each other — including over Aether — and one tap
 tests every server and moves the connection to the fastest one.
@@ -52,7 +52,7 @@ tests every server and moves the connection to the fastest one.
 | Lantern | Lantern's own network (radiance core), server list fetched by the core |
 | Geph | Geph's own network (geph5 core), free account created in-app, direct only |
 | Tor | obfs4, Snowflake and Conjure bridges |
-| DNS tunnels | DNSTT, MasterDNS, Soar, CottenDNS and DoH, over UDP, TCP, DoT or DoH |
+| DNS tunnels | DNSTT, MasterDNS, CottenDNS and DoH, over UDP, TCP, DoT or DoH |
 | Rakhsh | the Rakhsh tunnel (wss, quicv2, kcp, tcp routes) from mosi VPN |
 | OpenConnect | Cisco AnyConnect and compatible gateways |
 | IKEv2 | the IPsec client built into Android |
@@ -162,12 +162,12 @@ in [Where each part comes from](#where-each-part-comes-from) and [NOTICE](NOTICE
   code is shipped; Amnezia and Cloudflare are trademarks of their
   owners and this project is not affiliated with or endorsed by either.
 
-### DNS tunnels, WhiteDNS / Soar, DNS pool
+### DNS tunnels, WhiteDNS, DNS pool
 
-- DNS cores in the DNS section: **DNSTT and DoH**, plus **Soar** and
-  **CottenDNS** from the [WhiteDNS](https://github.com/WhiteDNS/WhiteDNS-Android)
-  panel family (Soar / Cotten / MasterDNS are the panel's three engines). Link
-  parsers for `soar://`, `cottendns://` and `masterdns://` are included.
+- DNS cores in the DNS section: **DNSTT and DoH**, plus **CottenDNS**
+  from the [WhiteDNS](https://github.com/WhiteDNS/WhiteDNS-Android)
+  panel family (Cotten / MasterDNS are the panel engines used here). Link
+  parsers for `cottendns://` and `masterdns://` are included.
 - **WhiteDNS account**: paste the panel subscription link and its configs land
   in a subscription; refresh re-fetches them, and traffic/expiry limits from
   the panel are honoured.
@@ -232,7 +232,6 @@ the mechanism was studied and the code written here; that is stated explicitly.
 | Windscribe account flow | Modelled on Mlm VPN | — | Mechanism only; login/catalogue code written here, no code copied |
 | WS tunnel core | [Windscribe/wstunnel](https://github.com/Windscribe/wstunnel) | GPL-3.0 | Built unmodified in CI; separate executable |
 | Proton guest account | Modelled on [GeorgeXie2333/usque-app](https://github.com/GeorgeXie2333/usque-app) | no licence file upstream | Mechanism only; code written here, nothing copied |
-| Soar | [getlantern/soar](https://github.com/getlantern/soar), panel: [WhiteDNS/Soar-Server](https://github.com/WhiteDNS/Soar-Server) | Apache-2.0 | Built in CI with our wrapper; separate executable |
 | CottenDNS | [WhiteDNS/CottenDNS](https://github.com/WhiteDNS/CottenDNS) | MIT (MasterDnsVPN/StormDNS lineage) | Built in CI with our wrapper; separate executable |
 | MasterDNS | [masterking32/MasterDnsVPN](https://github.com/masterking32/MasterDnsVPN) | MIT | Engine credited in NOTICE |
 | WhiteDNS panel account | [WhiteDNS/WhiteDNS-Android](https://github.com/WhiteDNS/WhiteDNS-Android) | no licence file upstream | Subscription format studied; account code written here, nothing copied |

@@ -339,7 +339,7 @@ object XrayJsonBuilder {
      * Plain resolvers with a public DoH endpoint, for engine fronts.
      * The front's DNS module dials its remote server through the engine
      * SOCKS, and several engines will not carry destination port 53:
-     * the soar reference server dials only 80/443 by default, and many
+     * some DNS-tunnel servers dial only 80/443 by default, and many
      * Tor exits refuse 53 too. A tcp://8.8.8.8:53 remote therefore
      * dies with EOF ("failed to read response length") and nothing in
      * the tunnel resolves. The same resolver over DoH (443) passes
@@ -1309,6 +1309,17 @@ object XrayJsonBuilder {
                 put("skipFallback", true)
             }
             options.serverDns.forEach { add(it) }
+            // Engine front + FakeDNS: no general remote server at
+            // all. FakeDNS answers instantly and the domain is
+            // carried to the far end; a general DoH server in the
+            // list is still queried for every lookup (parallelQuery
+            // races all servers, and AAAA/other types fall through
+            // to it), so each app lookup fired a DoH query through
+            // the DNS tunnel that timed out at 15s and buried the
+            // session in retry load — exactly what FakeDNS was
+            // meant to prevent. Only the scoped servers below stay:
+            // real-answer domains, ruleset proxy/domestic domains.
+            val frontFakeDns = options.engineFront != null && fakeDnsActive(options)
             // Engine fronts (DNS tunnels especially) answer DNS in
             // seconds, not milliseconds: Xray's default 4s nameserver
             // timeout kills DoH queries that would have succeeded,
@@ -1322,13 +1333,14 @@ object XrayJsonBuilder {
                     put("serveStale", true)
                 } else add(options.remoteDns)
             }
-            remoteServer()
-            // Parallel fallback DoH for engine fronts: one slow DoH
-            // connection through a DNS tunnel serializes every lookup
-            // behind it. A second provider raced in parallel
+            if (!frontFakeDns) remoteServer()
+            // Parallel fallback DoH for engine fronts without
+            // FakeDNS (split routing on real IPs): one slow DoH
+            // connection through a DNS tunnel serializes every
+            // lookup behind it. A second provider raced in parallel
             // (parallelQuery below) keeps answers flowing when the
             // first stalls.
-            if (options.engineFront != null) {
+            if (options.engineFront != null && !frontFakeDns) {
                 val fallback = when {
                     options.remoteDns.contains("dns.google") ->
                         "https://cloudflare-dns.com/dns-query"
@@ -1351,7 +1363,12 @@ object XrayJsonBuilder {
                 putJsonArray("domains") { REAL_ANSWER_DOMAINS.forEach { add(it) } }
                 put("skipFallback", true)
             }
-            if (split.proxyDomains.isNotEmpty()) addJsonObject {
+            // Scoped proxy-domain server also goes away under front
+            // FakeDNS: domain-scoped servers take priority over the
+            // general fakedns entry, so proxied ruleset domains
+            // would again resolve via DoH through the tunnel
+            // instead of getting a fake answer.
+            if (split.proxyDomains.isNotEmpty() && !(options.engineFront != null && fakeDnsActive(options))) addJsonObject {
                 put("address", options.remoteDns)
                 if (options.engineFront != null) {
                     put("timeoutMs", 15_000)

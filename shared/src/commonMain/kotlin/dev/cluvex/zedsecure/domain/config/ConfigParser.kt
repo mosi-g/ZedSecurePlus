@@ -661,14 +661,14 @@ object ConfigParser {
 
 /**
  * DNS-tunnel share links from other apps:
- *  - `soar://`, `cottendns://`, `masterdns://<base64url JSON>` — whitedns.profile
+ *  - `cottendns://`, `masterdns://<base64url JSON>` — whitedns.profile
  *    v1 payloads; the exact nesting varies, so fields are hunted defensively
  *    through nested objects.
  * DoH is a transport, not an engine: it lands on
  * [DnsTunnelProfile.TRANSPORT_DOH] with the DoH URL filled in.
  */
 object DnsTunnelLink {
-    val SCHEMES = setOf("soar", "cottendns", "masterdns")
+    val SCHEMES = setOf("cottendns", "masterdns")
 
     sealed interface Parsed {
         val name: String
@@ -694,7 +694,7 @@ object DnsTunnelLink {
         }.getOrNull()
     }
 
-    // ---- soar:// cottendns:// masterdns:// (whitedns.profile v1) ----------
+    // ---- cottendns:// masterdns:// (whitedns.profile v1) ----------
 
     private fun parseWhiteDns(scheme: String, payload: String, fragment: String?): Parsed? {
         val text = ConfigParser.percentDecode(payload).trim()
@@ -732,7 +732,7 @@ object DnsTunnelLink {
                 ),
             )
         }
-        val engine = if (scheme == "soar") DnsTunnelProfile.ENGINE_SOAR else DnsTunnelProfile.ENGINE_COTTENDNS
+        val engine = DnsTunnelProfile.ENGINE_COTTENDNS
         val publicKey = stringOf(
             objects, "publickey", "dnsttpublickey", "serverpublickey", "pubkey",
             "encryptionkey", "enckey", "key",

@@ -889,7 +889,6 @@
     <string name="summary_pref_amoled">سطوح کاملاً مشکی در حالت تیره</string>
     <string name="dns_add_dnstt">افزودن DNSTT</string>
     <string name="dns_add_doh">افزودن DOH</string>
-    <string name="dns_add_soar">افزودن Soar</string>
     <string name="dns_add_cottendns">افزودن CottenDNS</string>
     <string name="master_dns_add_title">افزودن MasterDNS</string>
     <string name="master_dns_domains">دامنه‌های تونل</string>
@@ -2308,8 +2307,8 @@
     <string name="aether_problem_final_mask">finalmask باید یک شیء JSON باشد</string>
     <string name="aether_problem_command">دستور هیچ آرگومانی ندارد</string>
     <string name="account_not_added_tap">اضافه نشده — برای افزودن بزنید</string>
-    <string name="whitedns_add_title">WhiteDNS / Soar</string>
-    <string name="whitedns_hint">لینک اشتراک پنل WhiteDNS را بچسبانید. کانفیگ‌ها دریافت و به‌صورت حساب اضافه می‌شوند؛ به‌روزرسانی همان لینک را دوباره می‌گیرد.</string>
+    <string name="whitedns_add_title">WhiteDNS</string>
+    <string name="whitedns_hint">لینک اشتراک پنل WhiteDNS را بچسبانید. از این لینک فقط کانفیگ‌های MasterDNS و CottenDNS اضافه می‌شوند؛ به‌روزرسانی همان لینک را دوباره می‌گیرد.</string>
     <string name="whitedns_link_label">لینک اشتراک</string>
     <string name="whitedns_fetch_add">دریافت و افزودن</string>
     <string name="whitedns_fetching">در حال دریافت…</string>

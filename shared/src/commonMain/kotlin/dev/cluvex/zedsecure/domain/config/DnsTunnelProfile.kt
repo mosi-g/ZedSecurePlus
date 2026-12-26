@@ -63,7 +63,6 @@ data class DnsTunnelProfile(
      *  core's own default for profiles that do not carry it. */
     val encryptionMethod: Int = 1,
 ) {
-    val isSoar: Boolean get() = engine == ENGINE_SOAR
     val isCottenDns: Boolean get() = engine == ENGINE_COTTENDNS
 
     /** Standalone DoH profile: DNS-only, no tunnel
@@ -72,7 +71,7 @@ data class DnsTunnelProfile(
     val isDohOnly: Boolean
         get() = engine == ENGINE_DOH || (dnsTransport == TRANSPORT_DOH && domain.isBlank())
 
-    /** Display label for [engine] (DNSTT, Soar, ...). */
+    /** Display label for [engine] (DNSTT, CottenDNS, ...). */
     val engineLabel: String get() = labelOf(engine)
 
     /** False for a saved profile whose engine this app no longer ships;
@@ -108,7 +107,6 @@ data class DnsTunnelProfile(
 
     companion object {
         const val ENGINE_DNSTT = "dnstt"
-        const val ENGINE_SOAR = "soar"
         const val ENGINE_COTTENDNS = "cottendns"
         const val ENGINE_DOH = "doh"
 
@@ -118,13 +116,11 @@ data class DnsTunnelProfile(
          *  with its own add entry, not a tunnel engine. */
         val ENGINES = listOf(
             ENGINE_DNSTT to "DNSTT",
-            ENGINE_SOAR to "Soar",
             ENGINE_COTTENDNS to "CottenDNS",
         )
 
         fun labelOf(engine: String): String = when (engine.trim().lowercase()) {
             ENGINE_DNSTT, "" -> "DNSTT"
-            ENGINE_SOAR -> "Soar"
             ENGINE_COTTENDNS, "cotten", "cottondns", "cotton" -> "CottenDNS"
             ENGINE_DOH -> "DoH"
             "masterdns", "master" -> "MasterDNS"
