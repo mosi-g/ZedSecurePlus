@@ -321,6 +321,28 @@ object XrayJsonBuilder {
 
     const val ENGINE_REMOTE_DNS = "8.8.8.8"
 
+    /**
+     * Plain resolvers with a public DoH endpoint, for engine fronts.
+     * The front's DNS module dials its remote server through the engine
+     * SOCKS, and several engines will not carry destination port 53:
+     * the soar reference server dials only 80/443 by default, and many
+     * Tor exits refuse 53 too. A tcp://8.8.8.8:53 remote therefore
+     * dies with EOF ("failed to read response length") and nothing in
+     * the tunnel resolves. The same resolver over DoH (443) passes
+     * every front; KNOWN_DNS_HOSTS pins the DoH hostname so Xray never
+     * needs DNS to reach it.
+     */
+    private val DOH_FOR_PLAIN_DNS = mapOf(
+        "8.8.8.8" to "https://dns.google/dns-query",
+        "8.8.4.4" to "https://dns.google/dns-query",
+        "1.1.1.1" to "https://cloudflare-dns.com/dns-query",
+        "1.0.0.1" to "https://cloudflare-dns.com/dns-query",
+        "9.9.9.9" to "https://dns.quad9.net/dns-query",
+        "149.112.112.112" to "https://dns.quad9.net/dns-query",
+        "94.140.14.14" to "https://dns.adguard-dns.com/dns-query",
+        "94.140.15.15" to "https://dns.adguard-dns.com/dns-query",
+    )
+
     fun streamDns(address: String): String {
         val value = address.trim().ifEmpty { ENGINE_REMOTE_DNS }
         val scheme = value.substringBefore("://", "").lowercase()
@@ -338,7 +360,11 @@ object XrayJsonBuilder {
             hostPort.count { it == ':' } == 1 -> hostPort.substringAfter(':').toIntOrNull()
             else -> null
         } ?: 53
-        if (host.isEmpty()) return "tcp://$ENGINE_REMOTE_DNS:53"
+        if (host.isEmpty()) return DOH_FOR_PLAIN_DNS.getValue(ENGINE_REMOTE_DNS)
+        // A known public resolver on the DNS port goes over DoH/443;
+        // anything else (a custom or tunnel-internal server, or an
+        // explicit non-53 port) is the user's choice and stays TCP.
+        if (port == 53) DOH_FOR_PLAIN_DNS[host.lowercase()]?.let { return it }
         return if (':' in host) "tcp://[$host]:$port" else "tcp://$host:$port"
     }
 

@@ -207,8 +207,25 @@ func handleSocks(conn net.Conn, client *soar.Client) {
 	defer remote.Close()
 	conn.SetDeadline(time.Time{})
 	reply(0)
-	done := make(chan struct{}, 2)
-	go func() { io.Copy(remote, conn); done <- struct{}{} }()
-	go func() { io.Copy(conn, remote); done <- struct{}{} }()
-	<-done
+	// Dial success is only a stream open: the server may still refuse
+	// the destination (its port policy) and close the stream, which
+	// the client sees as a bare EOF. Log both ends of the relay so
+	// the app log shows which destinations actually carried bytes.
+	log.Printf("dial %s: stream open", dest)
+	type relayResult struct {
+		dir string
+		n   int64
+		err error
+	}
+	done := make(chan relayResult, 2)
+	go func() {
+		n, err := io.Copy(remote, conn)
+		done <- relayResult{"up", n, err}
+	}()
+	go func() {
+		n, err := io.Copy(conn, remote)
+		done <- relayResult{"down", n, err}
+	}()
+	first := <-done
+	log.Printf("dial %s: %s closed after %d bytes (err=%v)", dest, first.dir, first.n, first.err)
 }
